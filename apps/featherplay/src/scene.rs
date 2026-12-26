@@ -790,6 +790,8 @@ pub(crate) struct Layers {
     pub drawer: Option<El>,
     pub song: Option<Song>,
     pub next: Option<El>,
+    /// What stays of the bar while the controls are away.
+    pub foot: Option<El>,
     /// What the app says, which comes out from behind the bar too.
     pub card: Option<El>,
     /// More, which comes out from behind the bar.
@@ -1050,6 +1052,7 @@ impl Frame {
             .children(layers.drawer.map(|el| gate(library, el.key("drawer"))))
             .children(layers.song.map(|it| gate(song, watch(self.open(it), 1))))
             .children(next)
+            .children(layers.foot)
             .children(layers.card)
             .children(layers.tools)
             .children(layers.bar)

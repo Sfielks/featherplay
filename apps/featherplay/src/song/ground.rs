@@ -237,6 +237,22 @@ impl Ground {
         Color::from_oklab_mapped([l, self.hue[0] * k, self.hue[1] * k, 1.])
     }
 
+    /// The brightest light on the page, as it shines from its foot.
+    pub(super) fn shine(&self, dark: bool) -> Color {
+        let bright = |c: &[f32; 3]| c[0] + c[1].hypot(c[2]);
+        let most = self
+            .cells
+            .iter()
+            .max_by(|a, b| bright(a).total_cmp(&bright(b)));
+        let [l, a, b] = most.copied().unwrap_or_default();
+        let (l, k, alpha) = if dark {
+            ((l + 0.24).clamp(0.5, 0.66), 1.25, 0.5)
+        } else {
+            (0.985, 0.6, 0.8)
+        };
+        Color::from_oklab_mapped([l, a * k, b * k, 1.]).alpha(alpha)
+    }
+
     /// What stands on the page's foot: its colour there, a little lighter.
     pub(super) fn raised(&self, dark: bool) -> Color {
         let foot = &self.cells[SIDE * SIDE / 2..];

@@ -112,9 +112,14 @@ fn a_window_out_of_sight_rests_its_motion() {
     state.player.as_mut().unwrap().playing = false;
     let mut rt = counting_window(state, (1280., 800.), true, 1.);
     let started = start_playing(&mut rt, START_MS);
+    assert!(crate::controls::listens(&rt.state));
     rt.set_live_visible(false);
     let wakes = three_seconds(&mut rt, started);
     assert!(wakes <= 12, "{wakes} wakes in 3 s out of sight");
+    assert!(
+        !crate::controls::listens(&rt.state),
+        "the output was still tapped"
+    );
     rt.set_live_visible(true);
     rt.frame(STEP);
     assert!(
@@ -125,6 +130,7 @@ fn a_window_out_of_sight_rests_its_motion() {
         rt.wake_deadline().is_some_and(|at| at <= rt.clock() + 0.05),
         "the bars did not go on"
     );
+    assert!(crate::controls::listens(&rt.state));
 }
 
 /// The Discord card in Settings tells the song's time, which builds no view by

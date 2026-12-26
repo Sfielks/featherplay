@@ -325,10 +325,22 @@ mod tests {
         assert!(rt.find("player-bar").is_some());
         rt.frame(0.2);
         assert!(rt.find("player-bar").is_none() && rt.find(FULL).is_none());
-        // The visualizer keeps its place, and goes when nothing plays.
+        // The visualizer keeps its place. The words alone have a wide one in the middle.
         assert_eq!(foot(&rt), place);
+        rt.update(|s, _| s.lyrics.karaoke = true);
+        rt.frame(0.01);
+        let [x, _, wide, _] = foot(&rt).unwrap();
+        assert!(wide > place.unwrap()[2] && (x + wide * 0.5 - 640.).abs() < 1.);
+        rt.update(|s, _| s.lyrics.karaoke = false);
+        rt.frame(0.01);
+        assert_eq!(foot(&rt), place);
+        // It sinks when nothing plays, and is gone.
         rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
         rt.frame(0.01);
+        assert_eq!(foot(&rt), place);
+        for _ in 0..12 {
+            rt.frame(1. / 30.);
+        }
         assert_eq!(foot(&rt), None);
         rt.pointer_move(643., 400.);
         rt.frame(0.01);

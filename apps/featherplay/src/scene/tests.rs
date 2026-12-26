@@ -809,6 +809,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             flight: None,
         }),
         next: None,
+        foot: None,
         card: None,
         tools: None,
         bar: Some(

@@ -956,13 +956,15 @@ fn times(
 }
 
 /// What stays of the bar in full screen while the controls are away: its
-/// visualizer, in its place.
+/// visualizer, in its place, and the light of the bass behind it.
 pub(crate) fn foot(s: &State, cx: &Cx<State>) -> Option<El> {
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
     let p = Places::new(window.0).timed(&sliders::end(s));
     let place = el().absolute(x, y).size(p.width, p.class.bar()).inert();
-    Some(place.child(visualizer::view(s, cx, &p, true)?))
+    let drawn = place.child(visualizer::view(s, cx, &p, true)?);
+    let all = el().absolute(0., 0.).size(window.0, window.1).inert();
+    Some(all.children(visualizer::floor(s, window)).child(drawn))
 }
 
 pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {

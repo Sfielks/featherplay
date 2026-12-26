@@ -41,6 +41,8 @@ pub(crate) struct Song {
     /// The player bar's ground while it lies on the page, and as it is shown.
     bar: Option<Color>,
     tone: Option<Tones>,
+    /// The light of the bass at the window's foot in full screen.
+    floor: Option<Color>,
     /// Where this song's colours set off, and the bar's own tone then.
     turn: Option<([f32; 2], Option<Tones>)>,
     turns: bool,
@@ -147,6 +149,10 @@ impl Song {
         self.bar.and(self.tone.as_ref())
     }
 
+    pub(crate) fn floor(&self) -> Option<Color> {
+        self.floor
+    }
+
     pub(crate) fn width(&self) -> f32 {
         self.window.get()[0]
     }
@@ -189,6 +195,13 @@ impl Song {
         } else {
             [0.11, 0.19].map(|k| ground.ink(0.45, 0.09).alpha(k))
         });
+        s.song.floor = if t.high_contrast || t.system {
+            None
+        } else if plain {
+            Some(s.look.light.ink.alpha(0.1))
+        } else {
+            Some(ground.shine(t.dark))
+        };
         let last = s.song.made.replace(made);
         let next = last.zip(s.song.made.as_ref()).is_some_and(|(last, made)| {
             let same = last.theme[..2] == made.theme[..2] && last.kind == made.kind;

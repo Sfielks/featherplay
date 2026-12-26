@@ -35,6 +35,8 @@ pub(crate) use sliders::{
 };
 pub(crate) use volume::speaker;
 mod visualizer;
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use visualizer::listens;
 mod volume;
 mod words;
 pub(crate) use words::{failed, why_order};

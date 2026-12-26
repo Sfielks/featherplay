@@ -265,6 +265,11 @@ Under `apps/featherplay/src/`, start with these modules.
   On the song's page a second picture has the tones the page gives the bar. Another song's
   runs through it from the cover on the page, and the same wave goes over it. The page's own
   ground is not painted for the wave.
+  `controls/visualizer.rs` draws the sound over the song's line, 30 times a second. In silence it
+  stays as a low, faint line, and at a pause it sinks into that line and is taken away with its
+  wake. Under a window that is covered nothing taps the output. In full screen without controls
+  the bass lights the window's foot behind the bars, and over the words alone it is one wide
+  band with the bass in its middle, lit from there to both sides as far as the song has come.
   `controls/order.rs` draws Shuffle and Repeat, which have the song's colour while they are on.
   `controls/volume.rs` draws the volume's capsule, which opens out of its button and stands on
   the bar, and `controls/volume/hand.rs` decides when it opens and what the button, the wheel and the
