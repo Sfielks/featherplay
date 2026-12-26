@@ -90,6 +90,7 @@ pub(super) fn picker(s: &State, width: f32) -> Option<El> {
         .min_w(width.min(160.))
         .max_w(width)
         .h(36.)
+        .shrink_by(0.)
         .gap(8.)
         .child(motion::Arrow::plain(16.).el(t.text, tab.open, s.wheel.reduced.get()))
         .on_key(move |s: &mut State, e, _| {
@@ -120,6 +121,8 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
         let mut row = hit(t, &key, &country.name)
             .role("option")
             .a11y_selected(i == current)
+            // The scroll viewport clips the part of an outline outside the row.
+            .focus_ring(2., -2., t.accent)
             .h(36.)
             .px(10.)
             .gap(8.)
