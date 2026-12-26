@@ -23,6 +23,7 @@ fn track(id: &str) -> Track {
         video_type: VideoType::Song,
         thumbnail: Some(format!("https://example.invalid/{id}.jpg")),
         like: LikeStatus::Like,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,

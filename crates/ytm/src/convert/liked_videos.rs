@@ -112,6 +112,7 @@ fn liked_row(row: &Value) -> Option<Track> {
         video_type: VideoType::UserVideo,
         thumbnail: Some(thumbnail),
         like: LikeStatus::Like,
+        like_known: true,
         counterpart: None,
         explicit: false,
         library: None,

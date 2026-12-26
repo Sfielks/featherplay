@@ -405,6 +405,7 @@ mod tests {
             video_type,
             thumbnail: None,
             like: LikeStatus::Indifferent,
+            like_known: false,
             counterpart: None,
             explicit: false,
             library: None,

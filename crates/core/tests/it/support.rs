@@ -21,6 +21,7 @@ pub fn track(s: &str) -> Track {
         video_type: VideoType::Song,
         thumbnail: None,
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,

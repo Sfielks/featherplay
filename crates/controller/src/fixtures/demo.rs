@@ -195,6 +195,7 @@ impl Demo {
             } else {
                 LikeStatus::Indifferent
             },
+            like_known: false,
             counterpart: None,
             explicit: false,
             library: None,

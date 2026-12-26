@@ -250,6 +250,7 @@ mod tests {
             video_type: VideoType::MusicVideo,
             thumbnail: None,
             like: LikeStatus::Like,
+            like_known: false,
             counterpart: None,
             explicit: false,
             library: None,

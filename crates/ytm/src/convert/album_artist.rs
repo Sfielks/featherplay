@@ -1,7 +1,7 @@
 //! Album and artist pages
 
 use featherplay_core::model::{
-    AlbumId, AlbumRef, ArtistId, ArtistRef, PlaylistId, Track, TrackId, VideoType,
+    AlbumId, AlbumRef, ArtistId, ArtistRef, LikeStatus, PlaylistId, Track, TrackId, VideoType,
 };
 use serde_json::Value;
 use ytmapi_rs::common::{ArtistChannelID, Explicit, YoutubeID};
@@ -147,6 +147,7 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                         })
                 })
                 .collect();
+            let rating = row_like(r);
             let track = Track {
                 artists: if own.is_empty() {
                     summary.artists.clone()
@@ -157,7 +158,8 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                 duration: row_duration(r, video_type),
                 video_type,
                 thumbnail: summary.thumbnail.clone(),
-                like: row_like(r),
+                like: rating.unwrap_or(LikeStatus::Indifferent),
+                like_known: rating.is_some(),
                 counterpart: None,
                 explicit: has_explicit_badge(r, "badges"),
                 library: row_library(r),
@@ -318,6 +320,7 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
                 video_type: extra.video_type_or(&id, VideoType::Song),
                 thumbnail: extra.rows.get(&id).and_then(|r| r.thumbnail.clone()),
                 like: like(&s.like_status),
+                like_known: true,
                 counterpart: None,
                 explicit: extra.is_explicit(&id),
                 library: extra.rows.get(&id).and_then(|r| r.library.clone()),

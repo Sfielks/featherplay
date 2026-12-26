@@ -32,6 +32,7 @@ pub(crate) fn track() -> Track {
         video_type: VideoType::Song,
         thumbnail: Some("https://example.com/cover.jpg".into()),
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,

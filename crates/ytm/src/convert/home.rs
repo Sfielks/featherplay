@@ -345,6 +345,7 @@ pub(super) fn watch_track(
             .unwrap_or(VideoType::Other),
         thumbnail,
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,

@@ -23,6 +23,7 @@ fn track(title: &str, seconds: u64) -> Track {
         video_type: VideoType::Song,
         thumbnail: None,
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         library: None,
         explicit: false,

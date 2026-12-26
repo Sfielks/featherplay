@@ -1408,6 +1408,7 @@ mod tests {
             video_type: featherplay_core::model::VideoType::Song,
             thumbnail: None,
             like: featherplay_core::model::LikeStatus::Indifferent,
+            like_known: false,
             counterpart: None,
             explicit: false,
             library: None,

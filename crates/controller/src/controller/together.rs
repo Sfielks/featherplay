@@ -483,6 +483,7 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
         video_type: VideoType::Room,
         thumbnail: r.thumbnail.clone(),
         like: featherplay_core::model::LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,

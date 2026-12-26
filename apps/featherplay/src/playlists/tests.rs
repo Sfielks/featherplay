@@ -719,6 +719,7 @@ fn removals_name_occurrences_and_never_partially_submit_a_selection() {
         video_type: VideoType::Song,
         thumbnail: None,
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         library: None,
         explicit: false,

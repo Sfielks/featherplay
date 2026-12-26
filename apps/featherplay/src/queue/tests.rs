@@ -14,6 +14,7 @@ fn track(i: usize) -> Track {
         video_type: VideoType::Song,
         thumbnail: None,
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         library: None,
         explicit: false,

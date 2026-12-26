@@ -83,6 +83,10 @@ pub struct Track {
     pub video_type: VideoType,
     pub thumbnail: Option<String>,
     pub like: LikeStatus,
+    /// The row included a rating. Older copies and sparse rows can say
+    /// Indifferent simply because the service didn't supply the button.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub like_known: bool,
     /// The same recording's other version, if known: a `MusicVideo`'s song (ATV), or for
     /// the song that plays in a music video's place (`into_song_version`), that video.
     /// Missing from what earlier versions saved.
@@ -122,6 +126,7 @@ impl LibraryToggle {
 impl Track {
     pub fn has_account_data(&self) -> bool {
         self.like != LikeStatus::Indifferent
+            || self.like_known
             || self.library.is_some()
             || self
                 .counterpart
@@ -132,6 +137,7 @@ impl Track {
     /// Ratings and library actions belong to one account, including on alternate versions.
     pub fn clear_account_data(&mut self) {
         self.like = LikeStatus::Indifferent;
+        self.like_known = false;
         self.library = None;
         if let Some(other) = &mut self.counterpart {
             other.clear_account_data();

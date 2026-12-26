@@ -676,6 +676,7 @@ fn listed_song(r: &Value, data: Option<&Value>) -> Option<Track> {
         parse_duration
     };
     let duration = fixed_duration(r, parse_len).or_else(|| flex_duration(tail_cols(), parse_len));
+    let rating = row_like(r);
     Some(Track {
         id: TrackId(id.to_string()),
         title: title.to_string(),
@@ -684,7 +685,8 @@ fn listed_song(r: &Value, data: Option<&Value>) -> Option<Track> {
         duration,
         video_type,
         thumbnail: best_raw(get_path(r, ROW_THUMBNAIL_KEYS)),
-        like: row_like(r),
+        like: rating.unwrap_or(LikeStatus::Indifferent),
+        like_known: rating.is_some(),
         counterpart: None,
         explicit: super::explicit::has_explicit_badge(r, "badges"),
         library: super::library::row_library(r),
@@ -757,6 +759,7 @@ pub(super) fn episode(r: &Value, artists: Vec<ArtistRef>) -> Option<Track> {
         video_type: kind.map_or(VideoType::Episode, video_type),
         thumbnail: best_raw(get_path(r, ROW_THUMBNAIL_KEYS)),
         like: LikeStatus::Indifferent,
+        like_known: false,
         counterpart: None,
         explicit: false,
         library: None,
@@ -813,7 +816,7 @@ pub(super) fn row_duration(r: &Value, kind: VideoType) -> Option<Duration> {
     fixed_duration(r, parse).or_else(|| flex_duration(flex_columns(r).skip(2), parse))
 }
 
-pub(super) fn row_like(r: &Value) -> LikeStatus {
+pub(super) fn row_like(r: &Value) -> Option<LikeStatus> {
     let status = get_path(r, &["menu", "menuRenderer", "topLevelButtons"])
         .and_then(Value::as_array)
         .into_iter()
@@ -821,9 +824,10 @@ pub(super) fn row_like(r: &Value) -> LikeStatus {
         .find_map(|b| get_path(b, &["likeButtonRenderer", "likeStatus"]))
         .and_then(Value::as_str);
     match status {
-        Some("LIKE") => LikeStatus::Like,
-        Some("DISLIKE") => LikeStatus::Dislike,
-        _ => LikeStatus::Indifferent,
+        Some("LIKE") => Some(LikeStatus::Like),
+        Some("DISLIKE") => Some(LikeStatus::Dislike),
+        Some("INDIFFERENT") => Some(LikeStatus::Indifferent),
+        _ => None,
     }
 }
 
@@ -1523,6 +1527,29 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn a_missing_or_unknown_rating_is_not_an_explicit_neutral(
+            status in prop_oneof![
+                Just(Some("LIKE".to_owned())), Just(Some("DISLIKE".to_owned())),
+                Just(Some("INDIFFERENT".to_owned())), prop::option::of(".{0,32}"),
+            ],
+            other in 0..8usize,
+        ) {
+            use featherplay_core::model::LikeStatus::*;
+            let mut buttons = vec![json!({"buttonRenderer": {}}); other];
+            if let Some(value) = &status {
+                buttons.push(json!({"likeButtonRenderer":{"likeStatus":value}}));
+            }
+            let row = json!({"menu":{"menuRenderer":{"topLevelButtons":buttons}}});
+            let expected = match status.as_deref() {
+                Some("LIKE") => Some(Like),
+                Some("DISLIKE") => Some(Dislike),
+                Some("INDIFFERENT") => Some(Indifferent),
+                _ => None,
+            };
+            prop_assert_eq!(super::row_like(&row), expected);
+        }
+
         /// `Listed` matches the reference `(entries, videos)` duplicate rule for both
         /// regular playlists and mixes (`by_video`).
         #[test]

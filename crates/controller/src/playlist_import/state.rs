@@ -440,6 +440,7 @@ fn slim(mut offer: Offer) -> Offer {
     offer.track.library = None;
     offer.track.counterpart = None;
     offer.track.like = LikeStatus::Indifferent;
+    offer.track.like_known = false;
     offer
 }
 
@@ -724,6 +725,7 @@ fn item(song: Song) -> Item {
             video_type: VideoType::Song,
             thumbnail: None,
             like: LikeStatus::Indifferent,
+            like_known: false,
             counterpart: None,
             library: None,
             explicit: false,

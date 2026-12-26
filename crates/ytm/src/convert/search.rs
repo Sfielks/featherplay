@@ -54,6 +54,7 @@ pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
                 video_type: extra.video_type_or(&id, VideoType::Song),
                 thumbnail: best(&s.thumbnails),
                 like: LikeStatus::Indifferent,
+                like_known: false,
                 counterpart: None,
                 explicit,
                 library: extra.rows.get(&id).and_then(|r| r.library.clone()),
