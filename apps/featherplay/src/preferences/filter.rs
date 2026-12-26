@@ -44,6 +44,11 @@ impl Query {
         found
     }
 
+    /// Whether these are all the words of a name, and not just the start of some.
+    pub(super) fn is(&self, name: &str) -> bool {
+        Self::new(name, 0).words == self.words
+    }
+
     pub(super) fn matches(&self, fields: &[&str]) -> bool {
         self.matches_with(fields, Default::default)
     }

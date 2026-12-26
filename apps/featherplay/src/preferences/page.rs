@@ -1037,6 +1037,7 @@ struct Found<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Match {
+    Exact,
     Section,
     Label,
     Other,
@@ -1095,12 +1096,12 @@ fn find(f: &Form<'_>, section: &'static Section, needle: &Query) -> Rows {
     for group in section.groups {
         let name = s.tr(group.name);
         for e in group.rows.iter().filter(|e| e.available(s)) {
-            if whole {
-                entries.push((e, Match::Section));
-                continue;
-            }
             let label = e.label(s);
-            let rank = if needle.matches(&[&label]) {
+            let rank = if needle.is(&label) {
+                Match::Exact
+            } else if whole {
+                Match::Section
+            } else if needle.matches(&[&label]) {
                 Match::Label
             } else if hit(e, &label, &name) {
                 Match::Other

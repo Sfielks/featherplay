@@ -19,6 +19,7 @@ fn search_words_can_span_headings_help_and_choices() {
         ("adjust vocal", "Equalizer"),
         ("lyrics english", "Translation language"),
         ("keyboard", "Keyboard shortcuts"),
+        ("language", "Language"),
     ] {
         press(
             &mut rt,
