@@ -21,14 +21,6 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
-    let empty = match tab {
-        Tab::Feed => "Nothing on Home yet",
-        Tab::Releases => "No new releases right now",
-        Tab::Charts => "No charts for this country",
-        Tab::Moods => "No moods or genres right now",
-        Tab::Mood(_) => "No playlists here yet",
-        Tab::History => "Songs you play show up here",
-    };
     let bleed = if *tab == Tab::Feed || under > 0. {
         gutter + under
     } else {
@@ -110,7 +102,7 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
     {
         page = page.child(more_failed(s, error, width));
     } else if !has_content && !home.appending {
-        page = page.child(nothing(s, empty, width));
+        page = page.child(nothing(s, width));
     }
 
     match tab {
@@ -225,16 +217,24 @@ fn failure(s: &State, error: &ApiError, width: f32) -> El {
         .flatten();
     let page = col()
         .key("home-failed")
-        .w_full()
+        .w(width)
         .child(page)
         .children(saved);
     motion::answers(page, s.wheel.reduced.get())
 }
 
-fn nothing(s: &State, title: &'static str, width: f32) -> El {
+fn nothing(s: &State, width: f32) -> El {
+    let title = s.tr(match s.home.tab {
+        Tab::Feed => "No recommendations right now",
+        Tab::Releases => "No new releases right now",
+        Tab::Charts => "No charts for this country",
+        Tab::Moods => "No moods or genres right now",
+        Tab::Mood(_) => "No playlists here yet",
+        Tab::History => "Songs you play show up here",
+    });
     let (glyph, act) = match s.home.tab {
         Tab::Feed => {
-            let act = quiet::act(s, "home-find", "Find music");
+            let act = quiet::act(s, "home-find", /* tr */ "Find music");
             (Glyph::Note, Some(act.on_press(crate::search::focus)))
         }
         Tab::History => {
@@ -244,8 +244,8 @@ fn nothing(s: &State, title: &'static str, width: f32) -> El {
         }
         _ => (Glyph::Disc, None),
     };
-    let page = quiet::page(s, Sleeve::Empty(glyph), [&s.tr(title), ""], act, width);
-    let page = col().key("home-nothing").w_full().child(page);
+    let page = quiet::page(s, Sleeve::Empty(glyph), [&title, ""], act, width);
+    let page = col().key("home-nothing").w(width).child(page);
     motion::answers(page, s.wheel.reduced.get())
 }
 
