@@ -252,7 +252,7 @@ pub(super) fn to_front(s: &State) {
 }
 
 fn finish(s: &mut State, revision: u64, result: webview::Outcome) {
-    s.account.frame = None;
+    let loaded = s.account.frame.take().is_some_and(|frame| frame.loaded);
     if !current(s, revision) {
         return;
     }
@@ -262,7 +262,10 @@ fn finish(s: &mut State, revision: u64, result: webview::Outcome) {
         webview::Outcome::NotSignedIn => {
             Some("It closed before you finished signing in. Try again when you're ready.")
         }
-        webview::Outcome::Failed => Some("The sign-in window didn't open"),
+        webview::Outcome::Failed if !loaded => Some("The sign-in window didn't open"),
+        webview::Outcome::BrowserExited | webview::Outcome::Failed => {
+            Some(/* tr */ "The sign-in window closed unexpectedly")
+        }
     };
     methods(s);
     s.account.message = message.map(|m| s.tr(m));

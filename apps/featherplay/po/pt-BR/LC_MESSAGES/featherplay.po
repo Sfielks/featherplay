@@ -570,6 +570,10 @@ msgstr "Este navegador bloqueou o login. Tente outro navegador."
 msgid "The sign-in window didn't open"
 msgstr "A janela de login não abriu"
 
+#: src/account/live/frame.rs:267
+msgid "The sign-in window closed unexpectedly"
+msgstr "A janela de login fechou inesperadamente"
+
 #: src/account/live/frame.rs:126 src/account/live/frame.rs:145
 #: src/browse/view.rs:207 src/browse/view.rs:358 src/browse/view.rs:434
 #: src/browse/view/collection.rs:265 src/home/view.rs:60

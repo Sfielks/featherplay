@@ -35,6 +35,7 @@ pub enum Outcome {
     NotSignedIn,
     /// The account chooser was closed before it reached the music site: nothing changes.
     Cancelled,
+    BrowserExited,
     Failed,
 }
 
@@ -89,6 +90,7 @@ pub fn open(
                 page::Outcome::SignedIn(header) => Outcome::SignedIn(header),
                 page::Outcome::NotSignedIn => Outcome::NotSignedIn,
                 page::Outcome::Cancelled => Outcome::Cancelled,
+                page::Outcome::BrowserExited => Outcome::BrowserExited,
                 page::Outcome::Failed(_) => Outcome::Failed,
             })
         },

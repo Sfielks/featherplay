@@ -411,6 +411,10 @@ msgstr ""
 msgid "The sign-in window didn't open"
 msgstr ""
 
+#: src/account/live/frame.rs:267
+msgid "The sign-in window closed unexpectedly"
+msgstr ""
+
 #: src/account/live/frame.rs:126 src/account/live/frame.rs:145 src/browse/view.rs:207 src/browse/view.rs:358 src/browse/view.rs:434 src/browse/view/collection.rs:268 src/home/view.rs:59 src/playlists/dialog.rs:122 src/playlists/dialog.rs:235 src/stats/page.rs:33 src/stats/settings.rs:80
 msgid "Loading"
 msgstr ""

@@ -40,7 +40,8 @@ use webview2_com::{
     ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DOMContentLoadedEventHandler, GetCookiesCompletedHandler, HistoryChangedEventHandler,
-    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    SourceChangedEventHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -124,6 +125,7 @@ pub enum Outcome {
     NotSignedIn,
     /// Closed before the page reached its end, with `Page::close_cancels`: nothing changes.
     Cancelled,
+    BrowserExited,
     Failed(String),
 }
 
@@ -571,6 +573,21 @@ fn create_webview(
                 COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
             });
         }
+        webview
+            .add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                        args.ProcessFailedKind(&mut kind)?;
+                        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                            finish_read(Outcome::BrowserExited);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+            .map_err(|e| format!("add_ProcessFailed: {e}"))?;
         // A failed navigation has an error page but may never have a DOM.
         webview
             .add_NavigationCompleted(
@@ -701,6 +718,7 @@ fn finish_read(outcome: Outcome) {
         if s.outcome.is_some() || s.forgetting {
             return None;
         }
+        s.reading = true;
         s.outcome = Some(outcome);
         Some(s.hwnd)
     });
