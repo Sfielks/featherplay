@@ -122,6 +122,8 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     let wanted: Vec<TrackId> = [0, 4, 2].map(|i| tracks[i].id.clone()).into();
     assert_eq!(made.len(), 1);
     assert_eq!((made[0].0.as_str(), &made[0].2), ("Night drives", &wanted));
+    assert_eq!(rt.state.home.sidebar_playlist("PLcopy1"), Some(("Night drives", true)));
+    assert!(rt.find("notice-open").is_some());
     // Undo takes the playlist back, and not the answers.
     rt.click("notice-act");
     until(&mut rt, |s| stands(s) == Some(Stand::Done));
@@ -311,6 +313,8 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     makes(&mut rt);
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(stands(&rt.state), Some(Stand::Unseen));
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    assert!(rt.find("notice-open").is_none());
     // The person looks too, in vain, and leaves the page.
     rt.click("import-check");
     until(&mut rt, |s| s.imports.writes.is_none());
@@ -327,6 +331,7 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     };
     let (mut rt, book) = library(mine(there), folder.path());
     until(&mut rt, |s| s.imports.jobs.iter().any(Job::finished));
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
     assert_eq!(book.lock().unwrap().writes, 0);
     rt.update(|s, _| s.navigate(Page::Home));
     assert!(rt.state.imports.jobs.is_empty());

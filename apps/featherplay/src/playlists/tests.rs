@@ -137,6 +137,49 @@ fn new_playlists_stand_in_the_sidebar_and_only_an_empty_one_opens_at_once() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_late_creation_leaves_the_next_draft_and_offers_open() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let source = s.source();
+    show(&mut s, source.clone(), Mode::Create(vec![]), "First");
+    let reply = s.hold_reply(dialog::submit);
+    show(&mut s, source, Mode::Create(vec![]), "Still typing");
+    reply(&mut s);
+    assert!(dialog_open(&s));
+    assert_eq!(s.playlists.draft.text, "Still typing");
+    assert!(browse::playlist_id(&s).is_none());
+    close(&mut s);
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.frame(0.3);
+    rt.click("notice-act");
+    assert_eq!(browse::playlist_id(&rt.state), Some(&PlaylistId("PLfixturecreated".into())));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_saved_queue_is_a_destination_before_the_library_lists_it() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("album", true).unwrap();
+    let song = s.browse_visible_song(0).unwrap().clone();
+    s.event(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+        title: "First".into(),
+        tracks: vec![TrackId("song".into())],
+        result: Ok(PlaylistId("PLone".into())),
+    }));
+    let source = s.source();
+    add(&mut s, source, vec![song]);
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    probe_wait(&mut rt, |s| s.playlists.dialog.as_ref().unwrap().library.is_some());
+    let page = rt.state.playlists.dialog.as_ref().unwrap().library.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(page.rows[0].id.0, "PLone");
+    rt.update(|s, _| { close(s); });
+    rt.frame(0.3);
+    rt.click("notice-act");
+    assert_eq!(browse::playlist_id(&rt.state), Some(&PlaylistId("PLone".into())));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_playlist_created_by_the_previous_login_never_arrives() {
     use featherplay_controller::fixtures::{FixtureSet, Fixtures};
     let mut s = crate::probe::start("library", true).unwrap();
