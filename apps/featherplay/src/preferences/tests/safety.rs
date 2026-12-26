@@ -62,6 +62,37 @@ pub(super) fn is_there(rt: &Runtime<State>, key: &str) -> bool {
     rt.presented(key).is_some()
 }
 
+/// Its last four characters tell one token from another, and no more of it is
+/// ever there.
+#[test]
+fn the_token_shows_its_last_four_characters_and_no_more() {
+    use featherplay_controller::controller::{LocalApiNotice, LocalApiStatus};
+    use featherplay_integrations::local_api::Token;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(connected);
+    to_row(&mut rt, "Access token");
+    for text in ["0123456789abcdef", "fedcba9876543210"] {
+        rt.update(|s, _| {
+            s.preferences.services.local = Some(LocalApiNotice {
+                status: LocalApiStatus::Off,
+                token: Token::new(text.repeat(4)),
+                amuse: LocalApiStatus::Off,
+            });
+        });
+        settle(&mut rt);
+        let (rest, last) = text.split_at(12);
+        let tree = format!("{:?}", rt.accessibility_tree());
+        let mut all = format!("{:?} {tree}", rt.elements());
+        assert!(tree.contains(&format!("Ends in {last}")), "{last}");
+        assert!(all.contains(&format!("• {last}")), "{last}");
+        // One more character would be too many.
+        all = all.replace(char::is_whitespace, "");
+        assert!(!all.contains(&format!("{}{last}", &rest[11..])));
+        assert!(!format!("{:?}", rt.state.preferences.services.local).contains(last));
+    }
+}
+
 #[test]
 fn a_way_to_a_setting_ends_at_something_safe_and_changes_nothing() {
     let _scope = HeadlessScopeGuard::enter();

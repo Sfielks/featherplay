@@ -3806,6 +3806,14 @@ msgid_plural "{n} min"
 msgstr[0] "{n} min"
 msgstr[1] "{n} min"
 
+#: src/preferences/services.rs
+msgid "Ends in {}"
+msgstr "Termina em {}"
+
+#: src/preferences/table.rs
+msgid "Only its end shows, so it’s safe on stream."
+msgstr "Só o final aparece, então é seguro em transmissões ao vivo."
+
 #: src/preferences/services.rs:569
 msgid "Copy token"
 msgstr "Copiar token"

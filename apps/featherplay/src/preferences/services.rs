@@ -26,7 +26,7 @@ use crate::ui::parts::{Say, setting};
 #[derive(Default)]
 pub(super) struct Services {
     pub(super) discord: Option<Status>,
-    local: Option<LocalApiNotice>,
+    pub(super) local: Option<LocalApiNotice>,
     pub(super) lastfm: Option<LastfmStatus>,
     pub(super) custom_keys: bool,
     pub(super) brainz: Option<ListenBrainzStatus>,
@@ -632,6 +632,11 @@ pub(super) fn direct(f: &Form<'_>, e: &Entry) -> Row {
 
 pub(super) fn token(f: &Form<'_>) -> Row {
     let local = f.s.preferences.services.local.as_ref();
+    // Enough to tell it from another one, and never more.
+    let end = local.and_then(|n| n.token.as_ref()).map(|token| {
+        let last = &token.as_str()[token.as_str().len() - 4..];
+        setting::quiet(f.look, &format!("•••• {last}")).label(tr!("Ends in {}", last))
+    });
     let none = f.tr(/* tr */ "There is no token yet.");
     let f = Form {
         needs: f
@@ -639,7 +644,8 @@ pub(super) fn token(f: &Form<'_>) -> Row {
             .or(local.is_none_or(|n| n.token.is_none()).then_some(&none)),
         ..*f
     };
-    Row::new([f.pill("pref-token-copy", &f.tr("Copy token"), copy_token)])
+    let copy = f.pill("pref-token-copy", &f.tr("Copy token"), copy_token);
+    Row::new(end.into_iter().chain([copy]))
 }
 
 pub(super) fn api(f: &Form<'_>, e: &Entry) -> Row {

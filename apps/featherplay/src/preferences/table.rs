@@ -839,7 +839,7 @@ pub(super) static SECTIONS: [Section; COUNT] = [
                         )
                         .words("local api server").within("API server"),
                 row("Access token")
-                    .text("Hidden, so it doesn’t show on stream.")
+                    .text("Only its end shows, so it’s safe on stream.")
                         .asks(
                             /* tr */ "How does a script use it?",
                             /* tr */ "Send an Authorization header with the word Bearer, a space and the token. Keep the token out of screenshots and shared scripts.",
