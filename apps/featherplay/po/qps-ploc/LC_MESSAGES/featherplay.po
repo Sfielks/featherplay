@@ -1706,9 +1706,13 @@ msgstr "[Your playlists go here]"
 msgid "Sign in and your playlists, albums and artists show up in this list."
 msgstr "[Sign in and your playlists, albums and artists show up in this list.]"
 
-#: src/home/view.rs:21
-msgid "Nothing on Home yet"
-msgstr "[Nothing on Home yet]"
+#: src/home/view.rs:229
+msgid "No recommendations right now"
+msgstr "[No recommendations right now]"
+
+#: src/browse/view/library.rs:1166 src/home/view.rs:238
+msgid "Find music"
+msgstr "[Find music]"
 
 #: src/home/view.rs:22
 msgid "No new releases right now"

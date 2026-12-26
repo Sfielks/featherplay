@@ -1943,9 +1943,13 @@ msgid "Sign in and your playlists, albums and artists show up in this list."
 msgstr ""
 "Faça login para que suas playlists, álbuns e artistas apareçam nesta lista."
 
-#: src/home/view.rs:21
-msgid "Nothing on Home yet"
-msgstr "Nada na Página inicial ainda"
+#: src/home/view.rs:229
+msgid "No recommendations right now"
+msgstr "Sem recomendações no momento"
+
+#: src/browse/view/library.rs:1166 src/home/view.rs:238
+msgid "Find music"
+msgstr "Encontrar músicas"
 
 #: src/home/view.rs:22
 msgid "No new releases right now"
