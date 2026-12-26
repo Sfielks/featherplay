@@ -28,7 +28,6 @@ use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::parts::list::{self, Card, Frame, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::pop::Aimed as _;
-use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, choice, felt, say, slots, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius, space};
@@ -1091,7 +1090,7 @@ fn options(s: &State, m: &Measure, open: Open) -> El {
 }
 
 /// What stands there instead of a shelf.
-fn note(s: &State, of: Sleeve, title: &'static str, line: &'static str, action: El) -> El {
+fn note(s: &State, of: Glyph, title: &'static str, line: &'static str, action: El) -> El {
     let width = Measure::of(s).words(lead(s));
     home::quiet_page(s, of, [&s.tr(title), &s.tr(line)], Some(action), width)
 }
@@ -1124,7 +1123,7 @@ fn away(s: &State) -> El {
     }
     let note = note(
         s,
-        Sleeve::Full(Glyph::Artist),
+        Glyph::Artist,
         /* tr */ "Sign in to see your library",
         /* tr */ "Your likes, playlists and albums come with your music account.",
         home::sign_in(s, "browse-login"),
@@ -1148,11 +1147,11 @@ fn failed(s: &State) -> El {
         Some(e @ ApiError::Network(_)) => {
             let what = Trouble::of(e);
             let line = what.line.unwrap_or_default();
-            note(s, Sleeve::Full(what.glyph), what.title, line, again)
+            note(s, what.glyph, what.title, line, again)
         }
         _ => note(
             s,
-            Sleeve::Full(Glyph::Library),
+            Glyph::Library,
             /* tr */ "Your library didn't load",
             /* tr */ "The music service didn't answer. Nothing is lost.",
             again,
@@ -1204,7 +1203,7 @@ fn nothing(s: &State) -> El {
     } else {
         home::act(s, "library-first", "Find music").on_press(crate::search::focus)
     };
-    let note = note(s, Sleeve::Empty(glyph), title, line, action);
+    let note = note(s, glyph, title, line, action);
     if tab == Tab::All {
         with_music(s, note, /* tr */ "To begin with")
     } else {
@@ -1231,7 +1230,7 @@ fn no_match(s: &State) -> El {
                 .on_press(super::clear_filter),
         );
     let line = s.tr("It may be under another kind, or not in your library.");
-    let of = Sleeve::Empty(Glyph::Search);
+    let of = Glyph::Search;
     let width = Measure::of(s).words(lead(s));
     home::quiet_page(s, of, [&title, &line], Some(actions), width)
 }

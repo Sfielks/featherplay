@@ -1006,10 +1006,7 @@ pub(super) const ENTRIES: &[Entry] = &[
                 quiet::quiet(&s.look, of, title, line, Some(act.on_press(count)), narrow)
             })
         };
-        let (full, empty) = (
-            quiet::Sleeve::Full(Glyph::Offline),
-            quiet::Sleeve::Empty(Glyph::Library),
-        );
+        let (full, empty) = (Glyph::Offline, Glyph::Library);
         vec![
             page(
                 "did not come",

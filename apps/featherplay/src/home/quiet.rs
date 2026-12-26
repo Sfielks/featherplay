@@ -12,7 +12,7 @@ use rune::{El, Tx, col, row};
 use super::shelves::{artwork, captions};
 use super::{Tab, request, shortcuts};
 use crate::ui::parts::list::{self, Card, Frame};
-use crate::ui::parts::quiet::{self as parts, Sleeve, quiet};
+use crate::ui::parts::quiet::{self as parts, quiet};
 use crate::ui::parts::{Can, Glyph, Say, button, say};
 use crate::ui::tokens::Type;
 use crate::{Page, State};
@@ -66,7 +66,7 @@ impl Trouble {
 }
 
 /// The page that says it, with its one button.
-pub(crate) fn page(s: &State, of: Sleeve, words: [&str; 2], act: Option<El>, width: f32) -> El {
+pub(crate) fn page(s: &State, of: Glyph, words: [&str; 2], act: Option<El>, width: f32) -> El {
     let [title, line] = words;
     let line = (!line.is_empty()).then_some(line);
     quiet(&s.look, Some(of), title, line, act, width < BESIDE)

@@ -7,7 +7,6 @@ use rune::{Cx, El, col, row};
 use super::format::{count, date, listened, plays, step_label, weekday, weekday_of};
 use super::{charts, enter, settings, tops};
 use crate::home;
-use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Say, choice};
 use crate::ui::tokens::space;
 use crate::ui::{Theme, body, button, muted, page_title, scroll, section, title};
@@ -42,7 +41,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         return if s.stats.waiting() {
             page.child(crate::browse::loading_rows(s, width).key("stats-loading"))
         } else {
-            let of = Sleeve::Full(Glyph::Stats);
+            let of = Glyph::Stats;
             let words = [
                 /* tr */ "Your stats didn't load",
                 /* tr */ "Nothing is lost.",
@@ -62,7 +61,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
         ];
         let go = home::act(s, "stats-home", "Go to Home")
             .on_press(|s: &mut State| s.navigate(Page::Home));
-        let of = Sleeve::Empty(Glyph::Stats);
+        let of = Glyph::Stats;
         return page
             .child(home::quiet_page(s, of, words, Some(go), width))
             .child(settings::past_controls(s));

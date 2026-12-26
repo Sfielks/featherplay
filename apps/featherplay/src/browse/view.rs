@@ -13,7 +13,7 @@ use super::{
 use crate::home::{self, Trouble};
 use crate::menus;
 use crate::messages::Message;
-use crate::ui::parts::quiet::{Sleeve, quiet};
+use crate::ui::parts::quiet::quiet;
 use crate::ui::parts::slots::Slots;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::{Type, space};
@@ -361,7 +361,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 };
                 let clear =
                     home::act(s, "search-again", "Clear search").on_press(crate::search::clear);
-                let of = Sleeve::Empty(Glyph::Search);
+                let of = Glyph::Search;
                 let words = [heading.as_str(), &s.tr(detail)];
                 return page.child(home::quiet_page(s, of, words, Some(clear), width));
             }
@@ -400,11 +400,11 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                     false,
                 )
             } else {
-                let of = Sleeve::Empty(if data.podcast {
+                let of = if data.podcast {
                     Glyph::Microphone
                 } else {
                     Glyph::Disc
-                });
+                };
                 home::quiet_page(s, of, [&empty(s), ""], None, width)
             });
         }
@@ -577,7 +577,7 @@ fn failed(s: &State, width: f32) -> El {
         };
         let words = [s.tr(title), what.line.map(|l| s.tr(l)).unwrap_or_default()];
         let words = words.each_ref().map(String::as_str);
-        home::quiet_page(s, Sleeve::Full(what.glyph), words, Some(act), width)
+        home::quiet_page(s, what.glyph, words, Some(act), width)
     };
     motion::answers(
         col().key("browse-failed").w_full().child(page),

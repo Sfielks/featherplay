@@ -11,23 +11,13 @@ const SMALL: f32 = 80.;
 /// Beside a line or two, where the rest of the page stands.
 pub(crate) const PART: f32 = 52.;
 
-/// The sleeve that stands for the page.
-#[derive(Clone, Copy)]
-pub(crate) enum Sleeve {
-    /// Something should be here, and did not come.
-    Full(Glyph),
-    /// Nothing is here yet.
-    Empty(Glyph),
-}
-
-fn sleeve(look: &Look, sleeve: Sleeve, side: f32) -> El {
+fn sleeve(look: &Look, glyph: Glyph, side: f32) -> El {
     // A small one stands near the shortcuts, and has their corners.
     let (sign, corner) = if side < SMALL {
         (20., radius::BAR_COVER)
     } else {
         (30., radius::cover(side))
     };
-    let (Sleeve::Empty(glyph) | Sleeve::Full(glyph)) = sleeve;
     let jacket = el()
         .size(side, side)
         .radius(corner)
@@ -42,7 +32,7 @@ fn sleeve(look: &Look, sleeve: Sleeve, side: f32) -> El {
 /// has a cover of its own.
 pub(crate) fn quiet(
     look: &Look,
-    of: Option<Sleeve>,
+    of: Option<Glyph>,
     title: &str,
     line: Option<&str>,
     act: Option<El>,
@@ -101,7 +91,7 @@ pub(crate) fn part(
         .role("status")
         .live_region(LiveRegion::Polite)
         .label(title)
-        .child(sleeve(look, Sleeve::Full(glyph), PART));
+        .child(sleeve(look, glyph, PART));
     if let Some(line) = line {
         base = base.description(line);
     }

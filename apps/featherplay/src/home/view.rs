@@ -11,7 +11,6 @@ use rune::{El, GrowthSpec, col, row};
 use super::quiet::{self, Trouble};
 use super::{Tab, band, first, origin, request, retry, select, shelves};
 use crate::browse::{Action, rows};
-use crate::ui::parts::quiet::Sleeve;
 use crate::ui::parts::{Glyph, Say, choice, pop::Aimed as _, say};
 use crate::ui::tokens::{Type, space};
 use crate::ui::{button, motion, muted, page_title, scroll, section, target, title};
@@ -212,7 +211,7 @@ fn failure(s: &State, error: &ApiError, width: f32) -> El {
     };
     let line = what.line.map(|line| s.tr(line)).unwrap_or_default();
     let words = [&s.tr(title), line.as_str()];
-    let page = quiet::page(s, Sleeve::Full(what.glyph), words, Some(act), width);
+    let page = quiet::page(s, what.glyph, words, Some(act), width);
     let saved = (s.home.tab == Tab::Feed && matches!(error, ApiError::Network(_)))
         .then(|| quiet::saved(s, width))
         .flatten();
@@ -245,7 +244,7 @@ fn nothing(s: &State, width: f32) -> El {
         }
         _ => (Glyph::Disc, None),
     };
-    let page = quiet::page(s, Sleeve::Empty(glyph), [&title, ""], act, width);
+    let page = quiet::page(s, glyph, [&title, ""], act, width);
     let page = col().key("home-nothing").w(width).child(page);
     motion::answers(page, s.wheel.reduced.get())
 }
