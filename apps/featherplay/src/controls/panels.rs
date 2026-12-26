@@ -358,12 +358,19 @@ fn speed(s: &State) -> Vec<El> {
     vec![side_by_side(choices)]
 }
 
+pub(super) fn album(s: &State) -> bool {
+    s.player.as_deref().is_some_and(|p| {
+        p.current.is_some()
+            && !p.radio
+            && matches!(p.queue.playing_from.page, Some(Place::Album(_)))
+    })
+}
+
 fn sleep(s: &State) -> Vec<El> {
     let look = &s.look;
     let timer = s.controls.sleep;
     let player = s.player.as_deref().filter(|p| p.current.is_some());
-    let album = player
-        .is_some_and(|p| !p.radio && matches!(p.queue.playing_from.page, Some(Place::Album(_))));
+    let album = album(s);
     let set = |el: El, action: SleepAction| {
         el.on_entry(move |s: &mut State, _| {
             if s.send(Action::Sleep(action)) {

@@ -205,6 +205,7 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
             Some(t) => match t.kind {
                 SleepKind::Time => tr!("{} min", t.minutes),
                 SleepKind::SongEnd => s.tr("End of song"),
+                SleepKind::ListEnd if panels::album(s) => s.tr("End of album"),
                 SleepKind::ListEnd => s.tr("End of playlist"),
             },
         };

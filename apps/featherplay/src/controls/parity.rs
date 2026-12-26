@@ -412,6 +412,9 @@ fn the_sleep_timer_is_set_from_more_and_then_from_its_word() {
         sent(&mut actions).as_slice(),
         [Action::Sleep(SleepAction::Off)]
     ));
+    report(&mut rt, UiEvent::Sleep(Some(list)));
+    rt.click("more");
+    assert!(shows(&rt, "End of album"));
 }
 
 #[test]

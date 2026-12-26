@@ -203,6 +203,7 @@ pub(super) fn words(s: &State, class: Class) -> Vec<Word> {
             match timer.kind {
                 SleepKind::Time => tr!("Stops in {} min", timer.minutes),
                 SleepKind::SongEnd => s.tr("Stops after this song"),
+                SleepKind::ListEnd if panels::album(s) => s.tr("Stops after this album"),
                 SleepKind::ListEnd => s.tr("Stops after this list"),
             }
         };
