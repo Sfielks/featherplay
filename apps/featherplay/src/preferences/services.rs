@@ -215,9 +215,9 @@ pub(super) fn lastfm(f: &Form<'_>, e: &Entry) -> Row {
         ))])
     } else if services.refused {
         row.under([f.wrong(&f.tr(if services.custom_keys {
-            "Last.fm refused your API key, so your scrobbles are kept here for now. Check it under API settings, or use ListenBrainz below."
+            "Last.fm refused your API key, so your scrobbles are kept here for now. Check it in Last.fm API settings or use ListenBrainz."
         } else {
-            "Last.fm refused featherplay's key, so your scrobbles are kept here for now. Add your own API key under API settings, or use ListenBrainz below."
+            "Last.fm refused featherplay's key, so your scrobbles are kept here for now. Add your own key in Last.fm API settings or use ListenBrainz."
         }))])
     } else {
         row

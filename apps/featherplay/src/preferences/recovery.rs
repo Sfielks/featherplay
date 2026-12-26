@@ -141,7 +141,7 @@ impl Problem {
             Self::Age(false) => (failure::age_restricted(false), tr!("Sign in")),
             Self::Lastfm => (
                 tr!(
-                    "Last.fm refused featherplay's key. Add your own API key under API settings, or use ListenBrainz below."
+                    "Last.fm refused featherplay's key. Add your own key in Last.fm API settings or connect ListenBrainz in Settings → Scrobbling."
                 ),
                 tr!("Last.fm API settings"),
             ),

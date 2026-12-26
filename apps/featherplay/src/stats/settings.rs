@@ -76,17 +76,24 @@ impl Past {
         match self.saved {
             Some((n, Some(last))) if n > 0 => trn!(
                 "{} listen brought in, the latest from {}."
-                | "{} listens brought in, the latest from {}." % n,
-                count(n), date(last.div_euclid(86_400))),
+                    | "{} listens brought in, the latest from {}." % n,
+                count(n),
+                date(last.div_euclid(86_400))
+            ),
             None => tr!("Loading").into(),
-            _ if self.connection == Some(ListenBrainzStatus::SignedIn) => tr!("Bring in your ListenBrainz listens from before featherplay.").into(),
-            _ => tr!("Connect ListenBrainz under Services to bring in your listens from before featherplay.").into(),
+            _ if self.connection == Some(ListenBrainzStatus::SignedIn) => {
+                tr!("Bring in your ListenBrainz listens from before featherplay.").into()
+            }
+            _ => tr!(
+                "Connect ListenBrainz in Settings → Scrobbling to bring in your earlier listens."
+            )
+            .into(),
         }
     }
 }
 
 /// The controller checks both scrobblers in response to LastfmStatus.
-/// The user may visit an empty Stats page before opening Services.
+/// The user may visit an empty Stats page before opening Scrobbling.
 #[cfg(not(feature = "probe"))]
 pub(super) fn check_connection(s: &mut State) {
     if s.stats.past.connection.is_none() {
