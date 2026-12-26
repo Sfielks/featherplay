@@ -3,7 +3,7 @@ use rune::{Tx, col, el, row};
 
 use super::*;
 use crate::ui::parts::pop::{Aimed as _, Entry as _};
-use crate::ui::parts::{Glyph, Say, menu, say, target};
+use crate::ui::parts::{Glyph, Say, say, target};
 use crate::ui::tokens::{Type, height, radius};
 
 const LINE: f32 = 64.;
@@ -121,20 +121,13 @@ pub(crate) fn plus_menu(s: &State) -> Option<El> {
     if !plus_open(s) {
         return None;
     }
-    let entry = |key: &str, name: &str, glyph| {
-        let of = menu::Row {
-            glyph: Some(glyph),
-            ..menu::Row::default()
-        };
-        menu::item(&s.look, Say::new(key, name), of)
-    };
     let (make, import) = (s.tr("New playlist…"), s.tr("Import playlists…"));
     let entries = vec![
-        entry("library-create-new", &make, Glyph::Plus).on_entry(|s, tx| {
+        page::entry(s, "library-create-new", &make, Glyph::Plus).on_entry(|s, tx| {
             close_menu(s);
             crate::playlists::create_from_menu(s, "library-create", tx);
         }),
-        entry("library-create-import", &import, Glyph::Into).on_entry(|s, _| open(s)),
+        page::entry(s, "library-create-import", &import, Glyph::Into).on_entry(|s, _| open(s)),
     ];
     let name = s.tr("New playlist or import");
     let of = ("library-create", rune::Align::End);

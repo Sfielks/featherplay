@@ -410,10 +410,7 @@ fn looks(s: &mut State, does: Does) {
 
 /// A person looked, and there is no such playlist.
 pub(super) fn not_there(s: &mut State) {
-    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
-    if let (Some((id, list)), Some(wish)) = (shown, s.imports.wish_mut()) {
-        wish.unmade();
-        save(s, id, Unkept::List(list));
+    if page::change_shown(s, Wish::unmade).is_some() {
         changed(s);
     }
 }

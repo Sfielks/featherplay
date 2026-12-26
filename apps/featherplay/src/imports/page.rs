@@ -329,13 +329,18 @@ pub(super) fn again(s: &mut State, at: usize, tx: &mut Tx) {
 }
 
 fn search_again(s: &mut State, which: impl Fn(usize, &Answer) -> bool) {
-    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
-    if let (Some((id, list)), Some(wish)) = (shown, s.imports.wish_mut()) {
-        wish.search_again(which);
-        save(s, id, Unkept::List(list));
+    if let Some(id) = change_shown(s, |wish| wish.search_again(which)) {
         run(s, id);
         changed(s);
     }
+}
+
+/// Changes the playlist that is shown and saves it. The number of its import.
+pub(super) fn change_shown<T>(s: &mut State, change: impl FnOnce(&mut Wish) -> T) -> Option<u64> {
+    let (id, list) = s.imports.shown().map(|(job, list)| (job.id, list))?;
+    change(s.imports.wish_mut()?);
+    save(s, id, Unkept::List(list));
+    Some(id)
 }
 
 pub(super) fn put_back(s: &mut State, at: usize) {
@@ -566,27 +571,10 @@ pub(super) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
     let page = if layout.stacked {
         songs(s, job, at, width, gutter, Some(head))
     } else {
-        let side = crate::ui::plain_scroll("import-head")
-            .w(layout.side)
-            .min_w(layout.side)
-            .max_w(layout.side)
-            .pt(14.)
-            .pb(s.class().foot() + 8.)
-            .child(head);
+        let head = crate::ui::plain_scroll("import-head").child(head);
         let list = layout.list.min(1160.);
-        row()
-            .w_full()
-            .grow(1.)
-            .min_h(0.)
-            .items_start()
-            .justify_center()
-            .gap(layout.gap)
-            .child(side.h_full())
-            .child(
-                songs(s, job, at, list, gutter, None)
-                    .max_w(list + 2. * gutter)
-                    .h_full(),
-            )
+        let songs = songs(s, job, at, list, gutter, None);
+        layout.beside(s, head, songs, (list, gutter))
     };
     let page = col().w_full().grow(1.).min_h(0.).child(page);
     if s.imports.menu == Some(Menu::More) {
@@ -1134,27 +1122,29 @@ pub(super) fn beside(
     motion::pop(panel, s.wheel.reduced.get())
 }
 
+/// A line of such a menu.
+pub(super) fn entry(s: &State, key: &str, name: &str, glyph: Glyph) -> El {
+    let of = menu::Row {
+        glyph: Some(glyph),
+        ..menu::Row::default()
+    };
+    menu::item(&s.look, Say::new(key, name), of)
+}
+
 fn more(s: &State, id: u64, wish: &Wish) -> El {
     use crate::ui::parts::pop::Entry as _;
-    let entry = |key: &str, name: &str, glyph| {
-        let of = menu::Row {
-            glyph: Some(glyph),
-            ..menu::Row::default()
-        };
-        menu::item(&s.look, Say::new(key, name), of)
-    };
     let mut all = Vec::new();
     if wish.counts().missing > 0 && !wish.exact() {
         let again = s.tr("Search the missing ones again");
         all.push(
-            entry("import-again", &again, Glyph::Search).on_entry(move |s, _| {
+            entry(s, "import-again", &again, Glyph::Search).on_entry(move |s, _| {
                 close_menu(s);
                 search_again(s, |_, state| *state == Answer::Missing);
             }),
         );
     }
     let away = s.tr("Remove this import");
-    all.push(entry("import-remove", &away, Glyph::Bin).on_entry(move |s, _| remove(s, id)));
+    all.push(entry(s, "import-remove", &away, Glyph::Bin).on_entry(move |s, _| remove(s, id)));
     let of = ("import-more", Align::Start);
     beside(s, of, "import-more-menu", &s.tr("More"), all)
 }
