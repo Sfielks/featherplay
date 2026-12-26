@@ -136,10 +136,15 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         let had = matches!(event, WindowEvent::RedrawRequested)
             .then(|| covered::before(&mut self.windows, id))
             .flatten();
+        #[cfg(windows)]
+        let jump = matches!(event, WindowEvent::Resized(size)
+            if covered::jumps(&mut self.windows, id, size));
         self.windows.window_event(events, id, event);
         #[cfg(windows)]
         if let Some(had) = had {
             covered::after(&mut self.windows, &had);
+        } else if jump && !events.exiting() {
+            covered::resize(&mut self.windows, events);
         }
     }
 

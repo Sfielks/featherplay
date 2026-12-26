@@ -534,3 +534,20 @@ fn up_next_opened_under_another_window_is_drawn_in_its_place() {
     rig.rt.frame(0.);
     assert_eq!(place(&rig), open);
 }
+
+#[cfg(windows)]
+#[test]
+fn a_covered_resize_places_up_next_in_the_first_frame() {
+    let mut rig = Rig::new(Journey::UpNext, ReduceMotion::Off);
+    rig.turn_and_wait();
+    rig.rt.set_live_visible(false);
+    for (width, height) in [(2560., 1392.), (1280., 830.)] {
+        rig.rt.set_viewport((width, height), 1.);
+        // The new view binds the panel's position during this frame.
+        let hidden = crate::renderer::covered::sample(rig.rt.core_mut()).unwrap();
+        rig.rt.core_mut().settle_reveal();
+        rig.rt.frame(FRAME);
+        rig.rt.core_mut().frame.live.state = hidden;
+        assert_eq!(rig.at(), Some(width - crate::scene::PANEL));
+    }
+}
