@@ -514,7 +514,10 @@ fn select_library(s: &mut State, tab: Tab) {
     if tab == Tab::All {
         b.content = b.shelves();
     } else if let Some(rows) = b.take_kept(tab) {
-        b.content = Content::single(rows);
+        b.content = Content {
+            preview: true,
+            ..Content::single(rows)
+        };
     }
     start(s, Page::Library, true);
     s.browse.reorder();
@@ -1224,7 +1227,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
     let playing = s.player.as_ref().and_then(|p| p.current.as_ref());
     match update {
         Update::Loaded(mut data) if active => {
-            let cached = data.is_cached();
+            let cached = data.preview;
             let complete = !data.partial;
             let tab = (library == Page::Library).then_some(b.tab);
             let mend = |data: &mut Content| {
@@ -1266,7 +1269,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             }
         }
         Update::Shelf(i, mut data) if active && b.content.all => {
-            let (cached, complete) = (data.is_cached(), !data.partial);
+            let (cached, complete) = (data.preview, !data.partial);
             let fresh = !cached || matches!(&*origin, Source::Unreachable);
             let mend = |data: &mut Content| b.mend(Tab::SHELVES[i], data, complete && !cached);
             if !data.accept_cache(mend) {

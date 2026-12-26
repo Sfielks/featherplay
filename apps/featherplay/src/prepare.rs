@@ -437,9 +437,20 @@ mod tests {
                 s.event(UiEvent::Together(Some(room)));
             }
             let mut actions = s.transport.capture_actions();
+            let preview = !playing && !guest;
+            if preview {
+                let fixtures = s.transport.catalog.fixtures().unwrap();
+                let mut old = fixtures.library_songs().unwrap().remove(0);
+                old.id = TrackId("cached-song".into());
+                s.preview_library_songs(old.clone());
+                assert_eq!(s.browse_visible_song(0).unwrap().id, old.id);
+                opened(&mut s);
+            }
             let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
             rt.frame(0.);
-            rt.click("library-songs");
+            if !preview {
+                rt.click("library-songs");
+            }
             crate::browse::tests::wait_for(&mut rt, "liked songs", |rt| {
                 crate::browse::perf_ready(&rt.state) == Ok(true)
             });

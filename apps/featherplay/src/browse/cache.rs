@@ -138,9 +138,12 @@ pub(super) struct Pending {
 }
 
 impl Content {
-    /// A preview can be older than Home's last live list while a save is queued.
-    pub(super) fn is_cached(&self) -> bool {
-        self.cache.as_ref().is_some_and(|p| p.save.is_none())
+    fn from_disk(rows: Rows, permit: LibraryCache) -> Self {
+        Self {
+            preview: true,
+            cache: Some(Pending { permit, save: None }),
+            ..Self::single(rows)
+        }
     }
 
     /// Called only after the UI checked the visit and the source. A login
@@ -201,11 +204,7 @@ async fn read_with_cache<T: DeserializeOwned + Send + 'static>(
         tokio::pin!(fresh, cached);
         let mut show = |cached| {
             if let Ok(Some(rows)) = cached {
-                let mut data = Content::single(rows);
-                data.cache = Some(Pending {
-                    permit: cache.permit.clone(),
-                    save: None,
-                });
+                let data = Content::from_disk(rows, cache.permit.clone());
                 emit(Update::Loaded(data));
             }
         };
@@ -256,6 +255,23 @@ async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>
         cache: pending,
         ..Content::single(rows(result.rows))
     })
+}
+
+#[cfg(all(test, feature = "probe"))]
+impl State {
+    /// Deliver the disk preview before the fixture's live reply reaches the page.
+    pub(crate) fn preview_library_songs(&mut self, song: Track) {
+        super::select_library(self, Tab::Songs);
+        let dir = tempfile::tempdir().unwrap();
+        let permit = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        let data = Content::from_disk(data::tracks(vec![song]), permit);
+        super::receive(
+            self,
+            self.browse.generation,
+            self.source(),
+            Update::Loaded(data),
+        );
+    }
 }
 
 /// What the disk has once this list has come for the Library's page.
@@ -367,7 +383,7 @@ mod tests {
             )
             .await
             .unwrap();
-            assert!(!content.is_cached());
+            assert!(!content.preview);
             assert!(content.accept_cache(|data| browse.mend(Tab::Artists, data, complete)));
         }
         assert!(task::writes_done(Duration::from_secs(10)).await);
@@ -382,7 +398,7 @@ mod tests {
             .await;
         assert!(matches!(result, Err(ApiError::Network(_))));
         let mut data = cached.unwrap();
-        assert!(data.is_cached());
+        assert!(data.preview);
         let Rows::Cards(cards) = &data.groups[0].rows else {
             panic!()
         };

@@ -42,6 +42,8 @@ pub(super) struct Content {
     /// The Library's All: a group for each kind.
     pub all: bool,
     pub dated: bool,
+    /// Still showing a saved list while this visit waits for live rows.
+    pub preview: bool,
     pub cache: Option<cache::Pending>,
 }
 
