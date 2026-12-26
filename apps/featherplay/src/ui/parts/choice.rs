@@ -99,6 +99,11 @@ pub(crate) enum Room {
 }
 
 impl Room {
+    /// How wide the row is in it.
+    pub(crate) fn wide(self, names: &[&str]) -> f32 {
+        self.slots(names, height::ANSWER).inset(INSET).wide()
+    }
+
     fn slots(self, names: &[&str], high: f32) -> Slots {
         let (Self::UpTo(room) | Self::All(room)) = self;
         let room = (room - 2. * INSET).max(1.);
@@ -269,7 +274,8 @@ fn dragged(
             let by = drag.x - drag.start_x;
             match drag.phase {
                 Phase::Move if s.dragged_answer.is_some() || by.abs() > SLACK => {
-                    let (first, last) = (middles[0], middles[middles.len() - 1]);
+                    let first = middles.iter().copied().fold(f32::MAX, f32::min);
+                    let last = middles.iter().copied().fold(0., f32::max);
                     let middle = (middles[at] + by).clamp(first, last);
                     s.dragged_answer = Some((key.clone(), middle));
                 }

@@ -384,19 +384,20 @@ impl<'a> Form<'a> {
         let names: Vec<_> = answers.all.iter().map(|a| a.label.as_str()).collect();
         let at = answers.at;
         let key = format!("pref-{}", e.name);
-        let width = choice::answer_width(&names);
+        let least = choice::answer_width(&names);
         let choices = format!("{key}-choices");
-        if width > self.col {
+        if least > self.col {
             let list = self.list(e, None, answers).focus_return(choices);
             return Row::new([list]).safe(key);
         }
+        let room = choice::Room::UpTo(self.col);
         let of = choice::Answers {
             label: &name,
             key: &key,
             names: &names,
             keys: &|i| format!("{key}-{i}"),
             chosen: at,
-            room: choice::Room::UpTo(self.col),
+            room,
             can: self.can(),
         };
         let (act, row) = (answers.act, self.of);
@@ -421,7 +422,7 @@ impl<'a> Form<'a> {
             });
         }
         let mut row = Row::new([group]).safe(safe);
-        row.choice_width = Some(width);
+        row.choice_width = Some(room.wide(&names));
         row
     }
 

@@ -255,3 +255,34 @@ fn the_hand_keeps_its_band_until_the_sound_changes() {
     press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("pref-Equalizer"));
 }
+
+/// Reset and Bring back come while a band is held, wherever the answers leave them.
+#[test]
+fn no_band_moves_from_under_the_hand_when_the_actions_come() {
+    use featherplay_store::Equalizer;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let band = "pref-1 kHz";
+    for width in [640., 700., 740., 900., 960., 1000., 1280.] {
+        let mut rt = sized(width, |s| {
+            s.preferences.tab = Tab::Sound;
+            s.settings.equalizer = Equalizer::Bass;
+            s.settings.equalizer_bands = [5, 4, 3, 2, 1];
+        });
+        rt.update(move |_, tx| tx.scroll_into_view(band));
+        settle(&mut rt);
+        assert!(rt.presented("pref-reset-eq").is_none());
+        let [left, top, w, h] = at(&rt, band);
+        let (x, y) = (left + w * 0.5, top + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y - 30.);
+        settle(&mut rt);
+        assert_eq!(rt.state.settings.equalizer, Equalizer::Custom);
+        for key in ["pref-reset-eq", "pref-eq-back"] {
+            assert!(rt.presented(key).is_some(), "{key} at {width}");
+        }
+        assert_eq!(at(&rt, band)[1], top, "at {width}");
+        rt.pointer_up(x, y - 30.);
+    }
+}
