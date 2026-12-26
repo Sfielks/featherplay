@@ -137,6 +137,7 @@ pub(super) fn menu(s: &State) -> El {
         let name = if active { chosen(s) } else { s.tr(label) };
         let mut item = hit(t, &key, &name)
             .role("menuitem")
+            .focus_ring(2., -2., t.accent)
             .a11y_selected(active)
             .h(36.)
             .px(10.)
@@ -167,6 +168,7 @@ pub(super) fn menu(s: &State) -> El {
             super::reorder(s);
         }));
     }
+    let panel = crate::ui::parts::menu::scrolling(panel);
     let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     crate::ui::motion::pop(panel, s.wheel.reduced.get())
 }

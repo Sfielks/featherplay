@@ -1085,7 +1085,7 @@ fn options(s: &State, m: &Measure, open: Open) -> El {
             }
         }
     }
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, menu::scrolling(panel));
     motion::pop(panel, s.wheel.reduced.get())
 }
 

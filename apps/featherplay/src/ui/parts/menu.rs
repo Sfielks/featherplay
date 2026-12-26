@@ -38,6 +38,27 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
+/// Keep the surface, modal and keyboard group on the anchor. Its contents
+/// can scroll together when the anchor has less room than the rows need.
+pub(crate) fn scrolling(mut panel: El) -> El {
+    let rows = std::mem::take(&mut panel.children);
+    let key = format!("{}-rows", panel.key_ref().unwrap());
+    // The title bar takes presses above the page, including over a drawer.
+    let panel = panel.anchored_in("page-body");
+    // at_chosen owns the scroll listener while a menu is open.
+    panel.child(
+        col()
+            .key(key)
+            .w_full()
+            .shrink()
+            .min_h(0.)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(rows),
+    )
+}
+
 /// Whether somebody went elsewhere in the list that is open. Until then its chosen entry
 /// stays in view, however many more come before it.
 #[derive(Default)]

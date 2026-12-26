@@ -693,6 +693,33 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
         top >= 0. && y + row <= top + h && top + h <= 800.,
         "panel top {top}, height {h}, Delete top {y}, height {row}"
     );
+    // The full menu cannot fit at 150% in a 600-point window. The wheel
+    // and a wrap from Play to Delete must both reach the last command.
+    rt.set_viewport((1045., 400.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
+    let [x, y, w, h] = rt.presented("sidebar-menu").unwrap().0;
+    assert!(
+        y >= crate::chrome::BELOW && y + h <= 400.,
+        "menu at {y}, height {h}"
+    );
+    let before = rt.presented("sidebar-delete").unwrap().0[1];
+    rt.wheel(x + w * 0.5, y + h * 0.5, -180.);
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.presented("sidebar-delete").unwrap().0[1] < before);
+    rt.update(|_, tx| tx.focus("sidebar-play", true));
+    rt.frame(0.);
+    for (direction, key) in [(Key::Up, "sidebar-delete"), (Key::Down, "sidebar-play")] {
+        crate::probe::press(&mut rt, direction);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some(key));
+        let [_, top, _, high] = rt.presented(key).unwrap().0;
+        assert!(top >= y && top + high <= y + h, "{key} at {top}");
+    }
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
     rt.click("sidebar-pin");
     open(&mut rt, first);
     assert!(rt.find("sidebar-unpin").is_some());

@@ -4,6 +4,7 @@ use super::drops::{self, Opens};
 use super::*;
 use crate::shell::{Fold, ROW as WIDE, SidebarRows};
 use crate::ui::parts::list::{Now, dot};
+use crate::ui::parts::menu;
 pub(super) use crate::ui::parts::navigation::HIGH as ROW;
 use crate::ui::parts::navigation::{self as nav, NAME};
 use crate::ui::parts::slots::{self, Slots};
@@ -557,7 +558,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
         list = list.child(fade.on(none.w(WIDE).px(12.).pt(6.)));
     }
     if let Some(menu) = context_menu(s) {
-        let menu = crate::frosted::Surface::Menu.apply(s, s.look.menu(menu));
+        let menu = crate::frosted::Surface::Menu.apply(s, menu);
         group = group.portal("home-popup", ui::motion::pop(menu, s.wheel.reduced.get()));
     }
     group.child(list)
@@ -765,29 +766,18 @@ fn context_menu(s: &State) -> Option<El> {
     if !entry.subtitle.is_empty() {
         caption = caption.child(ui::line(&plain(&entry.subtitle), 12., 400., t.dim));
     }
-    let divider = || {
-        row()
-            .h(9.)
-            .center_y()
-            .child(el().w_full().h(1.).fill(t.border))
+    let trigger = if liked {
+        "liked-songs".to_owned()
+    } else {
+        row_key(sidebar_list(s), &entry)
     };
-    let mut menu = col()
-        .key("sidebar-menu")
-        .role("menu")
-        .label(label)
-        .w(256.)
-        .padding(8.)
-        .radius(12.)
-        // Rune shifts along the chosen edge. The sidebar always has room
-        // to its right, so let the menu flip or slide vertically at the pointer.
-        .anchored_rect([at.x, at.y, 0., 0.], Side::Right, Align::Start, 0.)
+    let divider = || menu::line(&s.look);
+    let mut menu = menu::menu(&s.look, "sidebar-menu", &label, &trigger, 256.)
+        .anchored_rect_fit([at.x, at.y, 0., 0.], Side::Right, Align::Start, 0.)
         .modal(true, |s: &mut State| {
             s.home.shortcuts.dismiss_sidebar_menu()
         })
         .modal_wheel_outside(true)
-        .hit()
-        .focus_group()
-        .focus_group_wrap(true)
         .child(
             row()
                 .h(56.)
@@ -811,14 +801,13 @@ fn context_menu(s: &State) -> Option<El> {
     let action = |pick, key: &'static str, name: String, icon: Icon| {
         let source = s.source();
         let place = place.clone();
-        hit(t, key, &name)
-            .role("menuitem")
-            .h(36.)
-            .px(8.)
-            .gap(12.)
-            .child(icon.element(20., t.text))
-            .child(ui::body(t, &name).shrink().help_when_truncated(&name))
-            .on_press(move |s: &mut State, tx: &mut Tx| {
+        let face = || icon.element(20., s.look.ink2);
+        let row = menu::Row {
+            face: Some(&face),
+            ..menu::Row::default()
+        };
+        menu::item(&s.look, Say::new(key, &name), row).on_press(
+            move |s: &mut State, tx: &mut Tx| {
                 if same_login(s, &source)
                     && !crate::account::pending(s)
                     && s.home
@@ -845,7 +834,8 @@ fn context_menu(s: &State) -> Option<El> {
                         _ => {}
                     }
                 }
-            })
+            },
+        )
     };
     let player = !s.following();
     if player {
@@ -888,7 +878,7 @@ fn context_menu(s: &State) -> Option<El> {
             menu = menu.child(action(Copy, "sidebar-copy", s.tr("Copy link"), Icon::Open));
         }
         if liked {
-            return Some(menu.children(copy_all));
+            return Some(menu::scrolling(menu.children(copy_all)));
         }
     } else {
         let go = if entry.kind == Kind::Album {
@@ -939,7 +929,7 @@ fn context_menu(s: &State) -> Option<El> {
             })
         };
     }
-    Some(menu)
+    Some(menu::scrolling(menu))
 }
 
 fn copy_all(s: &mut State, tx: &mut Tx, source: Arc<Source>, entry: &Entry) {

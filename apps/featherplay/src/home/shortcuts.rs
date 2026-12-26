@@ -1581,6 +1581,7 @@ fn actions_menu(s: &State, i: usize, place: &Place, at: Option<&rune::PointerPre
         menu = menu.child(
             hit(&s.theme, &format!("home-shortcut-action-{label}"), &name)
                 .role("menuitem")
+                .focus_ring(2., -2., s.theme.accent)
                 .h(36.)
                 .px(8.)
                 .gap(12.)
@@ -1618,7 +1619,7 @@ fn actions_menu(s: &State, i: usize, place: &Place, at: Option<&rune::PointerPre
                 }),
         );
     }
-    menu
+    parts::menu::scrolling(menu)
 }
 
 fn pinned(s: &State, kind: Kind, id: &str) -> Option<bool> {

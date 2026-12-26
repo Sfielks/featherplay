@@ -1125,6 +1125,7 @@ pub(super) fn beside(
     .focus_group_axis(FocusGroupAxis::Vertical)
     .focus_group_wrap(true)
     .children(entries);
+    let panel = crate::ui::parts::menu::scrolling(panel);
     let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     motion::pop(panel, s.wheel.reduced.get())
 }

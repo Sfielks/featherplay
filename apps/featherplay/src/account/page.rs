@@ -391,7 +391,7 @@ impl Draw<'_> {
             let item = menu::item(&s.look, Say::new(&key, browser.name), of);
             panel = panel.child(on(item, revision, Act::Browser(i)));
         }
-        let panel = crate::frosted::Surface::Menu.apply(s, panel);
+        let panel = crate::frosted::Surface::Menu.apply(s, menu::scrolling(panel));
         motion::pop(panel, s.wheel.reduced.get())
     }
 

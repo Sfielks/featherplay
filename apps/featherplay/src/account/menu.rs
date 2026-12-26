@@ -71,7 +71,7 @@ pub(super) fn menu(s: &State) -> El {
         let item = menu::item(look, Say::new(key, &s.tr(name)), of);
         panel = panel.child(page::on(item, revision, act));
     }
-    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let panel = crate::frosted::Surface::Menu.apply(s, menu::scrolling(panel));
     motion::pop(panel, s.wheel.reduced.get())
 }
 
