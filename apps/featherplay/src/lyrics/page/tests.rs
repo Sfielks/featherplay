@@ -458,6 +458,40 @@ fn lines_at_rest_are_drawn_as_if_they_followed_their_values() {
 }
 
 #[test]
+fn skipping_again_preserves_the_ink_of_every_fading_voice() {
+    let _scope = HeadlessScopeGuard::enter();
+    // Two voices overlap briefly before the next line starts.
+    for (start, voices) in [(34_400., 2), (36_000., 1)] {
+        let mut rt = open("blue-both-36000-paused");
+        rt.update(|s, _| s.position = start);
+        run(&mut rt, 0.6);
+        assert_eq!(
+            rt.state.page.layer.as_ref().unwrap().lit.lines.len(),
+            voices
+        );
+        let ink = |rt: &Runtime<Preview>| {
+            let set = &rt.state.page.layer.as_ref().unwrap().sets[0];
+            [2, 3].map(|i| {
+                let n = set.layout.find(Kind::Line(i)).unwrap();
+                set.lives[n].ink[0].get()
+            })
+        };
+        rt.update(|s, _| s.position = 26_000.);
+        run(&mut rt, 0.1);
+        let fading = ink(&rt);
+        if voices == 2 {
+            assert_eq!(fading[0], fading[1]);
+        }
+        // Another skip without advancing the fade cannot change the unsung ink.
+        rt.update(|s, _| s.position = 22_000.);
+        rt.frame(0.);
+        assert_eq!(ink(&rt), fading);
+        run(&mut rt, 0.6);
+        assert_eq!(rt.wake_deadline(), None);
+    }
+}
+
+#[test]
 fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = open("blue-both-36000");

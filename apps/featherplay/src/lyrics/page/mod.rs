@@ -456,13 +456,10 @@ impl Page {
         // What is sung.
         let (relit, moved_on) = layer.light(now / stage.speed);
         dirty |= relit;
-        if dirty {
-            layer.kindle();
-        }
         if dirty || jump {
             layer.follow(stage, clock, jump);
         }
-        let riding = layer.ride(clock);
+        let (riding, faded) = layer.ride(clock);
 
         // Where the page stands.
         let mut resumed = std::mem::take(&mut self.asked);
@@ -486,6 +483,10 @@ impl Page {
         let moved = moved_on || resumed;
         if follows && (moved || dirty) {
             layer.go(stage, clock, jump || !stage.running && !moved);
+        }
+        dirty |= faded;
+        if dirty {
+            layer.kindle();
         }
         let mut frames = layer.step(stage, clock, tx);
         dirty |= layer.reach();

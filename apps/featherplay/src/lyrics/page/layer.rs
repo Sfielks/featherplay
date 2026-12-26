@@ -579,23 +579,22 @@ impl Layer {
         (self.lit != self.before, self.lit.stop != self.before.stop)
     }
 
-    /// Keep the light of every line that is sung, and of the last one.
+    /// A word sweep belongs to its voice until the last of its light is gone.
     pub fn kindle(&mut self) {
         let Some(words) = self.body.words().filter(|w| w.timed) else {
             return;
         };
-        let (lit, last) = (&self.lit.lines, self.before.lead);
         for set in &mut self.sets {
             set.runs
-                .retain(|r| lit.contains(&r.line) || Some(r.line) == last);
-            for &i in lit {
-                let verse = &words.verses[i];
+                .retain(|r| self.voices.iter().any(|v| v.0 == r.line));
+            for &(i, _) in &self.voices {
                 if set.runs.iter().any(|r| r.line == i) {
                     continue;
                 }
                 let Some(at) = set.layout.find(Kind::Line(i)) else {
                     continue;
                 };
+                let verse = &words.verses[i];
                 let rows = &set.layout.blocks[at].words;
                 set.runs.extend(word::light(
                     i,
@@ -704,8 +703,8 @@ impl Layer {
         }
     }
 
-    /// Move the light along. Whether there is more to come.
-    pub fn ride(&mut self, clock: f64) -> bool {
+    /// Whether the light is moving and whether any voices have faded out.
+    pub fn ride(&mut self, clock: f64) -> (bool, bool) {
         let (now, trip) = &mut self.ride;
         if let Some(at) = trip.place(clock) {
             *now = at;
@@ -713,9 +712,11 @@ impl Layer {
                 trip.clear();
             }
         }
+        let before = self.voices.len();
         self.voices
             .retain(|(_, light)| light.to > 0. || !light.over(clock));
-        trip.moving(clock) || self.voices.iter().any(|(_, light)| !light.over(clock))
+        let moving = trip.moving(clock) || self.voices.iter().any(|(_, light)| !light.over(clock));
+        (moving, before != self.voices.len())
     }
 
     /// Every line in the ink, the size and the focus of its distance from the
