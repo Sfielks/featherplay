@@ -484,9 +484,14 @@ impl Controller {
         }
     }
 
-    /// Whether what this edit names is still there: the songs it clears, or one of the two it
-    /// goes between.
+    /// Whether what this edit names is still there: the songs it clears, one of those that are
+    /// to play next, or one of the two it goes between.
     pub(super) fn has_place(&self, edit: &QueueAction, shown: &SharedTracks) -> bool {
+        if let QueueAction::PlayNextUpcoming(rows) = edit
+            && self.player.queue().rows(rows).is_empty()
+        {
+            return false;
+        }
         edit.applies_to(shown, &self.shown_upcoming) && self.insert_row(edit).is_some()
     }
 

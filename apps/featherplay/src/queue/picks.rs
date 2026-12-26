@@ -244,11 +244,16 @@ pub(super) fn act(
             rows: songs,
         },
     };
+    // Nothing is said where it comes next already.
+    let moves = n == 1 && first > 0 && act == Act::Next;
+    let next = moves.then(|| player.upcoming[first].clone());
     if !s.edit_queue(edit, source.clone()) {
         return None;
     }
     if n > 1 {
         moved(s, n, source);
+    } else if let Some(song) = next {
+        super::comes_next(s, &song);
     }
     Some(if act == Act::Down { to + n - 1 } else { to })
 }

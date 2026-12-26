@@ -6,7 +6,7 @@ use featherplay_controller::controller::{Action, QueueAction, UiEvent};
 use featherplay_core::model::TrackId;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
-use super::Edit;
+use super::{Act, Edit};
 use crate::{State, probe, shell};
 
 const CTRL: Mods = Mods {
@@ -234,6 +234,37 @@ fn picks_stay_on_their_songs_when_another_one_goes_to_the_front() {
     d.rt.click("play-next-3");
     d.changed(&was);
     assert_eq!(d.picked(), [1, 3]);
+}
+
+/// Once, and not of one that is first already or that has gone meanwhile.
+#[test]
+fn one_song_that_plays_next_says_so() {
+    let mut d = Desk::new();
+    let id = |s: &State, i: usize| s.player.as_ref().unwrap().upcoming.ids()[i];
+    let was = d.ids();
+    d.rt.update(|s, _| Edit::One(id(s, 0), Act::Next).apply(s, &s.source()));
+    d.answered();
+    assert_eq!((d.ids(), d.said()), (was.clone(), None));
+
+    d.rt.update(|s, _| {
+        let gone = id(s, 2);
+        Edit::One(gone, Act::Remove).apply(s, &s.source());
+        Edit::One(gone, Act::Next).apply(s, &s.source());
+    });
+    d.answered();
+    assert_eq!(d.ids().len(), was.len() - 1);
+    assert!(!d.said().unwrap_or_default().contains("Playing next"));
+
+    let was = d.ids();
+    let last = d.rt.state.player.as_ref().unwrap().upcoming[3].clone();
+    d.rt.update(|s, _| Edit::One(id(s, 3), Act::Next).apply(s, &s.source()));
+    d.changed(&was);
+    let said = d.said().unwrap();
+    assert!(
+        said.contains("Playing next") && said.contains(&*last.display_title()),
+        "{said}"
+    );
+    assert!(d.rt.state.queue.telling.is_empty());
 }
 
 #[test]

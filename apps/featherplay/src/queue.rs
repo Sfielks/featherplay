@@ -387,17 +387,30 @@ impl Edit {
 struct Telling {
     number: u64,
     /// With the way back, when that was really done.
-    done: Message,
+    done: Option<Message>,
     /// It adds songs, so it is also said when it was refused.
     adds: bool,
-    /// For songs that play at once, as nothing else does. That is not undone.
-    plays: Option<Message>,
+    /// For what is not undone: songs that play at once, as nothing else does, and
+    /// one song that plays next.
+    plain: Option<Message>,
 }
 
 /// What the last edit takes away or moves.
 fn took(s: &mut State, source: &Arc<Source>, message: Message) {
     let done = telling(s, source, message);
     s.queue.telling.push(done);
+}
+
+/// One song the last edit moves to the top. It goes back the way it came.
+fn comes_next(s: &mut State, song: &Track) {
+    let message =
+        crate::messages::of_songs(s, std::slice::from_ref(song), None, tr!("Playing next"));
+    s.queue.telling.push(Telling {
+        number: s.queue.asked,
+        done: None,
+        adds: false,
+        plain: Some(message),
+    });
 }
 
 /// Songs that are new there. `plays` says that the first of them does.
@@ -413,7 +426,7 @@ pub(crate) fn add(
         let done = telling(s, &source, done);
         s.queue.telling.push(Telling {
             adds: true,
-            plays,
+            plain: plays,
             ..done
         });
     }
@@ -431,9 +444,9 @@ fn telling(s: &State, source: &Arc<Source>, message: Message) -> Telling {
     });
     Telling {
         number,
-        done: message,
+        done: Some(message),
         adds: false,
-        plays: None,
+        plain: None,
     }
 }
 
@@ -447,14 +460,16 @@ pub(crate) fn say_done(s: &mut State, now: &QueueInfo) {
     outdated(s, undo);
     let through = |of: &mut Telling| of.number <= answered;
     for of in s.queue.telling.extract_if(.., through).collect::<Vec<_>>() {
-        if Some(of.number) == undo {
-            s.tell(of.done);
+        if Some(of.number) == undo
+            && let Some(done) = of.done
+        {
+            s.tell(done);
         } else if Some(of.number) == now.refused {
             if of.adds {
                 refused(s);
             }
-        } else if let Some(plays) = of.plays {
-            s.tell(plays);
+        } else if let Some(plain) = of.plain {
+            s.tell(plain);
         }
     }
 }
