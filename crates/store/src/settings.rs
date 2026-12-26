@@ -141,8 +141,8 @@ pub struct Settings {
     /// The lyrics view looks up lyrics timed by the word on Unison (by the song's video ID)
     /// and Lyrictified (by its title). Off by default; off, neither server is asked.
     pub lyrics_word_timed: bool,
-    /// Show a translation under each lyric line. Off by default; while on, lyrics
-    /// shown for a new song are sent to Google Translate.
+    /// Show a translation under each lyric line. Off by default. When on, use a
+    /// matching translation in the lyrics first, then ask Google Translate.
     pub lyrics_translation: bool,
     /// The language lyrics are translated into, kept even while translation is off:
     /// [`TRANSLATION_FOLLOWS_APP`] (the default) for the language the app shows, `"en"`, or a
@@ -151,7 +151,7 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub lyrics_translation_target: String,
     /// Show a Latin-script rendering under lyric lines written in another script. Off by
-    /// default; while on, those lines are sent to Google Translate for romanization.
+    /// default. When on, use a matching reading first, then ask Google Translate.
     pub lyrics_romanization: bool,
     /// Desktop lyrics: the strip above other apps, and how it was left.
     #[serde(deserialize_with = "lenient")]

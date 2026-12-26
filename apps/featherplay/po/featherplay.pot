@@ -3787,7 +3787,7 @@ msgid "Translate to {}"
 msgstr ""
 
 #: src/lyrics/menu.rs:65
-msgid "Show a translation under each line. While it's on, the lines on screen go to Google Translate."
+msgid "Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate."
 msgstr ""
 
 #: src/lyrics/menu.rs:71 src/preferences/rows.rs:188 src/preferences/table.rs:404 src/preferences/tests.rs:209 src/preferences/tests/each.rs:43 src/probe/gallery/parts.rs:417 src/search/view.rs:791
@@ -6373,11 +6373,11 @@ msgid "Translation"
 msgstr ""
 
 #: src/preferences/table.rs:398
-msgid "Shows the translation from Google Translate below each line."
+msgid "Shows a translation below each line."
 msgstr ""
 
 #: src/preferences/table.rs:399
-msgid "While lyrics are on screen, Google Translate gets the first eight lines, then the rest unless it detects your chosen language."
+msgid "If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
 msgstr ""
 
 #: src/preferences/table.rs:402
@@ -6385,11 +6385,11 @@ msgid "You can choose a language before turning on Translate."
 msgstr ""
 
 #: src/preferences/table.rs:405
-msgid "Uses Google Translate to show Japanese, Korean and other languages in Latin letters."
+msgid "Shows Japanese, Korean and other languages in Latin letters."
 msgstr ""
 
 #: src/preferences/table.rs:406
-msgid "While lyrics are on screen, lines in other scripts go to Google Translate, also when Translate is off."
+msgid "If there's no matching romanization, lines in other scripts go to Google Translate while lyrics are on screen, even when Translate is off."
 msgstr ""
 
 #: src/preferences/table.rs:411

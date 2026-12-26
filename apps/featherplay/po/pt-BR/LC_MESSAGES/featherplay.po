@@ -4451,12 +4451,8 @@ msgid "Translate to {}"
 msgstr "Traduzir para {}"
 
 #: src/lyrics/menu.rs:65
-msgid ""
-"Show a translation under each line. While it's on, the lines on screen go to "
-"Google Translate."
-msgstr ""
-"Exibe uma tradução abaixo de cada verso. Quando ativado, os versos na tela "
-"são enviados ao Google Tradutor."
+msgid "Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate."
+msgstr "Mostra uma tradução abaixo de cada verso. Se a letra não tiver uma tradução no idioma escolhido, os versos vão para o Google Tradutor."
 
 #: src/lyrics/menu.rs:71 src/preferences/rows.rs:188
 #: src/preferences/table.rs:404 src/preferences/tests.rs:209
@@ -7524,36 +7520,24 @@ msgid "Translation"
 msgstr "Tradução"
 
 #: src/preferences/table.rs:398
-msgid "Shows the translation from Google Translate below each line."
-msgstr "Mostra a tradução do Google Tradutor abaixo de cada verso."
+msgid "Shows a translation below each line."
+msgstr "Mostra uma tradução abaixo de cada verso."
 
 #: src/preferences/table.rs:399
-msgid ""
-"While lyrics are on screen, Google Translate gets the first eight lines, "
-"then the rest unless it detects your chosen language."
-msgstr ""
-"Com a letra na tela, o Google Tradutor recebe os oito primeiros versos. Só "
-"recebe o restante se não detectar o idioma que você escolheu."
+msgid "If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language."
+msgstr "Se não houver uma tradução no idioma escolhido, o Google Tradutor recebe os oito primeiros versos quando a letra aparece na tela. Só recebe o restante se não detectar esse idioma."
 
 #: src/preferences/table.rs:402
 msgid "You can choose a language before turning on Translate."
 msgstr "Você pode escolher um idioma antes de ativar Traduzir."
 
 #: src/preferences/table.rs:405
-msgid ""
-"Uses Google Translate to show Japanese, Korean and other languages in Latin "
-"letters."
-msgstr ""
-"Usa o Google Tradutor para mostrar japonês, coreano e outros idiomas em "
-"letras latinas."
+msgid "Shows Japanese, Korean and other languages in Latin letters."
+msgstr "Mostra japonês, coreano e outros idiomas em letras latinas."
 
 #: src/preferences/table.rs:406
-msgid ""
-"While lyrics are on screen, lines in other scripts go to Google Translate, "
-"also when Translate is off."
-msgstr ""
-"Enquanto a letra está na tela, os versos em outros alfabetos são enviados ao "
-"Google Tradutor, mesmo com Traduzir desativado."
+msgid "If there's no matching romanization, lines in other scripts go to Google Translate while lyrics are on screen, even when Translate is off."
+msgstr "Se não houver uma romanização correspondente, os versos em outros alfabetos vão para o Google Tradutor enquanto a letra estiver na tela, mesmo com Traduzir desativado."
 
 #: src/preferences/table.rs:411
 msgid "Beside the song and in the whole window."

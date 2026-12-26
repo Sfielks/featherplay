@@ -70,6 +70,9 @@ Notable changes to featherplay, newest first. The format follows
 - LRCLIB can supply word timings, including for lyrics you chose in an earlier version.
   If a slowed or sped-up song has only the original timing, you can read the words
   without highlighting or use **Sync by tapping**, now at slower speeds too.
+- Lyrics that repeat the song in Latin letters can now show the original on its own.
+  **Romanize** puts the pronunciation just below each line. **Translate** puts the
+  translation in smaller type underneath. Both can use versions included with the lyrics.
 - **Listen together** lets you choose who can pause and skip before starting a room.
   See who's there and what's coming up, with artwork for the next songs. Share the
   room with **Copy invite link**.

@@ -178,7 +178,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Translate** adds a translation under each line. **Romanize** adds Latin letters for
   lyrics in another script. Both are off by default. Turn them on with the buttons on the
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
-  on Translate. The two load separately, so one can fail without the other.
+  on Translate. With both on, the pronunciation sits just under the sung words and the
+  translation comes last. Desktop lyrics shows them under the current line too.
+  If the lyrics include a second version that matches line by line, featherplay uses it
+  before asking Google Translate. The two options work independently. Copying lyrics
+  and setting times use just the sung words.
 - If LRCLIB is down, featherplay shows plain lyrics when the song has them and asks LRCLIB
   once more after a minute. **Try again** looks everywhere at once, and the words you have
   stay until better ones come.

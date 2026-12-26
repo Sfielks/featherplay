@@ -395,15 +395,15 @@ pub(super) static SECTIONS: [Section; COUNT] = [
             ], ..GROUP },
             Group { name: "Translation", rows: &[
                 row("Translate")
-                    .text("Shows the translation from Google Translate below each line.")
-                    .sent("While lyrics are on screen, Google Translate gets the first eight lines, then the rest unless it detects your chosen language.")
+                    .text("Shows a translation below each line.")
+                    .sent("If there's no matching translation, Google Translate gets the first eight lines while lyrics are on screen, then the rest unless it detects your chosen language.")
                         .under("Show lyrics"),
                 row("Translation language")
                     .text("You can choose a language before turning on Translate.")
                         .within("Translate"),
                 row("Romanize")
-                    .text("Uses Google Translate to show Japanese, Korean and other languages in Latin letters.")
-                    .sent("While lyrics are on screen, lines in other scripts go to Google Translate, also when Translate is off.")
+                    .text("Shows Japanese, Korean and other languages in Latin letters.")
+                    .sent("If there's no matching romanization, lines in other scripts go to Google Translate while lyrics are on screen, even when Translate is off.")
                         .under("Show lyrics"),
             ], ..GROUP },
             Group { name: ON_SCREEN, rows: &[

@@ -62,7 +62,7 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
     if words && s.settings.lyrics && !stand.taken {
         let on = s.settings.lyrics_translation;
         let name = tr!("Translate to {}", language(s));
-        let why = s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.");
+        let why = s.tr("Show a translation under each line. If the lyrics lack a matching translation, the lines go to Google Translate.");
         let key = "lyrics-translation-toggle";
         let turn = button(key, &name, "T", Glyph::Translate, switch(on));
         own.push(comes(turn.help_row(&*why).on_press(translate)));
