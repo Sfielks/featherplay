@@ -309,6 +309,12 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) {
     let stands = (beside(s), s.preferences.room.get());
     let p = &mut s.preferences;
     let was = p.stood.replace(stands).unwrap_or(stands);
+    if stands.0 && p.dropdown == Some(PICK) {
+        // The title and its popup have just given way to the section list.
+        p.dropdown = None;
+        let ring = p.by_keys;
+        return to_ways(s, tx, ring);
+    }
     let now = tx.focused();
     // When the focused row disappears Rune can move to the search before
     // this poll. Transfer the focus that existed before the change.
@@ -316,6 +322,8 @@ pub(super) fn follow(s: &mut State, tx: &mut Tx) {
         match p.last.as_deref() {
             Some(last) if at_ways(last) => return to_ways(s, tx, tx.focus_visible()),
             Some(CLEAR) => return tx.focus_when_shown(CLEAR, true),
+            // Back moves between the list and the top row.
+            Some("back") => return tx.focus_when_shown("back", true),
             _ => {}
         }
     }

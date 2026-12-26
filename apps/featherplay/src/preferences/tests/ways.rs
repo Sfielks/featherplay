@@ -88,6 +88,30 @@ fn every_section_of_the_menu_is_reached_in_a_low_window() {
     assert!(y > 0. && y + h < 400., "at {y}");
     press(&mut rt, Key::Enter);
     assert_eq!(rt.state.preferences.tab, Tab::About);
+    // Replacing an open menu with the list must close it for good.
+    for (narrow, wide, zoom) in [(799., 800., 100), (840., 840., 110)] {
+        let resize = |rt: &mut Runtime<State>, width, zoom| {
+            rt.update(|s, _| s.settings.zoom = zoom);
+            rt.set_viewport((width, 600.), 1.);
+            settle(rt);
+        };
+        resize(&mut rt, narrow, zoom);
+        rt.update(|_, tx| tx.focus(frame::PICKER, true));
+        settle(&mut rt);
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some(last.as_str()));
+        resize(&mut rt, wide, 100);
+        assert_eq!(rt.presented_focus_key(), Some(tab_key(Tab::About).as_str()));
+        rt.update(|_, tx| tx.focus("back", true));
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("back"));
+        resize(&mut rt, narrow, zoom);
+        assert!(rt.presented("preferences-picks").is_none());
+        assert_eq!(rt.presented_focus_key(), Some("back"));
+    }
+    rt.update(|s, _| s.settings.zoom = 100);
+    rt.set_viewport((480., 400.), 1.);
+    settle(&mut rt);
     rt.update(|_, tx| tx.focus(frame::PICKER, true));
     settle(&mut rt);
     press(&mut rt, Key::Right);
