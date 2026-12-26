@@ -5,7 +5,7 @@ use rune::{El, col, row};
 
 use super::{
     Action, Detail, State, Toggle,
-    collection::{Layout, pill},
+    collection::{Layout, pill, play_width},
     menus, play_all,
 };
 use crate::ui::{
@@ -30,6 +30,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         .center_y()
         .w_full()
         .flex_wrap();
+    let mut play_space = 0.;
     if data
         .groups
         .first()
@@ -40,12 +41,13 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         let (word, plays, act) = play_all(s, first);
         let icon = if plays { Icon::Pause } else { Icon::Play };
         let play = pill(t, "browse-play-0", &word, icon, true);
+        play_space = play_width(s) + 20. + 18. + if wide { 6. } else { 4. };
         let play = if wide {
             play.px(10.).gap(6.)
         } else {
             play.h(36.).px(10.).gap(4.)
         };
-        actions = actions.child(play.on_press(act));
+        actions = actions.child(play.w(play_space).on_press(act));
         if wide && !data.podcast && !s.following() {
             actions = actions.child(
                 pill(t, "artist-radio", &s.tr("Radio"), Icon::Radio, false)
@@ -72,7 +74,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 .label(&label)
                 .px(10.)
                 .gap(6.)
-        } else if width(&s.tr("Play")) + 22. + width(&label) + 44. <= room {
+        } else if play_space + width(&label) + 44. <= room {
             crate::ui::button(t, "browse-save", &label, false)
                 .px(10.)
                 .h(36.)

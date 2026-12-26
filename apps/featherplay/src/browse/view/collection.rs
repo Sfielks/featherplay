@@ -241,6 +241,12 @@ pub(super) fn about_videos(s: &State) -> El {
     crate::ui::parts::words(&line, Type::SecondLine, s.look.ink2)
 }
 
+/// The other actions keep their places when playback starts or stops.
+pub(super) fn play_width(s: &State) -> f32 {
+    let wide = |name| slots::wide(&s.tr(name), Type::RowTitle.style(), 0.);
+    wide("Play").max(wide("Pause"))
+}
+
 pub(super) fn header(s: &State, layout: Layout) -> El {
     let t = &s.theme;
     let b = &s.browse;
@@ -323,10 +329,11 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         let (play, plays, act) = play_all(s, first);
         let icon = if plays { Icon::Pause } else { Icon::Play };
         let primary = pill(t, "browse-play-0", &play, icon, true);
+        let word = play_width(s);
         let primary = if !compact {
-            primary
-        } else if slots::wide(&play, Type::RowTitle.style(), 10.) + 22. + 120. <= room {
-            primary.h(side).px(10.).gap(4.)
+            primary.w(word + 16. + 18. + 8. + 20.)
+        } else if word + 42. + 120. <= room {
+            primary.w(word + 42.).h(side).px(10.).gap(4.)
         } else {
             face(
                 t,
@@ -335,6 +342,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 0.96,
                 t.solid_states(),
             )
+            .w(word + 18.)
             .px(9.)
             .h(side)
             .child(line(&play, 14., 600., t.on_solid))
