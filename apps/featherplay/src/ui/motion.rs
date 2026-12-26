@@ -79,7 +79,7 @@ fn shown(
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Glides {
     #[default]
-    Stays,
+    Dialog,
     /// Out of what it hangs on.
     Opens,
     /// To its place from below.
@@ -87,11 +87,11 @@ pub(crate) enum Glides {
 }
 
 impl Glides {
-    const ALL: [Self; 3] = [Self::Stays, Self::Opens, Self::Rises];
+    const ALL: [Self; 3] = [Self::Dialog, Self::Opens, Self::Rises];
 
     const fn name(self) -> &'static str {
         match self {
-            Self::Stays => "glass",
+            Self::Dialog => "glass",
             Self::Opens => "opens",
             Self::Rises => "glass-rises",
         }
@@ -101,7 +101,8 @@ impl Glides {
     pub(crate) const fn from(self) -> f32 {
         match self {
             Self::Rises => RISE,
-            Self::Stays | Self::Opens => 0.,
+            Self::Dialog => 4.,
+            Self::Opens => 0.,
         }
     }
 }
@@ -474,20 +475,20 @@ pub(crate) fn dialog(el: El, reduced: bool) -> El {
     if reduced {
         return el;
     }
-    let enter = Spring::from_omega_zeta(speed::MARK, 1.);
-    let exit = Spring::from_omega_zeta(speed::TOUCH, 1.);
-    shown("dialog", el, Transition::opacity(), enter, exit)
+    dialog_motion(el, Transition::opacity())
 }
 
-/// The same for a layer whose dialog may be glass. Then the scrim is a layer of
-/// its own under it, which fades alone.
-pub(crate) fn over(mut layer: El, reduced: bool) -> Vec<El> {
-    if reduced || !layer.children.iter().any(blurs) {
-        return vec![dialog(layer, reduced)];
-    }
-    for panel in layer.children.iter_mut().filter(|el| blurs(el)) {
-        let held = std::mem::replace(panel, rune::el());
-        *panel = glass(held, Glides::Stays);
+fn dialog_motion(el: El, way: Transition) -> El {
+    let enter = Spring::from_omega_zeta(speed::MARK, 1.);
+    let exit = Spring::from_omega_zeta(speed::TOUCH, 1.);
+    shown("dialog", el, way, enter, exit)
+}
+
+/// Only the scrim fades in. Rune can move a solid panel itself, but a
+/// blur has to leave with the picture kept by `frosted`.
+pub(crate) fn over(layer: El, reduced: bool) -> Vec<El> {
+    if reduced {
+        return vec![layer];
     }
     let key = format!("{}-scrim", layer.key_ref().unwrap_or_default());
     let scrim = rune::el()
@@ -498,12 +499,15 @@ pub(crate) fn over(mut layer: El, reduced: bool) -> Vec<El> {
         .fill(layer.vis.fill)
         .inert()
         .a11y_hidden();
-    vec![
-        dialog(scrim, false),
-        layer
-            .fill(rune::Color::TRANSPARENT)
-            .transition(Transition::none()),
-    ]
+    let mut layer = layer.fill(rune::Color::TRANSPARENT);
+    let layer = if let Some(panel) = layer.children.iter_mut().find(|el| blurs(el)) {
+        let held = std::mem::replace(panel, rune::el());
+        *panel = glass(held, Glides::Dialog);
+        layer.transition(Transition::none())
+    } else {
+        dialog_motion(layer, Transition::offset(0., Glides::Dialog.from()))
+    };
+    vec![dialog(scrim, false), layer]
 }
 
 /// A menu that opens from an edge. Its layout and hit targets are at full size

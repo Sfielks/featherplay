@@ -60,6 +60,10 @@ fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
                 if !s.confirm_close {
                     s.remember_close = true;
                     s.confirm_close = true;
+                    // A window close comes through Rune as an external update.
+                    if !s.wheel.reduced.get() {
+                        tx.animated();
+                    }
                     // Enter there loses nothing: the music goes on.
                     tx.focus_when_shown("hide", tx.focus_visible());
                 }

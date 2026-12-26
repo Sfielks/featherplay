@@ -1,6 +1,6 @@
 //! What comes over the page for a moment, and goes again. A menu or a list
 //! lies in its place from the start, and its ground grows under it out of what it
-//! hangs on, and goes back into that (`Rows`). A dialog fades. Either way one value
+//! hangs on, and goes back into that (`Rows`). A dialog rises and fades away. One value
 //! moves the blur, the colour, the edge, the shadow and what is on it, so none
 //! of them can stay behind. In what has left a view glass finds nothing to
 //! blur, so a picture of what was closed stays in the view until it has gone.
@@ -103,10 +103,13 @@ impl Soft {
         let end = usize::from(!self.open);
         let [there, way] = if self.from.is_some() {
             [OPENS[end]; 2]
+        } else if self.glides == Glides::Dialog {
+            [speed::TOUCH, [speed::MARK, speed::CLOSE][end]]
         } else {
             [speed::TOUCH, [speed::REVEAL, speed::CLOSE][end]]
         };
-        self.there.step(self.open, there, tick, seen);
+        let fade = !(self.glides == Glides::Dialog && self.open);
+        self.there.step(self.open, there, tick, seen && fade);
         self.way.step(self.open, way, tick, seen);
         let to = f32::from(self.open);
         if (self.there.value() - to).abs() < LAST && (self.from.is_none() || !self.open) {
@@ -130,7 +133,9 @@ impl Soft {
             self.rows.reach(at, full, there(k));
             return;
         }
-        self.ink.set(k.max(Arrival::LEAST));
+        // The view precedes the first tick. Give it its full ground already.
+        let solid = self.glides == Glides::Dialog && self.open;
+        self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
         self.rows.reach([0.; 4], [0.; 4], k);
         let left = 1. - self.way.value();
         self.offset.set([0., self.glides.from() * left]);
@@ -149,8 +154,7 @@ impl Soft {
         *slot = match self.glides {
             Glides::Opens => self.grow(el),
             _ if self.at_rest() => el,
-            Glides::Rises => el.live_opacity(&self.ink).live_offset(&self.offset),
-            Glides::Stays => el.live_opacity(&self.ink),
+            Glides::Rises | Glides::Dialog => el.live_opacity(&self.ink).live_offset(&self.offset),
         };
     }
 

@@ -15,7 +15,7 @@ use rune::WindowBackdrop;
 use rune::el::ElFlags;
 use rune::{Color, Cx, El, Live, RenderTier, Tx};
 
-use crate::ui::motion::{Swell, Tick, speed};
+use crate::ui::motion::{self, Glides, Swell, Tick, speed};
 use crate::{State, ui::Theme};
 
 mod soft;
@@ -263,8 +263,8 @@ fn hold(s: &State, el: &mut El, has: bool) {
     let mut hands = s.front.hands.borrow_mut();
     let at = hands.iter().position(|hand| hand.key == key);
     let at = at.unwrap_or_else(|| {
-        // What opens is there at once, the way it stays.
-        let has = has && settled(s, &key);
+        // While the scrim darkens, uncover the glass under a solid dialog.
+        let has = has && settled(s, &key) && motion::glides(el) != Some(Glides::Dialog);
         hands.push(Hand {
             key: key.clone(),
             solid,
@@ -749,7 +749,10 @@ mod tests {
         let _scope = HeadlessScopeGuard::enter();
         type Opens = fn(&mut Runtime<State>);
         let list: Opens = |rt| press(rt, "pref-Skip silence");
-        let dialog: Opens = |rt| rt.update(|s, _| s.confirm_close = true);
+        let dialog: Opens = |rt| {
+            rt.state.settings.close_action = featherplay_store::CloseAction::Ask;
+            assert!(matches!(rt.request_close(), rune::CloseResponse::Defer));
+        };
         let menu: Opens = |rt| {
             let (x, y) = rt.find("liked-songs").unwrap();
             rt.pointer_move(x, y);
@@ -768,7 +771,29 @@ mod tests {
                 rt.update(move |s, _| s.settings.frosted_glass = glass);
                 play(&mut rt, "page");
                 open(&mut rt);
+                rt.frame(0.);
+                let first = rt.presented(key).unwrap().0;
+                if key == "confirm-quit" {
+                    let panel = rt
+                        .elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap();
+                    assert_eq!(
+                        panel.opacity * panel.layer_opacity * panel.fill.a,
+                        1.,
+                        "{what}"
+                    );
+                    let was = rt.state.remember_close;
+                    press(&mut rt, "remember-close");
+                    rt.frame(DT * 0.5);
+                    assert_ne!(rt.state.remember_close, was, "{what}");
+                }
                 play(&mut rt, "open");
+                if key == "confirm-quit" {
+                    let travel = first[1] - rt.presented(key).unwrap().0[1];
+                    assert!((travel - 4.).abs() < 0.1, "{what} moved {travel}");
+                }
                 let full = parts(&rt, key);
                 assert!(full.len() > 4, "{what}: {full:?}");
                 let high = |rt: &Runtime<State>| {
@@ -949,8 +974,8 @@ mod tests {
         }
     }
 
-    /// The blur comes out of nothing and goes back into it, also turned round
-    /// on its way, and nobody waits for the clock of the song.
+    /// A menu grows its glass, a question has it at once. Both fade away
+    /// and can turn round without waiting for the clock of the song.
     #[test]
     fn glass_comes_and_goes_softly_in_the_frames_it_asks_for() {
         let _scope = HeadlessScopeGuard::enter();
@@ -972,7 +997,14 @@ mod tests {
             assert!(there.is_sorted(), "{key} comes: {there:?}");
             assert_eq!(there.last(), Some(&table::SIGMA), "{key}: {there:?}");
             let steps = |way: &[f32]| way.iter().filter(|v| **v > 0. && **v < 21.9).count();
-            assert!(steps(&there) > 2, "{key} comes: {there:?}");
+            if key == "confirm-quit" {
+                assert!(
+                    there.iter().all(|v| *v == table::SIGMA),
+                    "{key} comes: {there:?}"
+                );
+            } else {
+                assert!(steps(&there) > 2, "{key} comes: {there:?}");
+            }
 
             escape(&mut rt);
             let gone = asked(&mut rt, key);
