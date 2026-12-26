@@ -31,6 +31,118 @@ fn command(c: char) -> KeyEvent {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+mod native {
+    use super::*;
+    use crate::probe::{reduced, start};
+    use rune_window::event::ElementState;
+    use rune_window::keyboard::{
+        Key as Logical, KeyCode, KeyEvent as NativeKey, KeyLocation, ModifiersState as Held,
+        PhysicalKey,
+    };
+
+    // Keep the layout's base key, shifted character and physical code separate.
+    // A Ctrl chord may generate no WM_CHAR at all. Route it as the host does.
+    fn chord(rt: &mut Runtime<State>, held: Held, code: KeyCode, base: &str, typed: &str) {
+        for state in [ElementState::Pressed, ElementState::Released] {
+            let event = NativeKey {
+                physical_key: PhysicalKey::Code(code),
+                logical_key: Logical::Character(typed.into()),
+                key_without_modifiers: Logical::Character(base.into()),
+                location: KeyLocation::Standard,
+                state,
+                repeat: false,
+                text: None,
+                text_with_all_modifiers: None,
+            };
+            let (core, mut app) = rt.split_mut();
+            rune_host::input::host_events::keyboard(core, &mut app, &event, held, None, false);
+        }
+        rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn uk_zoom_keys_go_through_the_window_mapper() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = reduced(start("still-home", true).unwrap(), (1100., 800.));
+        let keys = Held::CONTROL | Held::SHIFT;
+        chord(&mut rt, keys, KeyCode::Equal, "=", "+");
+        assert_eq!(rt.state.settings.zoom, 110);
+        rt.click("home-now-more");
+        assert!(crate::menus::song_open(&rt.state));
+        chord(&mut rt, keys, KeyCode::Digit0, "0", ")");
+        assert_eq!(rt.state.settings.zoom, 100);
+        assert!(!crate::menus::song_open(&rt.state));
+        chord(&mut rt, keys, KeyCode::Minus, "-", "_");
+        assert_eq!(rt.state.settings.zoom, 90);
+    }
+
+    #[test]
+    fn window_mapper_keeps_zoom_independent_of_shifted_symbols() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = reduced(start("still-home", true).unwrap(), (1100., 800.));
+        let keys = Held::CONTROL | Held::SHIFT;
+        // German and Italian type an asterisk above plus, and = above 0.
+        chord(&mut rt, keys, KeyCode::BracketRight, "+", "*");
+        assert_eq!(rt.state.settings.zoom, 110);
+        rt.click("home-now-more");
+        assert!(crate::menus::song_open(&rt.state));
+        chord(&mut rt, keys, KeyCode::Digit0, "0", "=");
+        assert_eq!(rt.state.settings.zoom, 100);
+        assert!(!crate::menus::song_open(&rt.state));
+        rt.click("more");
+        rt.click("more-play-on");
+        assert!(rt.find("play-local").is_some());
+        chord(&mut rt, keys, KeyCode::BracketRight, "+", "*");
+        assert_eq!(rt.state.settings.zoom, 110);
+        assert!(rt.find("bar-popup").is_none());
+        for (code, base, typed, zoom) in [
+            (KeyCode::Slash, "-", "_", 100),
+            // French has minus on 6 and needs Shift for the number row.
+            (KeyCode::Digit6, "-", "6", 90),
+            (KeyCode::Digit0, "à", "0", 100),
+        ] {
+            chord(&mut rt, keys, code, base, typed);
+            assert_eq!(rt.state.settings.zoom, zoom, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn shifted_letter_and_slash_reach_their_own_shortcuts() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = reduced(start("still-home", true).unwrap(), (1100., 800.));
+        let keys = Held::CONTROL | Held::SHIFT;
+        let sent = actions(&mut rt, |rt| chord(rt, keys, KeyCode::KeyL, "l", "L"));
+        assert!(matches!(
+            sent.as_slice(),
+            [Action::Account(AccountAction::Set(Change::DesktopLyrics(d)))] if d.on
+        ));
+        chord(&mut rt, keys, KeyCode::Digit7, "7", "/");
+        assert!(rt.find("shortcut-list").is_some());
+        chord(&mut rt, keys, KeyCode::Minus, "'", "?");
+        assert!(rt.find("shortcut-list").is_none());
+        assert_eq!(rt.state.settings.zoom, 100);
+    }
+
+    #[test]
+    fn settings_sections_follow_the_number_row_on_azerty() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = reduced(start("still-settings", true).unwrap(), (1280., 800.));
+        for (code, symbol, tab) in [
+            (KeyCode::Digit2, "é", "preferences-tab-1"),
+            (KeyCode::Digit6, "-", "preferences-tab-5"),
+            (KeyCode::Digit0, "à", "preferences-tab-9"),
+            (KeyCode::Minus, ")", "preferences-tab-10"),
+            (KeyCode::Digit1, "&", "preferences-tab-0"),
+            // Italian and German have a separate minus key.
+            (KeyCode::Slash, "-", "preferences-tab-10"),
+        ] {
+            chord(&mut rt, Held::ALT, code, symbol, symbol);
+            assert_eq!(rt.presented_focus_key(), Some(tab), "{code:?}");
+        }
+    }
+}
+
 #[test]
 fn zoom_closes_the_song_menu_and_play_on_and_stops_discovery() {
     let _scope = HeadlessScopeGuard::enter();
