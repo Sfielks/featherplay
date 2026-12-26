@@ -46,6 +46,11 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, under: f32, sheet: bool) 
             .pb(24.)
             .gap(32.);
         span
+    } else if *tab == Tab::History {
+        // Keep a song and its controls in one column, even on a wide screen.
+        let span = width.min(1280.);
+        page = page.ml((width - span) * 0.5 - reach).w(span + 2. * reach);
+        span
     } else {
         // The ground of the first tab reaches out of the page's line.
         page = page
@@ -359,4 +364,27 @@ fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
         );
     }
     block.child(rows::Song::History(generation, i).view(s, track, width))
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn history_keeps_controls_with_the_song_on_a_wide_screen() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-history", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1700., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    let key = "history-play-0";
+    crate::browse::tests::wait_for(&mut rt, key, |rt| rt.find(key).is_some());
+    let [left, _, width, _] = rt.presented(key).unwrap().0;
+    rt.set_viewport((2560., 760.), 1.);
+    rt.frame(0.25);
+    let [x, _, w, _] = rt.presented(key).unwrap().0;
+    assert_eq!(w, width, "the song and its buttons moved apart");
+    assert_eq!(
+        x - left,
+        (2560. - 1700.) / 2.,
+        "the list did not stay centred"
+    );
 }
