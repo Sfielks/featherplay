@@ -184,10 +184,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
   on Translate. With both on, the pronunciation sits just under the sung words and the
   translation comes last. Desktop lyrics shows them under the current line too.
-  When featherplay recognizes a pronunciation or a translation in the chosen language
-  and can match it line by line, it uses that text before asking Google Translate.
-  The two options work independently. Copying and setting times keep the original
-  lines, including both parts when a reply could be another voice.
+  When several lines have matching pronunciations and the line breaks agree,
+  featherplay puts each recognized reading under its own line. An uncertain
+  reply keeps its own place and time.
+  A translation included with the song has to match throughout and be in the chosen
+  language. Both options use matching text before asking Google Translate.
+  Copying and setting times keep the original lines, including uncertain replies.
 - If LRCLIB is down, featherplay shows the song's own lyrics when available. If YouTube
   Music returns plain lyrics or says it has none, keeping the lyrics view open lets
   featherplay try LRCLIB once more after a minute. If both services fail, use **Try again**.
