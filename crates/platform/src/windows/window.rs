@@ -827,6 +827,53 @@ fn client_size(hwnd: HWND) -> (u32, u32) {
     (side(r.left, r.right), side(r.top, r.bottom))
 }
 
+/// Paints the window's client area `colour` with GDI, into the bitmap Windows shows of it
+/// while no GPU surface covers it: a window back on screen whose surface went while it was
+/// hidden shows this, not black, until its first frame. A GPU surface still there covers it,
+/// but only where its frame is opaque: on a system backdrop the frame is see-through and DWM
+/// composes it over this bitmap, so there it's cleared instead (`None`), to transparent black.
+/// GDI writes every pixel's alpha as 0, which DWM reads as premultiplied over the backdrop:
+/// black is the one colour that adds nothing.
+pub fn fill(h: Handle, colour: Option<Rgb>) -> Result<(), String> {
+    use windows::Win32::Graphics::Gdi::{
+        BLACK_BRUSH, CreateSolidBrush, DeleteObject, FillRect, GetDC, GetStockObject, HBRUSH,
+        ReleaseDC,
+    };
+    let hwnd = h.hwnd();
+    let (width, height) = client_size(hwnd);
+    if width == 0 || height == 0 {
+        return Err("no client area".into());
+    }
+    let rect = RECT {
+        right: width as i32,
+        bottom: height as i32,
+        ..Default::default()
+    };
+    // SAFETY: a live HWND's own DC, released below; a brush made here is deleted here, a
+    // stock one isn't.
+    unsafe {
+        let dc = GetDC(Some(hwnd));
+        if dc.is_invalid() {
+            return Err("GetDC failed".into());
+        }
+        let filled = match colour {
+            Some(colour) => {
+                let brush = CreateSolidBrush(colorref(colour));
+                let filled = FillRect(dc, &rect, brush) != 0;
+                let _ = DeleteObject(brush.into());
+                filled
+            }
+            None => FillRect(dc, &rect, HBRUSH(GetStockObject(BLACK_BRUSH).0)) != 0,
+        };
+        ReleaseDC(Some(hwnd), dc);
+        if filled {
+            Ok(())
+        } else {
+            Err("FillRect failed".into())
+        }
+    }
+}
+
 /// Hides the window from the screen while Windows still counts it shown (DWM's cloak), or
 /// shows it again: what it draws meanwhile is kept, and appears with it.
 pub fn cloak(h: Handle, cloaked: bool) -> Result<(), String> {
