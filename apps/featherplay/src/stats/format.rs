@@ -38,6 +38,9 @@ pub(super) fn step_label(v: &View) -> String {
 
 /// Time listened: "1,204 h 05 min", "38 h 20 min", "45 min".
 pub(super) fn listened(secs: u64) -> String {
+    if (1..60).contains(&secs) {
+        return tr!("{} s", secs);
+    }
     let minutes = secs / 60;
     match (minutes / 60, minutes % 60) {
         (0, m) => tr!("{} min", m),
@@ -174,6 +177,14 @@ mod tests {
     use super::*;
     use featherplay_controller::stats::Ask;
     use featherplay_store::stats::days_from_civil;
+
+    #[test]
+    fn a_short_listen_is_distinct_from_silence() {
+        for seconds in [1, 13, 59] {
+            assert_ne!(listened(seconds), listened(0));
+            assert_ne!(listened(seconds), listened(60));
+        }
+    }
 
     #[test]
     fn a_week_crossing_new_year_labels_both_years_and_ends_on_sunday() {

@@ -18,7 +18,8 @@ struct Bar {
 }
 
 fn strip(t: &Theme, bars: &[Bar], width: f32, height: f32) -> El {
-    let peak = bars.iter().map(|b| b.heard).max().unwrap_or(0).max(1);
+    // A few seconds of a skipped song should not fill the whole chart.
+    let peak = bars.iter().map(|b| b.heard).max().unwrap_or(0).max(60);
     let slot = width / bars.len().max(1) as f32;
     let mut chart = row().h(height);
     let mut ticks = row().h(22.);
@@ -102,7 +103,12 @@ pub(super) fn time(t: &Theme, v: &View, width: f32) -> El {
             }
         })
         .collect();
-    let average = listened(v.total.heard / v.days_so_far.max(1) as u64);
+    let days = v.days_so_far.max(1) as u64;
+    let average = if (1..days).contains(&v.total.heard) {
+        format!("<{}", listened(1))
+    } else {
+        listened(v.total.heard / days)
+    };
     col()
         .gap(10.)
         .child(
