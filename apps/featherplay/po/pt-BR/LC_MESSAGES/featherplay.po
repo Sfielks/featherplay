@@ -272,7 +272,7 @@ msgstr ""
 #: ../../crates/controller/src/controller/messages.rs:463
 #: src/home/shortcuts/sidebar.rs:1029 src/playlists/dialog.rs:931
 msgid "Couldn't start the radio."
-msgstr "Não foi possível iniciar o rádio."
+msgstr "Não foi possível iniciar a rádio."
 
 #: ../../crates/controller/src/controller/playlist_tools.rs:203
 msgid "Queue"
@@ -1881,15 +1881,15 @@ msgstr "Inscrição ativa"
 
 #: src/browse/view/artist.rs:203
 msgid "Sign in to subscribe to artists"
-msgstr "Faça login para se inscrever em artistas"
+msgstr "Faça login para se inscrever nos canais dos artistas"
 
 #: src/browse/view/artist.rs:227
 msgid "Couldn't subscribe to {}."
-msgstr "Não foi possível se inscrever em {}."
+msgstr "Não foi possível se inscrever no canal de {}."
 
 #: src/browse/view/artist.rs:229
 msgid "Couldn't unsubscribe from {}."
-msgstr "Não foi possível cancelar a inscrição em {}."
+msgstr "Não foi possível cancelar a inscrição no canal de {}."
 
 #: src/browse/view/artist.rs:234
 msgid "Unsubscribed"
@@ -2062,7 +2062,7 @@ msgstr "Nenhum artista ainda"
 
 #: src/browse/view/library.rs:1182
 msgid "Subscribe to an artist and they show up here."
-msgstr "Inscreva-se em um artista e ele aparece aqui."
+msgstr "Inscreva-se no canal de um artista para vê-lo aqui."
 
 #: src/browse/view/library.rs:1187
 msgid "Press the heart on a song and it shows up here."
@@ -2936,7 +2936,7 @@ msgstr "Os álbuns que você salvar aparecem aqui."
 
 #: src/home/shortcuts/sidebar.rs:530
 msgid "Artists you subscribe to show up here."
-msgstr "Os artistas em que você se inscrever aparecem aqui."
+msgstr "Inscreva-se no canal de um artista para vê-lo aqui."
 
 #: src/home/shortcuts/sidebar.rs:543
 msgid "Pin a playlist or an album and it shows up here."
@@ -2944,7 +2944,7 @@ msgstr "Fixe uma playlist ou um álbum para ver aqui."
 
 #: src/home/shortcuts/sidebar.rs:633
 msgid "{}, pinned"
-msgstr "{}, fixado"
+msgstr "{}, nos fixados"
 
 #: src/home/shortcuts/sidebar.rs:775 src/menus/card.rs:113
 msgid "Artist menu"
@@ -3023,7 +3023,7 @@ msgstr "Nenhum ranking disponível para este país"
 
 #: src/home/view.rs:249
 msgid "No moods or genres right now"
-msgstr "Nenhum momento ou gênero no momento"
+msgstr "Nenhum momento ou gênero disponível"
 
 #: src/home/view.rs:250
 msgid "No playlists here yet"
@@ -6177,7 +6177,7 @@ msgstr ""
 #: src/preferences/rows.rs:79 src/preferences/table.rs:188
 #: src/preferences/tests.rs:478 src/preferences/tests/each.rs:28
 msgid "Skip non-music in radio"
-msgstr "Pular o que não for música no rádio"
+msgstr "Pular o que não for música na rádio"
 
 #: src/preferences/rows.rs:84 src/preferences/table.rs:179
 #: src/preferences/tests.rs:467 src/preferences/tests.rs:469
@@ -7048,7 +7048,7 @@ msgid ""
 "“Repeat the list” plays what you chose again, a radio or a single song too, "
 "and adds nothing. “Repeat this song” keeps playing the current song."
 msgstr ""
-"“Repetir a lista” toca de novo o que você escolheu, mesmo que seja um rádio "
+"“Repetir a lista” toca de novo o que você escolheu, mesmo que seja uma rádio "
 "ou uma única música, e não adiciona nada. “Repetir esta música” continua "
 "tocando a música atual."
 
@@ -7074,7 +7074,7 @@ msgstr "Músicas a pular"
 
 #: src/preferences/table.rs:189
 msgid "No user uploads or podcasts in radio and autoplay."
-msgstr "Nenhum envio de usuário nem podcast no rádio e no Autoplay."
+msgstr "Sem envios de usuários nem podcasts na rádio e no Autoplay."
 
 #: src/preferences/table.rs:191
 msgid "What about my playlists?"
@@ -7085,7 +7085,7 @@ msgid ""
 "This filter only affects radio and Autoplay. You can still pick a podcast or "
 "an upload from a playlist."
 msgstr ""
-"Este filtro só afeta o rádio e o Autoplay. Você ainda pode escolher um "
+"Este filtro só afeta a rádio e o Autoplay. Você ainda pode escolher um "
 "podcast ou um envio em uma playlist."
 
 #: src/preferences/table.rs:196
@@ -8360,8 +8360,8 @@ msgid ""
 "Songs you play for more than a few seconds. Listen again and your "
 "recommendations learn from them."
 msgstr ""
-"Músicas que você ouve por mais de alguns segundos. Ouça de novo, e suas "
-"recomendações aprendem com elas."
+"As músicas que você ouve por alguns segundos ficam no histórico. Assim, você "
+"pode ouvi-las de novo e elas ajudam a ajustar suas recomendações."
 
 #: src/preferences/table.rs:891 src/preferences/update.rs:439
 msgid "About"
@@ -9366,7 +9366,7 @@ msgstr "pela primeira vez em {}"
 
 #: src/stats.rs:151
 msgid "{} from you · first heard {}"
-msgstr "{} · primeira escuta em {}"
+msgstr "Seu total: {} · primeira vez em {}"
 
 #: src/stats/charts.rs:120
 msgid "Listening time"
