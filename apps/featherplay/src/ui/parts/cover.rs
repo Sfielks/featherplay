@@ -4,7 +4,7 @@ use rune::Pixels;
 
 use super::*;
 use crate::ui::light::{Cells, SIDE};
-use crate::ui::tokens::{lifted, radius};
+use crate::ui::tokens::radius;
 
 /// A square cover. It is decoration: what it belongs to says its name.
 pub(crate) fn cover(look: &Look, side: f32, picture: Option<&Pixels>) -> El {
@@ -44,8 +44,9 @@ pub(crate) fn pressed(look: &Look, (w, h): (f32, f32), corner: f32) -> El {
 }
 
 /// The cover of the song that is open: it stands clear of the page.
+#[cfg(feature = "probe")]
 pub(crate) fn sleeve(look: &Look, side: f32, picture: Option<&Pixels>) -> El {
-    lifted(look, cover(look, side, picture))
+    tokens::lifted(look, cover(look, side, picture))
 }
 
 fn smooth(t: f32) -> f32 {

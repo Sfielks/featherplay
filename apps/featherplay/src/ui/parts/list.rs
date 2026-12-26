@@ -61,6 +61,7 @@ pub(crate) fn lit(look: &Look, text: El, found: &[Range<usize>]) -> El {
 /// `ends` are the buttons at the right in this order: add, Like, More. They
 /// come with the pointer or the keyboard. A liked song keeps its heart, and
 /// More takes the place of the time.
+#[cfg(feature = "probe")]
 pub(crate) fn song(
     look: &Look,
     say: Say<'_>,

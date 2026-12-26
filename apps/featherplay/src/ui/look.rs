@@ -11,7 +11,6 @@ use super::Theme;
 use super::light::Band;
 use super::theme::{contrast, readable_at};
 
-#[allow(dead_code, reason = "the screens take these as they are rebuilt")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Look {
     /// Under the library. `appearance::view` leaves it out over Mica.
@@ -58,7 +57,7 @@ pub(crate) struct Look {
     /// A button over a cover, and its icon.
     pub over_cover: (Color, Color),
 
-    /// The logo and Liked songs. An icon colour, never one for text.
+    #[cfg(test)]
     pub red: Color,
     /// The dot of what is playing: the user's Accent, red unless they chose
     /// another or let it follow the cover.
@@ -238,7 +237,6 @@ fn faintest(end: Color, from: f32, clear: impl Fn(Color) -> bool) -> Option<Colo
 }
 
 /// What stands on the song's light, and how bright that light may be.
-#[allow(dead_code, reason = "the screens take these as they are rebuilt")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnLight {
     /// None in high contrast: the song lies on the plain ground there.
@@ -329,12 +327,6 @@ impl Look {
         grounds.extend([base.field, base.notice]);
         grounds.extend(base.band.map(|band| band.hardest()));
         let mark = |colour| readable_at(3., colour, dark, &grounds);
-        let (red, accent) = if t.system {
-            (ink, t.playback)
-        } else {
-            let red = Color::srgb(if dark { 0xff3b55 } else { 0xcc1036 });
-            (mark(red), mark(t.playback))
-        };
         let switch = if t.high_contrast {
             let (off, knob) = if dark || t.system {
                 (rail, ink)
@@ -460,8 +452,17 @@ impl Look {
                 false => 0.32,
             }),
             over_cover: (Color::srgba(0x111112e6), Color::WHITE),
-            red,
-            accent,
+            #[cfg(test)]
+            red: if t.system {
+                ink
+            } else {
+                mark(Color::srgb(if dark { 0xff3b55 } else { 0xcc1036 }))
+            },
+            accent: if t.system {
+                t.playback
+            } else {
+                mark(t.playback)
+            },
             lift: if dark {
                 [
                     shadow(2., 6., 0., 0x00000066),

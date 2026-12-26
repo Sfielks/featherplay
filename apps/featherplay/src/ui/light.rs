@@ -1,7 +1,6 @@
 //! The song's light: a small field of colour. The record gives the hue and the
 //! theme the lightness, so one set of inks can be read on every cover.
 
-#![allow(dead_code, reason = "the song side draws it when it is built")]
 
 use rune::Color;
 

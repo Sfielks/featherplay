@@ -106,7 +106,6 @@ pub(crate) struct State {
     pub page: Page,
     pub theme: ui::Theme,
     /// The same choice of colours for the screens of the new design.
-    #[allow(dead_code, reason = "the screens take these as they are rebuilt")]
     pub(crate) look: ui::look::Look,
     palette: ui::motion::Palette,
     pub browse: Box<browse::Browse>,
@@ -629,7 +628,6 @@ impl State {
     }
 
     /// The size class of the window, as the last view found it.
-    #[allow(dead_code, reason = "the screens ask as they are rebuilt")]
     pub fn class(&self) -> ui::size::Class {
         self.scene.class()
     }

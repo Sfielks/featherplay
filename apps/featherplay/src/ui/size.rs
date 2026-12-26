@@ -73,35 +73,16 @@ impl Class {
     pub(crate) fn inset(self) -> f32 {
         self.pick([20., 24., 40., 40.])
     }
-}
 
-/// Values of the design that no screen draws yet.
-#[allow(dead_code, reason = "the screens take these as they are rebuilt")]
-impl Class {
     /// The sidebar: none (a menu instead), its icons, or its names too.
-    pub(crate) fn sidebar(self, song_open: bool) -> f32 {
+    #[cfg(test)]
+    fn sidebar(self, song_open: bool) -> f32 {
         self.pick([0., 72., if song_open { 72. } else { 232. }, 232.])
     }
 
     /// The line at the top: the search field, or the way back.
     pub(crate) fn top(self) -> f32 {
         self.pick([52., 48., 48., 48.])
-    }
-
-    /// The picture in the head of an album, a playlist or an artist, and the
-    /// gap to its words.
-    pub(crate) fn collection(self) -> (f32, f32) {
-        self.pick([(112., 18.), (128., 20.), (168., 24.), (192., 24.)])
-    }
-
-    /// The buttons in that head.
-    pub(crate) fn button(self) -> f32 {
-        self.pick([36., 36., 38., 38.])
-    }
-
-    /// Cards in a row, for small, medium and large ones.
-    pub(crate) fn columns(self) -> [usize; 3] {
-        self.pick([[4, 3, 2], [4, 3, 2], [5, 4, 3], [7, 5, 4]])
     }
 }
 

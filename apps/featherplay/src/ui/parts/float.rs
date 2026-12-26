@@ -1,10 +1,14 @@
 //! What floats over the page: tips, notices and dialogs. Each is solid here.
 //! Where the glass setting is on, `frosted::Surface` puts the blur in.
 
-use rune::{HelpLook, LiveRegion, Shadow, Side};
+use rune::{HelpLook, Shadow, Side};
 
 use super::*;
-use crate::ui::tokens::{floating, radius, space, width};
+use crate::ui::tokens::{floating, width};
+#[cfg(feature = "probe")]
+use crate::ui::tokens::{radius, space};
+#[cfg(feature = "probe")]
+use rune::LiveRegion;
 
 /// A surface over the page, with its edge and its shadow.
 pub(crate) fn surface(look: &Look, corner: f32) -> El {
@@ -101,6 +105,7 @@ pub(crate) fn tips(look: &Look) -> HelpLook {
 }
 
 /// A message over the bar: a line with at most one thing to do about it.
+#[cfg(feature = "probe")]
 pub(crate) fn notice(look: &Look, key: &str, line: &str, action: Option<El>) -> El {
     let tail = if action.is_some() { 8. } else { 18. };
     let mut base = floating(look, row().fill(look.notice).radius(21.).hit())
@@ -127,6 +132,7 @@ pub(crate) fn notice(look: &Look, key: &str, line: &str, action: Option<El>) -> 
 
 /// A longer one: what happened, what it means, and how to go on. All of its
 /// text shows, however long.
+#[cfg(feature = "probe")]
 pub(crate) fn report(
     look: &Look,
     key: &str,
@@ -171,6 +177,7 @@ pub(crate) fn action(look: &Look, say: Say<'_>) -> El {
 
 /// A question or a small form in the middle of the window. The caller puts it
 /// in a layer with `look.scrim` and makes that modal.
+#[cfg(feature = "probe")]
 pub(crate) fn dialog(
     look: &Look,
     key: &str,

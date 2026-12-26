@@ -20,11 +20,7 @@ pub const HOVER: Curve = Curve::linear(0.1);
 pub const FAST: Curve = Curve::tween(0.14, EASE_OUT);
 pub const REDUCED_FAST: Curve = Curve::tween(0.1, EASE_OUT);
 pub const MORPH: Spring = Spring::new(0.24, 0.25);
-/// Play's circle becoming a square.
-#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
-pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
 /// The knob of a switch and its ground.
-#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
 /// The edge of a switch's knob that goes first, and the one that follows it.
 const KNOB: (Spring, Spring) = (
@@ -463,7 +459,7 @@ pub(crate) fn pop(el: El, reduced: bool) -> El {
 }
 
 /// A notice of the new design, coming up over the bar.
-#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+#[cfg(feature = "probe")]
 pub(crate) fn rise(el: El, reduced: bool) -> El {
     if reduced {
         return el;
@@ -606,7 +602,6 @@ impl Palette {
 /// The speeds of the design, one for each kind of movement: a critically damped
 /// spring, this many a second. 99 % of the way takes 6.6 divided by it, so 83 ms
 /// at 80 and 600 at 11. Lines of lyrics have their own time.
-#[allow(dead_code, reason = "the screens take them as they are rebuilt")]
 pub(crate) mod speed {
     /// A press, a pointer over something, ink that leaves.
     pub(crate) const TOUCH: f32 = 80.;

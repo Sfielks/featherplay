@@ -1,5 +1,4 @@
-//! The icons of the new screens, on a 20-unit grid with one weight of line.
-//! `icons::Icon` keeps the 24-unit ones of the screens not yet rebuilt.
+//! Icons on a 20-unit grid with one weight of line.
 
 use rune::{Color, El, icon};
 
@@ -58,9 +57,9 @@ macro_rules! thumb {
 }
 
 macro_rules! glyphs {
-    ($($name:ident => $body:expr,)+) => {
+    ($($(#[$attr:meta])* $name:ident => $body:expr,)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(crate) enum Glyph { $($name,)+ }
+        pub(crate) enum Glyph { $($(#[$attr])* $name,)+ }
 
         impl Glyph {
             #[cfg(feature = "probe")]
@@ -68,7 +67,7 @@ macro_rules! glyphs {
 
             pub(crate) fn el(self, size: f32, colour: Color) -> El {
                 let glyph = match self {
-                    $(Self::$name => {
+                    $($(#[$attr])* Self::$name => {
                         static GLYPH: rune::Icon = rune::Icon {
                             name: concat!("part-", stringify!($name)),
                             view: 20.,
@@ -95,6 +94,7 @@ glyphs! {
     Liked => full!(heart!()),
     ThumbDown => thumb!("none"),
     Disliked => thumb!("currentColor"),
+    #[cfg(feature = "probe")]
     Words => line!("M3.5 5h9M3.5 9h13M3.5 13h11M3.5 17h6"),
     Queue => line!("M3.5 5h13M3.5 9.5h13M3.5 14h5.5M12.5 11.9v5.2l4.2-2.6z"),
     Volume => line!("M3.5 8v4h2.7l3.6 3V5L6.2 8zM12.7 7.5a3.6 3.6 0 0 1 0 5M14.9 5.3a6.7 6.7 0 0 1 0 9.4"),
@@ -122,7 +122,9 @@ glyphs! {
     ArrowDown => line!("M10 4v11.5M5.2 10.7l4.8 4.8 4.8-4.8"),
     Left => line!("M12.5 4.8 7.3 10l5.2 5.2"),
     Right => line!("M7.5 4.8 12.7 10l-5.2 5.2"),
+    #[cfg(feature = "probe")]
     Grow => line!("M11.5 3.5h5v5M8.5 16.5h-5v-5M16.2 3.8l-5 5M3.8 16.2l5-5"),
+    #[cfg(feature = "probe")]
     Shrink => line!("M16.5 8.5h-5v-5M3.5 11.5h5v5M11.8 8.2l4.7-4.7M8.2 11.8l-4.7 4.7"),
     Full => line!("M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"),
     NotFull => line!("M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4"),
@@ -133,6 +135,7 @@ glyphs! {
     People => line!("M7.6 9.4a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM2.8 16c0-2.7 2-4.4 4.8-4.4s4.8 1.7 4.8 4.4M13 4.3a2.6 2.6 0 0 1 0 5M14.6 11.9c1.7.6 2.7 2 2.7 4.1"),
     Artist => line!("M10 9.6a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4.4 16.6c0-3 2.4-4.9 5.6-4.9s5.6 1.9 5.6 4.9"),
     Link => line!("M8.3 11.7l3.4-3.4M9 6l1.7-1.7a3.3 3.3 0 0 1 4.7 4.7L13.7 10.7M11 14l-1.7 1.7a3.3 3.3 0 0 1-4.7-4.7L6.3 9.3"),
+    #[cfg(feature = "probe")]
     Radio => line!("M10 8.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8zM6.7 6.7a4.7 4.7 0 0 0 0 6.6M13.3 6.7a4.7 4.7 0 0 1 0 6.6M4.3 4.3a8 8 0 0 0 0 11.4M15.7 4.3a8 8 0 0 1 0 11.4"),
     Note => line!("M8 14.5V4.5l8-1.5v10M8 14.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0zM16 13a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0z"),
     Open => line!("M8 4H4v12h12v-4M11.5 4H16v4.5M16 4l-7 7"),

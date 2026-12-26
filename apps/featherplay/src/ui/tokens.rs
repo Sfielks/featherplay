@@ -1,24 +1,17 @@
 //! The measures and type of the design. Colours are in `look`, what depends on
 //! the width of the window in `size`, movement in `motion`. Lyrics have their
 //! own type and movement, with the lyrics.
-#![allow(dead_code, reason = "the screens take these as they are rebuilt")]
 
 use rune::{El, Family, Shadow, TextStyle};
 
 use super::{font, look::Look};
 
-/// Distances, in steps of 4 but for the two that set the page's rhythm.
 pub(crate) mod space {
-    pub(crate) const STEP: f32 = 4.;
-    /// Between groups, and inside one.
-    pub(crate) const GROUP: f32 = 34.;
-    pub(crate) const INSIDE: f32 = 13.;
     /// How far a row's ground, and a tab's, reaches past the page's text.
     pub(crate) const ROW_REACH: f32 = 10.;
     pub(crate) const TAB_REACH: f32 = 12.;
-    /// Between cards, across and down.
-    pub(crate) const CARDS: (f32, f32) = (16., 18.);
     /// A dialog and a menu keep this from the window's edges.
+    #[cfg(feature = "probe")]
     pub(crate) const EDGE: f32 = 20.;
 }
 
@@ -27,10 +20,6 @@ pub(crate) mod height {
     pub(crate) const SONG: f32 = 56.;
     /// A song on an album: its number stands where the cover would.
     pub(crate) const ALBUM_SONG: f32 = 48.;
-    pub(crate) const SETTING: f32 = 68.;
-    /// A setting that hangs under another one's switch.
-    pub(crate) const DEPENDENT: f32 = 60.;
-    pub(crate) const SIDEBAR: f32 = 40.;
     pub(crate) const MENU: f32 = 38.;
     /// A tab, a chip, or a value that opens a list.
     pub(crate) const TAB: f32 = 32.;
@@ -47,10 +36,8 @@ pub(crate) mod height {
 /// Fixed widths, and the sides of covers.
 pub(crate) mod width {
     pub(crate) const ROW_COVER: f32 = 40.;
-    pub(crate) const SHELF_COVER: f32 = 136.;
-    pub(crate) const SHELF_VIDEO: f32 = 208.;
     pub(crate) const DIALOG: f32 = 440.;
-    pub(crate) const SHORTCUTS: f32 = 720.;
+    #[cfg(feature = "probe")]
     pub(crate) const NOTICE: f32 = 388.;
     /// A tip goes on to a second line from here.
     pub(crate) const TIP: f32 = 380.;
@@ -61,8 +48,6 @@ pub(crate) mod radius {
     /// A row under the pointer, chosen or picked up.
     pub(crate) const ROW: f32 = 10.;
     pub(crate) const FIELD: f32 = 8.;
-    /// Mini, and other windows of their own.
-    pub(crate) const WINDOW: f32 = 12.;
 
     /// The cover in the player bar.
     pub(crate) const BAR_COVER: f32 = 6.;
@@ -82,9 +67,8 @@ pub(crate) mod radius {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Type {
     PageTitle,
-    /// The name of a collection below 1040, and one too long for that.
+    /// The name of a collection below 1040.
     SmallTitle,
-    LongTitle,
     SongTitle,
     LongSongTitle,
     Section,
@@ -121,7 +105,6 @@ impl Type {
         match self {
             Self::PageTitle => title(28., 34., -0.02),
             Self::SmallTitle => title(22., 27., -0.02),
-            Self::LongTitle => title(19., 25., -0.01),
             Self::SongTitle => title(26., 31., -0.02),
             Self::LongSongTitle => title(17., 22., -0.01),
             Self::Section => title(18., 24., -0.01),

@@ -2,7 +2,6 @@
 //! from `tokens`, `look` and `light`, and takes no part in what it is used for:
 //! a screen adds the press, the drag or the text field's state. The probe shows
 //! them all with `--page gallery`, and `probe::gallery` checks each of them.
-#![allow(dead_code, reason = "the screens take these as they are rebuilt")]
 
 pub(crate) mod button;
 pub(crate) mod choice;

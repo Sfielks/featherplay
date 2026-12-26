@@ -84,11 +84,6 @@ impl Glide {
         !(self.leaving.is_empty() && self.from.is_empty() && self.new.is_empty())
     }
 
-    /// What was to leave stays after all.
-    pub(crate) fn keep(&mut self) {
-        self.leaving.clear();
-    }
-
     pub(crate) fn on(&self, name: &str, el: El) -> El {
         if self.leaving.contains(name) {
             el.live_opacity(&self.fades)
