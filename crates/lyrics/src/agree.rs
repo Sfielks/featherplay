@@ -17,8 +17,8 @@
 //! of the reference's lines or more; the wrong ones (timed for another cut, or vandalised and
 //! timed 10 s late) 36 % or less.
 //!
-//! The same comparison finds a slowed or sped-up version's lines that are the original's
-//! (`same_times`, for `lrclib::LrcLib::check_times`).
+//! `on_the_clock_of` is the stricter question of a slowed or sped-up version: are its lines
+//! the original's (`lrclib::LrcLib::copied_times`)?
 
 use std::time::Duration;
 
@@ -37,22 +37,49 @@ const AGREE_TENTHS: usize = 8;
 /// their words sung at about the same time in `lines` (see the module's notes). Lyrics too
 /// short to judge, or in another script, agree.
 pub fn agrees(lines: &[Line], reference: &[Line]) -> bool {
-    has(lines, reference).unwrap_or(true)
-}
-
-/// `agrees`, or `None` for lyrics too short to judge or in another script.
-pub fn has(lines: &[Line], reference: &[Line]) -> Option<bool> {
     if other_script(lines, reference) {
-        return None;
+        return true;
     }
     let (found, of) = found(lines, reference);
-    (of >= MIN_LINES).then_some(found * 10 >= of * AGREE_TENTHS)
+    of < MIN_LINES || found * 10 >= of * AGREE_TENTHS
 }
 
-/// Whether `a` and `b` are one song's lines timed alike, each having the other's; `None` when
-/// that can't be told.
-pub fn same_times(a: &[Line], b: &[Line]) -> Option<bool> {
-    Some(has(a, b)? && has(b, a)?)
+/// How far apart lines of one clock may start in two sources.
+const ONE_CLOCK: Duration = Duration::from_secs(1);
+/// The share of lines, in tenths, that must start so.
+const ONE_CLOCK_TENTHS: usize = 6;
+
+/// Whether the later half of `original`'s lines start in `lines` when they do in it: whether a
+/// slowed or sped-up version's `lines` run on the original's clock. The version's own lines
+/// fall further from it as the song plays: when the lengths differ by three seconds, by a
+/// second or more in the later half, where `agrees` forgives two. `None` for lyrics too short
+/// to judge or in another script.
+///
+/// On 16 versions (2026-12-26) the 8 with the original's times came to 69 % or more against
+/// most of its records, and stretched by 2 % to 56 % at most; the other 8 to 10 % or less.
+pub fn on_the_clock_of(original: &[Line], lines: &[Line]) -> Option<bool> {
+    if other_script(lines, original) {
+        return None;
+    }
+    let half = original.last()?.start / 2;
+    let mut mine: Vec<_> = lines.iter().map(|l| (l.start, letters(&l.text))).collect();
+    mine.sort_by_key(|(start, _)| *start);
+    let (mut found, mut of) = (0, 0);
+    for line in original.iter().filter(|l| l.start >= half) {
+        let words = telling_words(&line.text);
+        if words.is_empty() {
+            continue;
+        }
+        of += 1;
+        let from = line.start.saturating_sub(ONE_CLOCK);
+        let first = mine.partition_point(|(start, _)| *start < from);
+        found += usize::from(
+            (mine[first..].iter())
+                .take_while(|(start, _)| *start <= line.start.saturating_add(ONE_CLOCK))
+                .any(|(_, text)| mostly_in(&words, text)),
+        );
+    }
+    (of >= MIN_LINES).then_some(found * 10 >= of * ONE_CLOCK_TENTHS)
 }
 
 /// How many of `reference`'s lines with words have them mostly in `lines` at about the same
@@ -62,23 +89,14 @@ fn found(lines: &[Line], reference: &[Line]) -> (usize, usize) {
     // and shared timestamps. Preserve the full scan for unordered input.
     let sorted = lines.is_sorted_by_key(|l| l.start) && reference.is_sorted_by_key(|l| l.start);
     let mine: Vec<_> = spans(lines)
-        .map(|(start, end, text)| {
-            // Include backing vocals, joining words directly without a String per word.
-            let joined: String = text
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect();
-            (start, end, joined)
-        })
+        .map(|(start, end, text)| (start, end, letters(text)))
         .filter(|(_, _, text)| !text.is_empty())
         .collect();
     let (mut first, mut last) = (0, 0);
     let mut near = String::new();
     let (mut found, mut of) = (0, 0);
     for (start, end, text) in spans(reference) {
-        let mut words = words(text);
-        words.retain(|w| telling(w));
+        let words = telling_words(text);
         if words.is_empty() {
             continue;
         }
@@ -102,10 +120,28 @@ fn found(lines: &[Line], reference: &[Line]) -> (usize, usize) {
                 near.push_str(text);
             }
         }
-        let hits = words.iter().filter(|w| sung_in(w, &near)).count();
-        found += usize::from(2 * hits >= words.len());
+        found += usize::from(mostly_in(&words, &near));
     }
     (found, of)
+}
+
+/// A line's words run together, backing vocals included, without a String per word.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn telling_words(text: &str) -> Vec<String> {
+    let mut words = words(text);
+    words.retain(|w| telling(w));
+    words
+}
+
+/// Whether half of `words` or more are in `text` (`letters`).
+fn mostly_in(words: &[String], text: &str) -> bool {
+    2 * words.iter().filter(|w| sung_in(w, text)).count() >= words.len()
 }
 
 /// Each line lasts until the next timestamp, including an instrumental gap.
@@ -265,6 +301,32 @@ mod tests {
             vandalised[i].text = "Send a parcel to the moon tonight".into();
         }
         assert!(!agrees(&vandalised, &reference));
+    }
+
+    #[test]
+    fn lines_should_only_be_on_the_originals_clock_at_its_speed() {
+        let words = [
+            "bamo", "dori", "gixa", "lemu", "nora", "paxi", "rilo", "tovu", "vina", "zemo", "koru",
+            "mila",
+        ];
+        let at = |speed: f64, late: f64| -> Vec<Line> {
+            (words.iter().enumerate())
+                .map(|(i, word)| line(((5.0 * i as f64 * speed + late) * 1000.0) as u64, word))
+                .collect()
+        };
+        let original = at(1.0, 0.0);
+        for (speed, late, want) in [
+            (1.0, 0.0, true),
+            (1.0, 0.6, true),
+            (1.03, 0.0, false),
+            (1.12, 0.0, false),
+            (0.95, 0.0, false),
+        ] {
+            let got = on_the_clock_of(&original, &at(speed, late));
+            assert_eq!(got, Some(want), "x{speed}, {late} s late");
+        }
+        assert_eq!(on_the_clock_of(&original[..10], &original), None);
+        assert_eq!(on_the_clock_of(&[], &original), None);
     }
 
     #[test]

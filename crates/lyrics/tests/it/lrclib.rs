@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use featherplay_lyrics::Lyrics;
 use featherplay_lyrics::lrclib::{
-    Lookup, LrcLib, Query, Record, Times, Version, Via, best_match, parse_record, parse_search,
-    same_artist, same_timing, same_title,
+    Lookup, LrcLib, Query, Record, Via, best_match, parse_record, parse_search, same_artist,
+    same_timing, same_title,
 };
 
 const GET: &str = include_str!("../fixtures/lrclib_get.json");
@@ -492,15 +492,18 @@ const SLOWED_COPY: &str = include_str!("../fixtures/blackhole_slowed_copied_timi
 const SEARCH_SLOWED: &str = include_str!("../fixtures/lrclib_search_blackhole.json");
 
 #[tokio::test]
-async fn a_slowed_songs_lines_should_only_stay_timed_when_they_are_its_own() {
+async fn a_slowed_songs_lines_should_only_be_copied_when_they_run_on_the_originals_clock() {
     let copy = featherplay_lyrics::lrc::parse(SLOWED_COPY).expect("lines");
-    // The speed measured from the audio of both.
-    let own: Vec<_> = (copy.iter().cloned())
-        .map(|mut line| {
-            line.start = line.start.mul_f64(1.2530);
-            line
-        })
-        .collect();
+    let at_speed = |speed: f64| -> Vec<_> {
+        (copy.iter().cloned())
+            .map(|mut line| {
+                line.start = line.start.mul_f64(speed);
+                line
+            })
+            .collect()
+    };
+    // The speed measured from the audio of both, and one barely off the original's.
+    let (own, near) = (at_speed(1.2530), at_speed(1.03));
     let lrc: String = (own.iter())
         .map(|l| {
             let ms = l.start.as_millis();
@@ -508,96 +511,74 @@ async fn a_slowed_songs_lines_should_only_stay_timed_when_they_are_its_own() {
             format!("[{min:02}:{s:02}.{ms:03}] {}\n", l.text)
         })
         .collect();
-    let record = |title: &str, artist: &str, seconds: f64| {
+    // LRCLIB's records of the original, `original` of them, with one timed for the version.
+    let with = |original: usize, title: &str, artist: &str, seconds: f64| {
         let mut records: Vec<serde_json::Value> =
             serde_json::from_str(SEARCH_SLOWED).expect("records");
+        records.truncate(original);
         records.push(serde_json::json!({
             "id": 1, "trackName": title, "artistName": artist, "duration": seconds,
             "syncedLyrics": lrc,
         }));
         serde_json::Value::from(records).to_string()
     };
-    let slowed = "I'M A BLACKHOLE (STAR) (Slowed & Reverbed)";
+    let (song, slowed) = (
+        "I'M A BLACKHOLE (STAR)",
+        "I'M A BLACKHOLE (STAR) (Slowed & Reverbed)",
+    );
     let label = ["A label".to_string(), "Odetari".to_string()];
     let artist = &label[1..];
     let known = SEARCH_SLOWED.to_string();
-    let mine = Times::Own {
-        lines: featherplay_lyrics::lrc::parse(&lrc).expect("lines"),
-        id: Some(1),
-        lyricsfile: None,
-    };
-    // The title, its artists, the lines, LRCLIB's answer; the verdict and what it cost.
+    // The title, its artists and length, the lines, LRCLIB's answer; the verdict and what it
+    // cost.
     let cases = [
-        (slowed, artist, &copy, &known, Times::Copied, 1),
+        (slowed, artist, 249, &copy, known.clone(), true, 1),
         // The label that put the version out comes first: the original is under the next name.
-        (slowed, &label[..], &copy, &known, Times::Copied, 2),
-        (slowed, artist, &own, &known, Times::Kept, 1),
-        // The version's record, spelt another way, and one of the original's title that is the
-        // version's by its length: that one says nothing against the lines.
+        (slowed, &label[..], 249, &copy, known.clone(), true, 2),
+        (slowed, artist, 249, &own, known.clone(), false, 1),
+        (slowed, artist, 205, &near, known.clone(), false, 1),
+        // A record of the version's length under the original's title is the version's, and
+        // says nothing against its lines.
         (
             slowed,
             artist,
-            &copy,
-            &record("I'm a Blackhole (Star) - slowed + reverb", "Odetari", 248.8),
-            mine,
-            1,
-        ),
-        (
-            slowed,
-            artist,
+            249,
             &own,
-            &record("I'm a Blackhole (Star)", "Odetari", 248.8),
-            Times::Kept,
+            with(9, song, "Odetari", 248.8),
+            false,
             1,
         ),
-        // The label has one stray record, against the artist's three.
+        // One stray record against one of the original's: once, though it is both artists'.
         (
             slowed,
             &label,
+            249,
             &own,
-            &record("I'm a Blackhole (Star)", "A label", 230.0),
-            Times::Kept,
+            with(1, song, "A label, Odetari", 230.0),
+            false,
             2,
         ),
         // No other speed in the title: not asked about.
-        (
-            "I'M A BLACKHOLE (STAR)",
-            artist,
-            &copy,
-            &known,
-            Times::Kept,
-            0,
-        ),
+        (song, artist, 249, &copy, known.clone(), false, 0),
         (
             "I'M A BLACKHOLE (STAR) (Live)",
             artist,
+            249,
             &copy,
-            &known,
-            Times::Kept,
+            known,
+            false,
             0,
         ),
     ];
-    for (i, (title, artists, lines, answer, want, requests)) in cases.into_iter().enumerate() {
-        let (base, served) = counting_stand_in((404, "{}".into()), (200, answer.clone()));
+    for (i, (title, artists, seconds, lines, answer, want, requests)) in
+        cases.into_iter().enumerate()
+    {
+        let (base, served) = counting_stand_in((404, "{}".into()), (200, answer));
         let client = LrcLib::with_base(&base).expect("client");
-        let song = Version {
-            title,
-            artists,
-            duration: Some(Duration::from_secs(249)),
-        };
-        let got = LrcLib::check_times(Some(&client), &song, lines).await;
+        let length = Some(Duration::from_secs(seconds));
+        let never = std::future::pending();
+        let got = LrcLib::copied_times(Some(&client), title, artists, length, lines, never).await;
         assert_eq!(got, want, "case {i}");
         assert_eq!(served.load(Ordering::SeqCst), requests, "case {i}");
     }
-
-    // Lines that start after the song has ended need nobody's word for it.
-    let sped_up = Version {
-        title: "I'M A BLACKHOLE (STAR) - Sped Up",
-        artists: artist,
-        duration: Some(Duration::from_secs(160)),
-    };
-    assert_eq!(
-        LrcLib::check_times(None, &sped_up, &copy).await,
-        Times::Copied
-    );
 }

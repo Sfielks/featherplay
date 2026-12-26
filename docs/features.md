@@ -134,10 +134,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   or choose other lyrics from LRCLIB. The timing and lyrics choice are saved for the song.
 - **Sync by tapping** in the Lyrics menu fixes timing that drifts during a song. Click each
   line as you hear it start. One click shifts the lines. A second at least 30 seconds away
-  also adjusts their speed. Click a line again to replace that mark. `Enter` always
-  marks the next line while you can see it, whichever line has the focus. Choose **Done** to
-  finish or **Reset** to put the song back on time. Your timing also applies to the mini
-  player, desktop lyrics and karaoke.
+  also adjusts their speed, and a third over at least a minute reaches that of “super slowed”
+  songs. Click a line again to replace that mark. `Enter` always marks the next line while you
+  can see it, whichever line has the focus. Choose **Done** to finish or **Reset** to put the
+  song back on time. Your timing also applies to the mini player, desktop lyrics and karaoke.
 - **Full screen** (the button on the song's page, in a narrow window under **More** there, or
   `F11`) gives the song and its lyrics the whole screen.
   After three seconds of inactivity the controls hide, and the player

@@ -5,7 +5,9 @@
 use std::time::Duration;
 
 use featherplay_lyrics::lrc;
-use featherplay_lyrics::tap::{MAX_SPEED, MIN_SPEED, SPAN_FOR_SPEED, Tap, Timing, fit};
+use featherplay_lyrics::tap::{
+    MAX_SPEED, MIN_SPEED, NEAR_SPEEDS, SPAN_FOR_SPEED, Tap, Timing, fit,
+};
 use proptest::prelude::*;
 
 const GET_AURORA_VIP: &str = include_str!("../fixtures/lrclib_get_aurora_vip.json");
@@ -86,7 +88,7 @@ proptest! {
     /// to within a millisecond's rounding at each tap.
     #[test]
     fn exact_taps_give_their_timing_back(
-        speed in MIN_SPEED..MAX_SPEED,
+        speed in NEAR_SPEEDS,
         offset_ms in -20_000_i64..20_000,
         lyrics in prop::collection::vec(30_000_u64..300_000, 2..8),
     ) {

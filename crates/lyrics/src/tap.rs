@@ -6,12 +6,12 @@
 //! stays what it was and the offset is the taps' mean. Taps further apart also give the speed,
 //! for lyrics timed for another cut of the song at another tempo (a VIP or a sped-up version
 //! whose record carries the original's times, so they drift): a least-squares line through
-//! every tap, its speed kept within `MIN_SPEED..=MAX_SPEED`. Least squares rather than the
-//! two farthest taps, so one tap a little late or early is evened out by the others instead
-//! of tilting the whole song; a tap on a line tapped before replaces it (the app keeps one
-//! per line), so a slip is undone by tapping that line again. Close taps that can't both be
-//! right (offsets more than `AGREE` apart) aren't averaged: the newest and those that agree
-//! with it count.
+//! every tap, its speed kept within `NEAR_SPEEDS`, or with more taps further apart within
+//! `MIN_SPEED..=MAX_SPEED`. Least squares rather than the two farthest taps, so one tap a
+//! little late or early is evened out by the others instead of tilting the whole song; a tap
+//! on a line tapped before replaces it (the app keeps one per line), so a slip is undone by
+//! tapping that line again. Close taps that can't both be right (offsets more than `AGREE`
+//! apart) aren't averaged: the newest and those that agree with it count.
 
 use std::time::Duration;
 
@@ -20,6 +20,11 @@ use std::time::Duration;
 /// "super slowed" ones at up to 1.56, sped-up ones down to 0.79.
 pub const MIN_SPEED: f64 = 0.6;
 pub const MAX_SPEED: f64 = 1.7;
+/// What fewer than `TAPS_FOR_WIDE` taps, or taps within `SPAN_FOR_WIDE`, may stretch them by:
+/// two careless ones half a minute apart mustn't throw the song off by more.
+pub const NEAR_SPEEDS: std::ops::RangeInclusive<f64> = 0.8..=1.25;
+const TAPS_FOR_WIDE: usize = 3;
+const SPAN_FOR_WIDE: Duration = Duration::from_secs(60);
 /// How far apart, in the lyrics' time, the taps must be to set the speed: closer, a
 /// reaction-time slip of a tenth of a second would tilt it by percents.
 pub const SPAN_FOR_SPEED: Duration = Duration::from_secs(30);
@@ -134,14 +139,21 @@ fn fit_all(taps: &[Tap], speed: f64) -> Option<Timing> {
     let n = taps.len() as f64;
     let mean_lyric = sum_lyric / n;
     let mean_song = sum_song / n;
-    let speed = if last - first_lyric >= SPAN_FOR_SPEED {
+    let span = last - first_lyric;
+    let speed = if span >= SPAN_FOR_SPEED {
         let (mut cov, mut var) = (0.0, 0.0);
         for t in taps {
             let dl = t.lyric.as_secs_f64() - mean_lyric;
             cov += dl * (t.song.as_secs_f64() - mean_song);
             var += dl * dl;
         }
-        cov / var
+        if taps.len() >= TAPS_FOR_WIDE && span >= SPAN_FOR_WIDE {
+            cov / var
+        } else {
+            // As far as the speed so far, which more taps may have given.
+            let (min, max) = NEAR_SPEEDS.into_inner();
+            (cov / var).clamp(speed.min(min), speed.max(max))
+        }
     } else {
         speed
     };
@@ -214,12 +226,24 @@ mod tests {
 
     #[test]
     fn the_speed_stays_within_its_bounds() {
-        let t = fit(&[tap(0, 0), tap(40_000, 80_000)], 1.0).expect("a fit");
-        assert_eq!(t.speed, MAX_SPEED);
+        let speed = |taps: &[Tap]| fit(taps, 1.0).expect("a fit").speed;
+        // Two taps, or three within a minute, don't make a song super slowed.
+        assert_eq!(speed(&[tap(0, 0), tap(90_000, 180_000)]), 1.25);
+        let close = [tap(0, 0), tap(20_000, 40_000), tap(40_000, 80_000)];
+        assert_eq!(speed(&close), 1.25);
+        let far = [tap(0, 0), tap(30_000, 45_900), tap(60_000, 91_800)];
+        assert!((speed(&far) - 1.53).abs() < 1e-9);
+        // The speed they gave stays when one or two are tapped again.
+        for taps in [&far[..1], &far[..2]] {
+            let t = fit(taps, 1.53).expect("a fit");
+            assert!((t.speed - 1.53).abs() < 1e-9);
+        }
+        let far = [tap(0, 0), tap(30_000, 60_000), tap(60_000, 120_000)];
+        assert_eq!(speed(&far), MAX_SPEED);
         let t = fit(&[tap(0, 0), tap(40_000, 10_000)], 1.0).expect("a fit");
-        assert_eq!(t.speed, MIN_SPEED);
+        assert_eq!(t.speed, 0.8);
         // Clamped, the line goes through the taps' middle.
-        assert_eq!(t.offset_ms, (5_000.0 - MIN_SPEED * 20_000.0) as i64);
+        assert_eq!(t.offset_ms, 5_000 - 16_000);
     }
 
     #[test]
