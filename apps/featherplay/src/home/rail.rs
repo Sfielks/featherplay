@@ -145,7 +145,7 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let snap = away || s.wheel.reduced.get();
-    let mut dirty = false;
+    let mut dirty = !away && s.prepare_pick_field();
     let interrupted = s.wheel.interrupted(tx);
     let pulls = !away && s.wheel.anchored();
     for pos in s.home.offsets.get_mut().values_mut() {

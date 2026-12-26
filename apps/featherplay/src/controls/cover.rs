@@ -2,7 +2,7 @@
 //! It sets off when its picture is there. What was on screen stays for a
 //! moment, then an empty sleeve lies in its place until then.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::time::Duration;
 
 use featherplay_controller::controller::PlayerState;
@@ -51,6 +51,7 @@ struct Sleeve {
     /// None for an empty one.
     url: Option<String>,
     slip: Slip,
+    light: OnceCell<Live<f32>>,
     marks: RefCell<Vec<Marks>>,
 }
 
@@ -125,6 +126,7 @@ impl Sleeves {
             id: self.count,
             url,
             slip: Slip::new(from, now),
+            light: OnceCell::new(),
             marks: RefCell::default(),
         });
     }
@@ -147,6 +149,9 @@ impl Sleeves {
     fn step(&mut self, now: f64) -> bool {
         for sleeve in &mut self.all {
             sleeve.slip.step(now);
+            if let Some(light) = sleeve.light.get() {
+                light.set(sleeve.slip.way.value());
+            }
         }
         let whole = self.all.iter().rposition(|s| !s.slip.moving()).unwrap_or(0);
         self.all.drain(..whole);
@@ -382,6 +387,24 @@ pub(crate) fn view(
 
 pub(crate) fn home_cover(s: &State, tile: El, side: f32) -> El {
     stack(s, tile, side, 0.)
+}
+
+/// Stack the colours in sleeve order, including a skip interrupted by another.
+/// A timed audio crossfade already owns the field.
+pub(crate) fn home_fields(s: &State) -> impl Iterator<Item = (u32, &str, &Live<f32>)> {
+    let moving = !s.wheel.reduced.get() && !s.theme.high_contrast && art::next_turn(s).is_none();
+    s.controls
+        .cover
+        .all
+        .iter()
+        .filter(move |_| moving)
+        .filter_map(|sleeve| {
+            let url = sleeve.url.as_deref()?;
+            let light = sleeve
+                .light
+                .get_or_init(|| Live::new(sleeve.slip.way.value()));
+            Some((sleeve.id, url, light))
+        })
 }
 
 fn stack(s: &State, mut tile: El, side: f32, corner: f32) -> El {

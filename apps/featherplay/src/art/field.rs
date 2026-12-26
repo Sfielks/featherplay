@@ -13,6 +13,39 @@ pub(crate) struct Field {
     pub pixels: Pixels,
 }
 
+impl crate::State {
+    /// A featured pick can become the playing sleeve without changing its light.
+    pub(crate) fn prepare_pick_field(&mut self) -> bool {
+        if self.theme.high_contrast || self.current().is_some() {
+            return false;
+        }
+        let Some(url) = crate::home::pick_cover(self).and_then(crate::home::cover_url) else {
+            return false;
+        };
+        let Some((key, entry)) = self.art.entries.get_key_value(url.as_ref()) else {
+            return false;
+        };
+        if entry
+            .ready
+            .as_ref()
+            .is_none_or(|cover| cover.fields.is_some())
+        {
+            return false;
+        }
+        let key = key.clone();
+        super::prepare_field(self, &key);
+        self.cover_field(&key).is_some()
+    }
+
+    pub(crate) fn cover_field(&self, url: &str) -> Option<&Field> {
+        if self.theme.high_contrast {
+            return None;
+        }
+        let cover = self.art.entries.get(url)?.ready.as_ref()?;
+        Some(&cover.fields.as_ref()?[usize::from(!self.theme.dark)])
+    }
+}
+
 impl Field {
     pub fn background(&self, width: f32, height: f32) -> El {
         self.slice(width, height, 0., 0.)

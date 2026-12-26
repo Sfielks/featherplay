@@ -37,12 +37,7 @@ pub(super) fn top(s: &State, width: f32, under: f32) -> Option<El> {
     };
     let available = if beside { width - card - GAP } else { width };
     let group = if beside { row() } else { col() };
-    // The sleeve stays put. Only the controls answer a change in playback.
-    let band = band.key(if s.current().is_some() {
-        "home-song"
-    } else {
-        "home-feature"
-    });
+    let band = band.key("home-feature");
     let mut group = group.w(width).gap(GAP).mount_whole().child(band);
     if let Some(tiles) = shortcuts::row_view(s, available, beside) {
         group = group.child(tiles);
@@ -148,15 +143,12 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
     let room = (width - x - end - if show_next { rail + 24. } else { 0. }).max(1.);
     let mut song = current;
     let mut pick = None;
-    let (image, name, by, colour) = if let Some(track) = current {
-        let colour = art::current_field(s)
-            .map(|field| field.mean)
-            .or_else(|| art::accent(s).map(Color::srgb));
+    let (image, name, by, field) = if let Some(track) = current {
         (
             s.playing_cover(Some(track), size).radius(0.),
             plain(&track.display_title()).into_owned(),
             shelves::artists(&track.artists),
-            colour,
+            art::current_field(s),
         )
     } else {
         let (i, item) = featured(s)?;
@@ -165,29 +157,39 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         if let HomeItem::Track(track) = item {
             song = Some(track);
         }
-        let colour = shelves::cover_url(item).and_then(|url| art::dominant_for(s, &url));
-        (shelves::artwork(s, item, size, Some(0.)), name, by, colour)
+        let field = shelves::cover_url(item).and_then(|url| s.cover_field(&url));
+        (shelves::artwork(s, item, size, Some(0.)), name, by, field)
     };
     let image = crate::controls::home_cover(s, image, size);
-    let (bg, secondary) = surface(t, colour);
+    let (bg, secondary) = surface(t, field.map(|f| f.mean));
     let edge = t.overlay(0.078, 0.102);
     let mut card = el()
         .size(width, size)
         .radius(16.)
         .clip_rounded(16.)
         .fill(bg);
-    if let Some(track) = current {
-        if !t.high_contrast
-            && let Some(field) = art::current_field(s)
-        {
-            card = card.child(
-                field
-                    .background(width, size)
-                    .key("home-field")
-                    .a11y_hidden(),
-            );
-            let at = |d: f32| (d / (width - size).max(1.)).min(1.);
-            card = card.child(
+    let mut layers = crate::controls::home_fields(s)
+        .filter_map(|(id, url, ink)| Some((s.cover_field(url)?, Some((id, ink)))))
+        .peekable();
+    let rest = field
+        .filter(|_| layers.peek().is_none())
+        .map(|field| (field, None));
+    for (field, moving) in rest.into_iter().chain(layers) {
+        let (bg, _) = surface(t, Some(field.mean));
+        let mut layer = el()
+            .absolute(0., 0.)
+            .size(width, size)
+            .a11y_hidden()
+            .inert()
+            .child(field.background(width, size));
+        layer = if let Some((id, ink)) = moving {
+            layer.key(format!("home-field-{id}")).live_opacity(ink)
+        } else {
+            layer.key("home-field")
+        };
+        let at = |d: f32| (d / (width - size).max(1.)).min(1.);
+        card = card.child(
+            layer.child(
                 el().key("home-field-edge")
                     .absolute(size, 0.)
                     .size(width - size, size)
@@ -200,8 +202,10 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                             (at(476.), bg),
                         ],
                     ),
-            );
-        }
+            ),
+        );
+    }
+    if let Some(track) = current {
         let label = s.tr("Now playing: {}").replace("{}", &name);
         let source = s.source();
         let id = track.id.clone();
@@ -259,6 +263,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
     }
     card = card.child(el().absolute(size - 1., 0.).size(1., size).fill(edge));
     let action_y = size - y - 40.;
+    let mut words = el().absolute(0., 0.).size(width, size);
     if let Some(track) = current {
         let player = s.player.as_ref()?;
         let from = &player.queue.playing_from;
@@ -323,7 +328,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                 })
         };
         let mut info = col()
-            .key("home-playing-from")
+            .key("home-song")
             .absolute(x, y)
             .w(room)
             .gap(gap)
@@ -358,8 +363,11 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                     .w_full(),
             );
         }
-        card = card.child(info);
+        words = words
+            .key(format!("home-playing-{}", track.id.0))
+            .child(info);
     } else {
+        words = words.key("home-featured-words");
         let large = !slim && measured(&name, 40.) <= room;
         let font = if large {
             40.
@@ -390,7 +398,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         if two {
             heading = heading.max_lines(2).wrap_anywhere();
         }
-        card = card.child(
+        words = words.child(
             row()
                 .absolute(x, y)
                 .size(room, height)
@@ -426,7 +434,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                 secondary,
             );
             if own_line {
-                card = card.child(
+                words = words.child(
                     meta.absolute(x, artist_y + artist_h + 2.)
                         .h(20.)
                         .max_w(room),
@@ -442,14 +450,14 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                     .child(meta.shrink());
             }
         }
-        card = card.child(artist);
+        words = words.child(artist);
         if artist_y + artist_h <= lead_y
             && let Some((i, _)) = pick
         {
             let label = s
                 .tr("A pick from {}")
                 .replace("{}", &s.home.feed.shelves[i].title);
-            card = card.child(
+            words = words.child(
                 row().absolute(x, lead_y).size(room, 28.).center_y().child(
                     line(&label, 14., 600., secondary)
                         .shrink()
@@ -458,6 +466,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             );
         }
     }
+    card = card.child(motion::answers(words, s.wheel.reduced.get()));
     card = card.child(
         actions(s, song, pick, room)
             .key("home-actions")
@@ -685,20 +694,35 @@ fn pill(t: &Theme, key: &str, label: &str, solid: bool) -> El {
     }
 }
 
+fn primary(s: &State, button: El, ink: El, width: f32) -> El {
+    let still = s.wheel.reduced.get();
+    let button = button.w_full().child(motion::answers(ink, still));
+    let place = row()
+        .key("home-primary")
+        .h(40.)
+        .mount_whole()
+        .clip_rounded(20.)
+        .child(button);
+    motion::spans(place, &s.home.primary_width, width, None, still)
+}
+
 fn toggle(s: &State, room: f32) -> El {
     let t = &s.theme;
     let playing = s.player.as_ref().is_some_and(|p| p.playing);
     let resume = s.tr("Resume");
     let pause = s.tr("Pause");
-    let width = 60. + measured(&resume, 14.).max(measured(&pause, 14.));
+    let label = if playing { &pause } else { &resume };
+    let width = 60. + measured(label, 14.);
     let full = room >= width + 2. * 48.;
     let w = if full { width } else { 40. };
-    let label = if playing { &pause } else { &resume };
-    let mut button = pill(t, "home-toggle", label, true)
-        .w(w)
-        .on_press(|s: &mut State| {
-            s.send(Action::Toggle);
-        });
+    let button = pill(t, "home-toggle", label, true).on_press(|s: &mut State| {
+        s.send(Action::Toggle);
+    });
+    let mut ink = row()
+        .key("home-toggle-ink")
+        .absolute(0., 0.)
+        .w_full()
+        .h(40.);
     let moving = !s.wheel.reduced.get();
     let fade = motion::fade(if moving {
         motion::FAST
@@ -709,14 +733,10 @@ fn toggle(s: &State, room: f32) -> El {
         (Icon::Play, &resume, !playing, FRAC_PI_2),
         (Icon::Pause, &pause, playing, -FRAC_PI_2),
     ] {
-        let x = if full {
-            14. + (width - 60. - measured(text, 14.)) / 2.
-        } else {
-            11.
-        };
+        let x = if full { 14. } else { 11. };
         let opacity = if shown { 1. } else { 0. };
         let hidden = moving && !shown;
-        button = button.child(motion::moves(
+        ink = ink.child(motion::moves(
             "play",
             icon.element(18., t.on_solid)
                 .absolute(x, 11.)
@@ -727,7 +747,7 @@ fn toggle(s: &State, room: f32) -> El {
                 .icon_rotation(if hidden { turn } else { 0. }),
         ));
         if full {
-            button = button.child(motion::moves(
+            ink = ink.child(motion::moves(
                 "play",
                 row()
                     .absolute(x + 26., 0.)
@@ -739,7 +759,7 @@ fn toggle(s: &State, room: f32) -> El {
             ));
         }
     }
-    button
+    primary(s, button, ink, w)
 }
 
 fn round(t: &Theme, key: &str, label: &str, icon: El, enabled: bool) -> El {
@@ -772,14 +792,13 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
     if let Some((i, item)) = pick {
         let generation = s.home.generation;
         let label = s.tr("Play");
-        let primary = 60. + measured(&label, 14.);
-        let w = if room >= primary + if song.is_none() { 120. } else { 0. } {
-            primary
+        let width = 60. + measured(&label, 14.);
+        let w = if room >= width + if song.is_none() { 120. } else { 0. } {
+            width
         } else {
             40.
         };
-        let mut play = pill(t, "home-play-pick", &label, true)
-            .w(w)
+        let play = pill(t, "home-play-pick", &label, true)
             .disabled(s.following())
             .on_press(move |s: &mut State| {
                 if !s.following()
@@ -795,17 +814,20 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
                     quick::play_item(s, &item);
                 }
             });
-        play = if w > 40. {
-            play.pl(14.)
-                .pr(20.)
-                .gap(8.)
-                .child(Icon::Play.element(18., t.on_solid))
-                .child(line(&label, 14., 600., t.on_solid))
-        } else {
-            play.child(Icon::Play.element(18., t.on_solid))
-        };
-        let play = row().key("home-pick").child(play);
-        buttons = buttons.child(motion::answers(play, s.wheel.reduced.get()));
+        let x = if w > 40. { 14. } else { 11. };
+        let mut ink = row()
+            .key("home-pick")
+            .absolute(0., 0.)
+            .w(w)
+            .h(40.)
+            .center_y()
+            .pl(x)
+            .gap(8.)
+            .child(Icon::Play.element(18., t.on_solid));
+        if w > 40. {
+            ink = ink.child(line(&label, 14., 600., t.on_solid));
+        }
+        buttons = buttons.child(primary(s, play, ink, w));
         if song.is_none() {
             let label = s.tr(match item {
                 HomeItem::Album(_) => "Go to album",
@@ -826,7 +848,7 @@ fn actions(s: &State, song: Option<&Track>, pick: Option<(usize, &HomeItem)>, ro
         }
         rounds = ((room - w) / 48.) as usize;
     } else {
-        buttons = buttons.child(motion::answers(toggle(s, room), s.wheel.reduced.get()));
+        buttons = buttons.child(toggle(s, room));
         rounds = 0;
     }
     let Some(track) = song else {
@@ -1144,6 +1166,15 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
                 );
             }
         }
+    }
+    rt.set_system_reduced_motion(false);
+    rt.frame(0.);
+    for (player, key) in [(idle, "home-play-pick"), (playing, "home-toggle")] {
+        rt.state
+            .post()
+            .send(move |s| s.event(UiEvent::Player(player)));
+        rt.frame(1. / 120.);
+        assert_eq!(rt.presented(key).unwrap().1, 1., "{key} blinked");
     }
 }
 
