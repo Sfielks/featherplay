@@ -58,7 +58,14 @@ fn through(page: Color, frame: Color) -> Color {
 /// over its letters. Then the column that has this in a wider window, and what the list
 /// beside it begins with.
 #[cfg(all(test, feature = "probe"))]
-const BEGINS: [(&str, &str, f32, Option<(&str, &str)>); 16] = [
+type Begins = (
+    &'static str,
+    &'static str,
+    f32,
+    Option<(&'static str, &'static str)>,
+);
+#[cfg(all(test, feature = "probe"))]
+const BEGINS: [Begins; 16] = [
     ("home", "home-feature", 0., None),
     ("home, bad offline", "home-name", 6., None),
     ("home, guest", "Start with a song", 6., None),
