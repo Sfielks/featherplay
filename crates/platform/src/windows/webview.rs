@@ -495,47 +495,60 @@ fn create_webview(
     }
     .map_err(|e| format!("WebView2 environment: {e}"))?;
 
-    let controller = {
+    // Set the backing colour before the child HWND first paints. Setting
+    // it on the finished controller still flashes white on Windows.
+    let dark_options = || {
+        // SAFETY: all interfaces belong to this thread's live environment.
+        unsafe {
+            let env = env.cast::<ICoreWebView2Environment10>().ok()?;
+            let options = env.CreateCoreWebView2ControllerOptions().ok()?;
+            options
+                .cast::<ICoreWebView2ControllerOptions3>()
+                .ok()?
+                .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 16,
+                    G: 16,
+                    B: 16,
+                })
+                .ok()?;
+            Some((env, options))
+        }
+    };
+    let create = |custom: Option<(ICoreWebView2Environment10, ICoreWebView2ControllerOptions)>| {
         let got = Rc::new(Cell::new(None));
         let tx = got.clone();
-        let env2 = env.clone();
-        let dark = page.dark;
+        let plain = env.clone();
         CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
-            // SAFETY: `env2` is a live, reference-counted environment and `handler` a live
-            // COM object. `parent` is the frame's window on the UI thread; if it closed
-            // meanwhile, the handle is stale and the call fails rather than touching memory.
+            // SAFETY: the environments, options and handler are live on this
+            // thread. A stale parent handle fails the call.
             Box::new(move |handler| unsafe {
-                // Set the backing colour before the child HWND first paints. Setting
-                // it on the finished controller still flashes white on Windows.
-                if dark
-                    && let Ok(env) = env2.cast::<ICoreWebView2Environment10>()
-                    && let Ok(options) = env.CreateCoreWebView2ControllerOptions()
-                    && let Ok(colour) = options.cast::<ICoreWebView2ControllerOptions3>()
-                    && colour
-                        .SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                            A: 255,
-                            R: 16,
-                            G: 16,
-                            B: 16,
-                        })
-                        .is_ok()
-                {
-                    return env
-                        .CreateCoreWebView2ControllerWithOptions(parent, &options, &handler)
-                        .map_err(webview2_com::Error::WindowsError);
+                if let Some((env, options)) = custom {
+                    env.CreateCoreWebView2ControllerWithOptions(parent, &options, &handler)?
+                } else {
+                    plain.CreateCoreWebView2Controller(parent, &handler)?
                 }
-                env2.CreateCoreWebView2Controller(parent, &handler)
-                    .map_err(webview2_com::Error::WindowsError)
+                Ok(())
             }),
             Box::new(move |hr, c| {
                 hr?;
-                tx.set(Some(c.ok_or_else(|| windows::core::Error::from(E_POINTER))));
+                tx.set(c);
                 Ok(())
             }),
-        )
-        .map_err(|e| format!("WebView2 controller: {e:?}"))?;
+        )?;
         got.take()
-            .ok_or_else(|| "WebView2 controller channel closed".to_string())?
+            .ok_or_else(|| webview2_com::Error::from(E_POINTER))
+    };
+    let controller = if let Some(options) = page.dark.then(dark_options).flatten() {
+        match create(Some(options)) {
+            // A cancelled wait consumed WM_QUIT. Never pump again after it.
+            Err(webview2_com::Error::WindowsError(_)) if !STATE.with(|s| s.borrow().reading) => {
+                create(None)
+            }
+            result => result,
+        }
+    } else {
+        create(None)
     }
     .map_err(|e| format!("WebView2 controller: {e}"))?;
 
