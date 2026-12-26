@@ -116,7 +116,7 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.children(current);
     }
     if !s.queue.previous.tracks.is_empty() {
-        list = list.child(previous(s, &source));
+        list = list.child(s.queue.making.earlier(previous(s, &source)));
     }
     let more = more(s);
     if coming == 0 {

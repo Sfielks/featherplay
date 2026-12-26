@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use rune::{El, Tx, el};
 
-use super::panel::{PART, ROW, Why, heads, part, top, why};
+use super::panel::{EARLIER, PART, ROW, Why, heads, part, top, why};
 use super::picks::Moved;
 use super::song::ghost;
 use super::travel;
@@ -56,6 +56,9 @@ pub(super) struct Making {
     dropped: Option<u64>,
     /// Whether anybody sees the list.
     seen: bool,
+    /// The first earlier song adds a line above all the coming ones.
+    had_earlier: bool,
+    adding_earlier: bool,
     followers: Followers<At>,
 }
 
@@ -106,7 +109,15 @@ fn one_edit(was: &[Option<usize>]) -> bool {
 impl Making {
     fn way(&self, i: usize) -> [f32; 2] {
         let row = i.checked_sub(self.first).and_then(|i| self.ways.get(i));
-        row.copied().unwrap_or_default()
+        let [from, to] = row.copied().unwrap_or_default();
+        [
+            if self.adding_earlier {
+                from - EARLIER
+            } else {
+                from
+            },
+            to,
+        ]
     }
 
     fn off(&self, i: usize) -> f32 {
@@ -125,6 +136,7 @@ impl Making {
         let first = all.start;
         let ways = all.map(|i| [self.off(i), if rows.contains(&i) { to(i) } else { 0. }]);
         self.ways = ways.collect();
+        self.adding_earlier = false;
         self.first = first;
         self.on = true;
         self.way = Swell::default();
@@ -133,6 +145,7 @@ impl Making {
     fn rest(&mut self) {
         *self = Self {
             seen: self.seen,
+            had_earlier: self.had_earlier,
             followers: std::mem::take(&mut self.followers),
             ..Self::default()
         };
@@ -252,6 +265,14 @@ impl Making {
     /// not go with the row then.
     pub(super) fn named(&self, i: usize) -> bool {
         self.named.binary_search(&i).is_ok()
+    }
+
+    pub(super) fn earlier(&self, line: El) -> El {
+        if self.adding_earlier {
+            self.inked(line)
+        } else {
+            line
+        }
     }
 
     fn moves(&self, i: usize, el: El) -> El {
@@ -441,6 +462,22 @@ pub(super) fn let_go(s: &mut State) {
 pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let reduced = s.wheel.reduced.get();
     let making = &mut s.queue.making;
+    let earlier = !s.queue.previous.tracks.is_empty();
+    let added = earlier && !making.had_earlier;
+    making.had_earlier = earlier;
+    if added && visible && making.seen && !reduced && !making.hand {
+        // The player can answer before the notification that the song started.
+        // Begin at the height the surviving rows had on that very frame.
+        if making.on && making.way.value() > 0. {
+            making.go(0..0, |_| 0.);
+        }
+        for gone in &mut making.gone {
+            gone.y -= EARLIER;
+        }
+        making.on = true;
+        making.adding_earlier = true;
+        making.ink = Swell::default();
+    }
     making.seen = visible;
     if !making.on {
         return;
@@ -451,7 +488,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let clear = making.way.value() >= CLEAR;
     making.ink.step(clear, speed::MARK, tick, visible);
     making.out.step(true, speed::TOUCH, tick, visible);
-    let new = !making.fresh.is_empty() || !making.named.is_empty();
+    let new = making.adding_earlier || !making.fresh.is_empty() || !making.named.is_empty();
     let inking = new && making.ink.value() < 1.;
     let going = !making.gone.is_empty() && making.out.moving();
     let moving = making.way.moving() || inking || going;

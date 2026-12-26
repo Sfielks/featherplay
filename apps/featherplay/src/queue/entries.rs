@@ -574,6 +574,32 @@ fn a_part_the_user_added_is_cleared_on_its_own() {
     assert_eq!(d.ids(), was);
 }
 
+#[test]
+fn playing_from_a_menu_keeps_its_rows_and_the_next_songs_in_place_at_first() {
+    let mut d = Desk::new();
+    d.rt.set_system_reduced_motion(false);
+    d.rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    d.rt.set_viewport((1100., 970.), 1.);
+    d.settle();
+    let (x, y) = d.rt.find("upcoming-1").unwrap();
+    d.rt.secondary_down(x, y);
+    d.rt.secondary_up(x, y);
+    for _ in 0..4 {
+        d.settle();
+    }
+    let top = |d: &Desk, key: &str| d.rt.presented(key).unwrap().0[1];
+    let (menu, song) = (top(&d, "song-like"), top(&d, "upcoming-2"));
+    let (x, y) = d.rt.find("song-play").unwrap();
+    d.rt.pointer_down(x, y);
+    d.rt.pointer_up(x, y);
+    d.rt.frame(0.);
+    probe::wait(&mut d.rt.state, |s| Ok(!s.queue.previous.tracks.is_empty())).unwrap();
+    d.rt.update(|_, _| {});
+    d.rt.frame(0.);
+    let now = (top(&d, "song-like"), top(&d, "upcoming-0"));
+    assert_eq!(now, (menu, song));
+}
+
 /// Two names go with the only song that was put there by hand, and then two
 /// songs that are apart. The others are first drawn where they were.
 #[test]
