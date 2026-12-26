@@ -62,7 +62,8 @@ Notable changes to featherplay, newest first. The format follows
 - **Now playing** takes its colours from the cover. On a wide screen there's more room
   for the album art and you can open Up next beside the lyrics.
 - **Dislike** is now **Not for me**. It still marks the song as disliked on YouTube
-  Music. **Like** stays in the same place in the player bar as songs change.
+  Music. On wide screens, **Like** stays beside Shuffle as songs change, and
+  **Lyrics** sits beside Repeat. Long song titles have more room.
 - **Repeat the list** works for a single song or a radio too. It repeats your selection
   and what you added. Autoplay waits. **Repeat this song** repeats just the current song.
   If that song keeps breaking off as it starts, featherplay stops retrying after three tries.

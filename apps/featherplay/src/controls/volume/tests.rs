@@ -124,7 +124,7 @@ fn the_capsule_opens_stays_and_closes_by_what_the_hand_does() {
         ("taps beside it", &[Finger(0.4), Beside], false, (50, false), NONE),
         ("comes by the keyboard", &[Focus, Wait(2.)], true, (50, false), Some(BUTTON)),
         ("goes in", &[Focus, TAB, SMALL, PAGE, Wait(2.)], true, (41, false), Some(SLIDER)),
-        ("goes on", &[Focus, TAB, TAB, Wait(0.1)], false, (50, false), Some("bar-lyrics")),
+        ("goes on", &[Focus, TAB, TAB, Wait(0.1)], false, (50, false), Some("queue")),
         ("escapes", &[Focus, TAB, ESCAPE, Wait(0.3)], false, (50, false), Some(BUTTON)),
         ("steps out of a mute", &[Focus, ENTER, UP], true, (5, false), Some(BUTTON)),
         ("holds the line", &[Over, Wait(0.6), Grab(0.8), Wait(2.)], true, (80, false), NONE),

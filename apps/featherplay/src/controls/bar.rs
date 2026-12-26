@@ -44,27 +44,29 @@ pub(super) struct Places {
     clock: f32,
     /// The most the song's name may take.
     pub(super) name: f32,
+    /// Distance from Play to the middles of Like and Lyrics.
+    outside: f32,
 }
 
 impl Places {
     /// In a window of this width.
     pub(super) fn new(window: f32) -> Self {
         // Cover, space before the title and clearance before the clock.
-        const MEDIUM_INSETS: f32 = 114.;
+        const INSETS: f32 = 114.;
         let class = Class::of(window);
         let width = (window - 2. * class.bar_gap()).max(1.);
         let line = match class {
             Class::Narrow => width - 28.,
             // Keep at least 150 points for the name and a short retry message.
-            Class::Medium => (width - 2. * (MEDIUM_INSETS + 150.)).min(300.),
-            _ => (2. * (width * 0.185).round()).min(600.) + 40.,
+            Class::Medium => (width - 2. * (INSETS + 150.)).min(300.),
+            // At 1040 the name has reached 244 points. Grow the line from
+            // its 300 points without taking any of that space back.
+            _ => ((2. * (width * 0.185).round()).min(600.) + 40.).min(width - 2. * (INSETS + 244.)),
         };
         let side = (width - line) * 0.5;
         let name = match class {
             Class::Narrow => width - 268.,
-            Class::Medium => side - MEDIUM_INSETS,
-            // Only a bar with Like needs a cap to keep it near the song.
-            _ => (side - 158.).min(340.),
+            _ => side - INSETS,
         };
         Self {
             class,
@@ -74,6 +76,9 @@ impl Places {
             line: (side.floor(), line),
             clock: 0.,
             name: name.floor(),
+            // Leave six points between the song target and Like at 1040.
+            // As the line grows, the gap beside Shuffle opens from 8 to 20.
+            outside: (line * 0.5 - 14.).clamp(136., 148.),
         }
     }
 
@@ -121,7 +126,7 @@ impl Places {
 
     /// None in a narrow bar, whose volume is in More.
     pub(super) fn volume(&self) -> Option<f32> {
-        (!self.narrow()).then(|| self.before_edge(140.))
+        (!self.narrow()).then(|| self.before_edge(100.))
     }
 
     /// The left and the top edge of the volume's capsule. Its foot lies on the
@@ -139,6 +144,12 @@ impl Places {
         } else {
             (self.width * 0.5, 34.)
         }
+    }
+
+    /// A button this far to either side of Play, by its middle.
+    fn beside_play(&self, distance: f32) -> (f32, f32) {
+        let (x, y) = self.play();
+        (x + distance - TOOL.0 * 0.5, y)
     }
 
     /// The middles of the cover and of what turns Shuffle on, as shares of the
@@ -428,8 +439,7 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     let (play_x, y) = p.play();
     // From the middle of Play, each by its own middle. A narrow bar has only
     // Next beside it.
-    let beside = |x: f32| (play_x + x - TOOL.0 * 0.5, y);
-    let wide = |x: f32| (!p.narrow()).then(|| beside(x));
+    let wide = |x: f32| (!p.narrow()).then(|| p.beside_play(x));
     let (shuffle, previous, repeat) = (wide(-SHUFFLE), wide(-48.), wide(SHUFFLE));
     let next = wide(48.).unwrap_or((p.before_edge(96.), y));
     let mut out = Vec::new();
@@ -506,11 +516,12 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
         out.push(b.place(base, at, say, move |s, _| {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));
+        out.push(microphone(b, p.beside_play(p.outside), whys));
     }
     out
 }
 
-/// The tools at the right end: the volume, the lyrics, Up next and More.
+/// The tools at the right end. Only a narrow bar has Lyrics here.
 fn tools(
     b: &Tools<'_>,
     p: &Places,
@@ -546,9 +557,9 @@ fn tools(
         out.push(button);
         out.extend(slider);
     }
-    let x = p.before_edge(if p.narrow() { 46. } else { 92. });
-    out.push(microphone(b, (x, p.middle), whys));
-    if !p.narrow() {
+    if p.narrow() {
+        out.push(microphone(b, (p.before_edge(46.), p.middle), whys));
+    } else {
         let open = s.queue_visible();
         let name = s.tr(if open { "Close Up next" } else { "Up next" });
         let on = if open { On::Tone } else { On::Off };
@@ -587,12 +598,12 @@ fn tools(
     out
 }
 
-/// The heart stands at the end of the space reserved for the title.
+/// The heart stands just outside Shuffle, opposite Lyrics.
 fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
     p.likes().then(|| {
         let like = more::like(b.s, b.s.current());
         let say = Say::new("like", &like.name).can(whys.song());
-        let at = (p.words().0 + p.name + 12., p.middle);
+        let at = p.beside_play(-p.outside);
         let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
         // On its way out it still has to be seen.
         let fills = say.can == Can::Yes && (like.on != On::Off || moves.like > 0.);

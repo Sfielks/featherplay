@@ -12,8 +12,7 @@ pub(super) fn song(b: &Tools<'_>, p: &Places, heard: &Heard<'_>) -> El {
     let (side, cover) = p.cover();
     let (x, y) = p.words();
     let title = p.title();
-    // There is no heart after it.
-    let room = p.name + if p.likes() { TOOL.0 + 8. } else { 0. };
+    let room = p.name;
     let say = |words: &str, style: Type, ink: Color, top: f32| {
         parts::say(words, style, ink)
             .truncate()

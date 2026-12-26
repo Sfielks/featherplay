@@ -717,9 +717,9 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         "play",
         "next",
         "repeat",
+        "bar-lyrics",
         "seek",
         "mute",
-        "bar-lyrics",
         "queue",
         "more",
     ];
@@ -759,6 +759,10 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         };
         let first = places(&rt);
         let mut order = ORDER.to_vec();
+        if width < 800. {
+            // In the narrow bar Lyrics is still a tool, after the line.
+            order.swap(7, 8);
+        }
         order.retain(|key| rt.find(key).is_some());
         let boxes: Vec<_> = order
             .iter()
@@ -884,7 +888,10 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             assert_eq!(places(&rt), first, "state {state} at {width}");
             let bar = |key: &str| !key.is_empty() && rt.find(key).is_some();
             let left: Vec<_> = ALL.iter().filter(|(key, _)| !bar(key)).collect();
+            let heart = bar("like");
+            assert_eq!(heart, width >= 1040.);
             rt.click("more");
+            assert_eq!(rt.find("more-like").is_some(), !heart);
             let mut below = f32::MIN;
             for (_, key) in left {
                 let top = rt
@@ -910,6 +917,9 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     rt.set_viewport((1040., 680.), 1.);
     let mut stopped = playing.clone();
     stopped.playing = false;
+    // The full Portuguese error and retry now fit. Give the song a title
+    // that still needs a tip when the pointer rests over the error.
+    stopped.current.as_mut().unwrap().title = "A very long title ".repeat(6);
     report(
         &mut rt,
         UiEvent::Stopped {
@@ -918,14 +928,21 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         },
     );
     report(&mut rt, UiEvent::Player(stopped));
-    let (x, y) = rt.find("bar-error").unwrap();
-    rt.pointer_move(x, y);
-    rt.frame(0.);
-    rt.frame(rt.core().help_delay + 0.5);
-    rt.frame(0.5);
-    let (_, [_, top, _, h]) = rt.help_tooltip().unwrap();
-    assert!(top + h <= rt.presented("player-bar").unwrap().0[1]);
-    rt.pointer_leave();
+    assert!(shows(&rt, &rt.state.tr("Couldn't play this song.")));
+    for key in ["bar-error", "like", "bar-lyrics"] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.frame(rt.core().help_delay + 0.5);
+        rt.frame(0.5);
+        let (_, [left, top, w, h]) = rt
+            .help_tooltip()
+            .unwrap_or_else(|| panic!("no tip for {key}"));
+        assert!(top + h <= rt.presented("player-bar").unwrap().0[1], "{key}");
+        assert!(left <= x && x <= left + w, "{key}");
+        rt.pointer_leave();
+        rt.frame(0.5);
+    }
     let mut empty = playing;
     empty.current = None;
     for width in [800., 851., 852., 1040., 1100.] {
@@ -1034,9 +1051,41 @@ fn the_line_and_its_times_share_a_row() {
 }
 
 #[test]
+fn like_changes_places_once_while_more_is_open() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1039.);
+    rt.set_system_reduced_motion(false);
+    rt.update(|s, _| {
+        s.player.as_mut().unwrap().current.as_mut().unwrap().title = "A very long title ".repeat(9);
+    });
+    rt.frame(0.);
+    rt.click("more");
+    rt.settle_all();
+    let fixed = |rt: &Runtime<State>| {
+        ["bar-title", "seek", "play", "bar-lyrics", "mute"].map(|key| rt.presented(key).unwrap().0)
+    };
+    let before = fixed(&rt);
+    for width in [1040., 1039., 1040., 1039.] {
+        rt.set_viewport((width, 680.), 1.);
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+            assert!(rt.presented("bar-popup").is_some());
+            assert_eq!(rt.presented("like").is_some(), width >= 1040.);
+            assert_eq!(rt.presented("more-like").is_some(), width < 1040.);
+            for (now, was) in fixed(&rt).iter().zip(before) {
+                assert!(
+                    now.iter().zip(was).all(|(a, b)| (a - b).abs() <= 1.),
+                    "{now:?} was {was:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn like_stays_put_through_quick_skips_and_back() {
     let _scope = HeadlessScopeGuard::enter();
-    for width in [1100., 1568.] {
+    for (width, room) in [(1040., 244.), (1100., 244.), (1568., 352.), (2560., 834.)] {
         let mut rt = window(width);
         rt.set_system_reduced_motion(false);
         let mut short = rt.state.player.clone().unwrap();
@@ -1050,10 +1099,18 @@ fn like_stays_put_through_quick_skips_and_back() {
         long.current = Some(short.upcoming[0].clone());
         long.upcoming = short.upcoming[1..].to_vec().into();
         let song = long.current.as_mut().unwrap();
-        song.title = "A very long title ".repeat(6);
+        song.title = "A very long title ".repeat(10);
         song.artists = vec![song.artists[0].clone(); 8];
         song.duration = None;
         let heart = rt.presented("like").unwrap().0;
+        let lyrics = rt.presented("bar-lyrics").unwrap().0;
+        let play = rt.presented("play").unwrap().0;
+        assert_eq!(play[0] + play[2] * 0.5, width * 0.5);
+        assert_eq!(heart[0] + lyrics[0] + lyrics[2], width);
+        assert_eq!(heart[1..], lyrics[1..]);
+        assert_eq!(heart[1] + heart[3] * 0.5, play[1] + play[3] * 0.5);
+        assert!(heart[0] + heart[2] + 8. <= rt.presented("shuffle").unwrap().0[0]);
+        let long_id = long.current.as_ref().unwrap().id.clone();
         for (player, frames) in [(short.clone(), 5), (long, 5), (short, 40)] {
             let id = player.current.as_ref().unwrap().id.clone();
             rt.state
@@ -1062,12 +1119,17 @@ fn like_stays_put_through_quick_skips_and_back() {
             for frame in 0..frames {
                 rt.frame(1. / 60.);
                 assert_eq!(rt.presented("like").unwrap().0, heart, "{width}, {frame}");
+                let [left, _, wide, _] = rt.presented("bar-current").unwrap().0;
+                assert!(left + wide + 6. <= heart[0], "tile at {width}, {frame}");
                 for key in ["bar-title", "bar-beside"] {
                     let [x, _, w, _] = rt.presented(key).unwrap().0;
                     assert!(x + w <= heart[0], "{key} under Like at {width}, {frame}");
                 }
             }
             assert_eq!(rt.state.current().unwrap().id, id);
+            if id == long_id {
+                assert_eq!(rt.presented("bar-title").unwrap().0[2], room, "{width}");
+            }
         }
         for frames in [5, 40, 40, 40] {
             rt.click("bar-cover");
