@@ -6,7 +6,8 @@ use rune::{El, Tx, col, row};
 use super::quiet;
 use crate::State;
 use crate::account::{Kind, sleeve};
-use crate::ui::parts::{Say, say, target, words};
+use crate::ui::motion;
+use crate::ui::parts::{Say, felt, say, target, words};
 use crate::ui::tokens::{Type, radius};
 use featherplay_controller::catalog::Source;
 
@@ -42,32 +43,42 @@ pub(super) fn head(s: &State, narrow: bool) -> El {
         .w_full()
         .child(name)
         .child(words(&line, Type::Text, look.ink2).pt(4.));
-    if !(narrow && offered(s)) {
+    if !narrow {
         return base;
     }
+    let still = s.wheel.reduced.get();
+    let offer = offered(s).then(|| motion::pane(compact(s), still));
+    let place = col().key("home-prompt").w_full().children(offer);
+    base.child(motion::opens(place, offered(s), still))
+}
+
+fn compact(s: &State) -> El {
+    let look = &s.look;
     let lines = col()
         .grow(1.)
         .min_w(0.)
-        .child(say(&s.tr("Bring your library"), Type::PanelHead, look.ink))
+        .child(words(
+            &s.tr("Bring your library"),
+            Type::PanelHead,
+            look.ink,
+        ))
         .child(words(
             &s.tr(/* tr */ "Likes, playlists and albums"),
             Type::SecondLine,
             look.ink2,
         ));
-    base.child(
-        row()
-            .key("home-offer")
-            .mt(16.)
-            .w_full()
-            .px(14.)
-            .py(14.)
-            .gap(14.)
-            .center_y()
-            .radius(radius::SURFACE)
-            .fill(look.raised)
-            .child(lines)
-            .child(quiet::sign_in(s, "home-offer-sign-in").shrink_by(0.)),
-    )
+    row()
+        .key("home-offer")
+        .mt(16.)
+        .w_full()
+        .px(14.)
+        .py(14.)
+        .gap(14.)
+        .center_y()
+        .radius(radius::SURFACE)
+        .fill(look.raised)
+        .child(lines)
+        .child(actions(s).shrink_by(0.))
 }
 
 /// The offer beside the shelves.
@@ -90,13 +101,6 @@ pub(super) fn offer(s: &State) -> El {
     let line = s.tr(
         /* tr */ "Your likes, playlists and albums, from your music account.",
     );
-    let later = s.tr(/* tr */ "Not now");
-    let not_now = target(look, Say::new("home-offer-later", &later), false)
-        .h(crate::ui::tokens::height::TAB)
-        .px(14.)
-        .radius(16.)
-        .hover_fill(look.hover)
-        .child(say(&later, Type::Button, look.ink2).group_color(look.ink));
     col()
         .key("home-offer")
         .w(SIDE)
@@ -109,18 +113,35 @@ pub(super) fn offer(s: &State) -> El {
         )
         .child(shape.mt(12.))
         .child(words(&line, Type::Text, look.ink2).pt(16.))
-        .child(
-            row()
-                .flex_wrap()
-                .pt(16.)
-                .gap(4.)
-                .child(quiet::sign_in(s, "home-offer-sign-in"))
-                .child(not_now.on_press(|s: &mut State, tx: &mut Tx| {
-                    s.home.later = true;
-                    s.tell(s.tr(/* tr */ "You can sign in from the sidebar any time"));
-                    tx.focus("account", tx.focus_visible());
-                })),
-        )
+        .child(actions(s).pt(16.))
+}
+
+fn actions(s: &State) -> El {
+    let look = &s.look;
+    let later = s.tr(/* tr */ "Not now");
+    let not_now = felt(
+        target(look, Say::new("home-offer-later", &later), false),
+        0.97,
+    )
+    .h(crate::ui::tokens::height::TAB)
+    .px(14.)
+    .radius(16.)
+    .hover_fill(look.hover)
+    .child(say(&later, Type::Button, look.ink2).group_color(look.ink));
+    row()
+        .flex_wrap()
+        .gap(4.)
+        .child(quiet::sign_in(s, "home-offer-sign-in"))
+        .child(not_now.on_press(|s: &mut State, tx: &mut Tx| {
+            s.home.later = true;
+            s.tell(s.tr(/* tr */ "You can sign in from the sidebar any time"));
+            let back = if s.class() == crate::ui::size::Class::Narrow {
+                "sidebar"
+            } else {
+                "account"
+            };
+            tx.focus(back, tx.focus_visible());
+        }))
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -132,6 +153,18 @@ mod tests {
 
     fn wide(rt: &Runtime<State>) -> f32 {
         rt.presented("shelf-0").unwrap().0[2]
+    }
+
+    #[test]
+    fn putting_off_the_offer_with_the_sidebar_closed_leaves_a_visible_way_back() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-home", |s| s.signed_in = false);
+        rt.set_viewport(crate::ui::size::LEAST, 1.);
+        rt.frame(0.25);
+        click(&mut rt, "home-offer-later");
+        rt.frame(0.25);
+        assert!(rt.presented("home-offer-sign-in").is_none());
+        assert_eq!(rt.presented_focus_key(), Some("sidebar"));
     }
 
     /// The shelves are there without an account, with one offer beside them.
