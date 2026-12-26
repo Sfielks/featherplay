@@ -15,7 +15,7 @@ use crate::ui::parts::list;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::{Glyph, Inks, Say, button as buttons};
 use crate::ui::tokens::{Type, height, space, width};
-use crate::ui::{Icon, hit, line, motion, parts, section, title};
+use crate::ui::{Icon, hit, motion, parts, section, target, title};
 
 fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     parts.map(plain).collect::<Vec<_>>().join(", ")
@@ -470,7 +470,8 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         )
         .w(cell + 2. * space::ROW_REACH)
         .mx(-space::ROW_REACH),
-        None => hit(t, &key, &label).w(cell),
+        // The cover handles hover and press. Leave the captions on the page.
+        None => motion::row(target(t, &key, &label).radius(8.).w(cell)),
     };
     let mut tile = tile
         .on_secondary_press(crate::menus::opener::secondary(menu))
@@ -485,17 +486,19 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         }
     }
     let round = matches!(item, HomeItem::Artist(_));
-    let mut name_line = title(t, &name, 14.).w_full().help_when_truncated(&name);
+    let mut name_line = parts::say(&name, Type::RowTitle, t.text)
+        .w_full()
+        .help_when_truncated(&name);
     if let Some(sign) = playing {
         name_line = sign.title(name_line);
     }
-    let mut details = col().w(cell).child(if round {
+    let mut details = col().w(cell).gap(2.).child(if round {
         name_line.align(Align::Center)
     } else {
         name_line
     });
     if layout.shape != Shape::Artists {
-        let by = line(&by, 12., 400., t.dim)
+        let by = parts::say(&by, Type::SecondLine, t.dim)
             .w_full()
             .help_when_truncated(&by);
         details = details.child(if round { by.align(Align::Center) } else { by });
