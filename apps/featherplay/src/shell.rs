@@ -805,15 +805,21 @@ fn library(
                 rail
             };
             let ground = (!bare).then_some(s.look.ground);
-            let layer = bare.then(|| crate::appearance::mica_page(s.theme.dark));
             let rides = |el| side.rides(s, el);
-            ends = controls::page_end(scene.size, left, ground, layer, rides);
+            ends = controls::page_end(scene.size, (left, top), ground, rides);
         }
     }
     let page = crate::stage::centred(s, scene, column, page);
     let page = side.beside_inline(s, crate::scene::watch(page, 0));
-    let body = crate::stage::page_ends(s, scene, top, body.child(page));
-    let page = s.rise.visit.inks(view.child(body).children(ends));
+    let shown = crate::stage::page_ends(s, scene, top, body.child(page));
+    let mut over = col().key("page-over").w_full().grow(1.).min_h(0.);
+    if bare && !ends.is_empty() {
+        // They cut what is on one surface with them. Rune draws this on its own for being
+        // less than whole, by less than a step of any colour, and the sheet stays whole.
+        over = over.layer_opacity(0.999);
+    }
+    let page = view.child(over.child(shown).children(ends));
+    let page = s.rise.visit.inks(page);
     // A cover on its way between two pages keeps its full strength.
     page.children(browse::flight::overlay(s))
 }

@@ -216,19 +216,19 @@ pub(crate) fn outer((width, height): (f32, f32)) -> [f32; 4] {
 /// Over this much above the bar a page goes out.
 const GOES: f32 = 14.;
 
-/// The end of a page at the bar, from `left` to the window's edge. A shelf runs to
+/// The end of a page at the bar, from `left` to the window's edge, in what begins
+/// at `top` and holds all of the page but its ground. A shelf runs to
 /// that edge and on under the bar, and would show in the gap beside it. The page
 /// goes out just above the bar, over its whole width, and is gone beside it. What
-/// passes under the bar stays for its glass. `ground` takes the page away, or else
-/// it is cut out of the window down to the desktop's material, and `layer` is put
-/// back there. `rides` takes along what goes with the sidebar's edge. Rune gives
-/// what holds a cut a surface of its own, so that is only for glass, and any other
-/// page ends by itself (`page_stop`).
+/// passes under the bar stays for its glass. `ground` covers the page. Without one
+/// the page is cut out, down to its own ground, which lets the desktop's material
+/// through and so can't be laid a second time. `rides` takes along what goes with
+/// the sidebar's edge. Rune gives what holds a cut a surface of its own, so that is
+/// only for glass, and any other page ends by itself (`page_stop`).
 pub(crate) fn page_end(
     window: (f32, f32),
-    left: f32,
+    (left, top): (f32, f32),
     ground: Option<Color>,
-    layer: Option<Color>,
     rides: impl Fn(El) -> El,
 ) -> Vec<El> {
     let [x, y, w, _] = outer(window);
@@ -239,35 +239,27 @@ pub(crate) fn page_end(
     };
     let foot = window.1 - y;
     let place = |key: &str, x: f32, y: f32, w: f32, h: f32| {
-        let place = el().key(key.to_owned()).absolute(x, y).size(w, h);
+        let place = el().key(format!("page-end-{key}"));
+        let place = place.absolute(x, y - top).size(w, h);
         place.inert().a11y_hidden()
     };
-    let mut out = Vec::new();
-    let mut lay = |of: &str, ink: Color, cuts: bool| {
-        let key = |part: &str| format!("page-end-{of}{part}");
-        // Wider by what that edge travels, as the page's ground is.
-        let wide = window.0 - left + crate::shell::TRAVEL;
-        let over = place(&key("over"), left, y - GOES, wide, GOES)
-            .linear_gradient(std::f32::consts::PI, [(0., ink.alpha(0.)), (1., ink)]);
-        let over = rides(over);
-        let right = x + w - corner;
-        let beside = [("left", left, x + corner), ("right", right, window.0)]
-            .into_iter()
-            .filter(|(_, from, to)| to > from)
-            .map(|(part, from, to)| place(&key(part), from, y, to - from, foot).fill(ink));
-        out.extend([over].into_iter().chain(beside).map(|end| {
-            if cuts {
-                end.blend_mode(BlendMode::DstOut)
-            } else {
-                end
-            }
-        }));
+    let ink = ground.unwrap_or(Color::BLACK);
+    // Wider by what that edge travels, as the page's ground is.
+    let wide = window.0 - left + crate::shell::TRAVEL;
+    let over = place("over", left, y - GOES, wide, GOES)
+        .linear_gradient(std::f32::consts::PI, [(0., ink.alpha(0.)), (1., ink)]);
+    let right = x + w - corner;
+    let beside = [("left", left, x + corner), ("right", right, window.0)]
+        .into_iter()
+        .filter(|(_, from, to)| to > from)
+        .map(|(part, from, to)| place(part, from, y, to - from, foot).fill(ink));
+    let ends = [rides(over)].into_iter().chain(beside);
+    let mode = if ground.is_some() {
+        BlendMode::Normal
+    } else {
+        BlendMode::DstOut
     };
-    lay("", ground.unwrap_or(Color::BLACK), ground.is_none());
-    if let Some(layer) = layer {
-        lay("layer-", layer, false);
-    }
-    out
+    ends.map(|end| end.blend_mode(mode)).collect()
 }
 
 /// How far above its usual end a page is gone that nothing can take away and no
