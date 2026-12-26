@@ -85,6 +85,7 @@ pub(super) fn view(s: &State, width: f32) -> El {
     // The services reach a little over the text on both sides.
     let page = page
         .w(steps + 2. * REACH)
+        .max_w(steps + 2. * REACH)
         .ml(-REACH)
         .px(REACH)
         .h_full()
@@ -99,6 +100,7 @@ pub(super) fn view(s: &State, width: f32) -> El {
         .grow(1.)
         .min_h(0.)
         .items_start()
+        .justify_center()
         .gap(gap - REACH)
         .child(page)
         .child(place)
