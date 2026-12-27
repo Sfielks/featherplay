@@ -83,6 +83,7 @@ pub(super) fn command(look: &Look, command: &str, copy: Option<El>) -> El {
     let text = parts::words(command, Type::SecondLine, look.ink)
         .font(mono())
         .selectable(true)
+        .selection_style(look.selection())
         .wrap_anywhere()
         .grow(1.)
         .flex_basis(0.);

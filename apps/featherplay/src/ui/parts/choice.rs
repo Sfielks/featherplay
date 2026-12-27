@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use rune::el::FocusGroupAxis;
-use rune::{BoolHandler, Drag, Key, Phase, SelectionStyle, TextEdit, Tx, row, text_input};
+use rune::{BoolHandler, Drag, Key, Phase, TextEdit, Tx, row, text_input};
 
 use super::slots::{self, Ground, Knob, Slots};
 use super::*;
@@ -452,7 +452,7 @@ pub(crate) fn field(
             },
             look.ink3,
         )
-        .selection_style(SelectionStyle::new(look.solid).ink(look.on_solid));
+        .selection_style(look.selection());
     let base = ring(look, base, false);
     let base = match wrong {
         Some(what) => base.invalid(true).description(what),

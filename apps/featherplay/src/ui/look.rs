@@ -5,7 +5,7 @@
 //! other theme the same parts are worked out from its colours, and whatever is
 //! too faint is moved until it can be read.
 
-use rune::{Color, El, Live, Shadow};
+use rune::{Color, El, Live, SelectionStyle, Shadow};
 
 use super::Theme;
 use super::light::Band;
@@ -470,6 +470,13 @@ struct Base {
 }
 
 impl Look {
+    /// Selected text, as readable while another window is in front.
+    pub(crate) fn selection(&self) -> SelectionStyle {
+        SelectionStyle::new(self.solid)
+            .ink(self.on_solid)
+            .inactive(self.solid, Some(self.on_solid))
+    }
+
     pub(crate) fn new(t: &Theme) -> Self {
         let base = if t.themed || t.high_contrast {
             Base::themed(t)
@@ -857,6 +864,10 @@ mod tests {
             for tone in [look.hover, look.tone] {
                 expect(4.5, "ink2 on a tone", look.ink2, laid(ground, tone));
             }
+        }
+        for front in [true, false] {
+            let (ground, ink) = look.selection().pick(front);
+            expect(4.5, "selected text", ink.unwrap_or(look.ink), ground);
         }
         for ground in [look.ground, look.raised, look.field] {
             expect(3., "field edge", laid(ground, look.field_edge), ground);

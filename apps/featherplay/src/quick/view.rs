@@ -375,6 +375,7 @@ fn field<T: Target>(input: &Input, look: &Look, width: f32) -> El {
         .h(44.)
         .py(6.)
         .color(look.ink)
+        .selection_style(look.selection())
         .no_focus_ring()
         .placeholder(example, look.ink2)
         .on_mount(|_: &mut T, tx| tx.focus("quick-input", false))

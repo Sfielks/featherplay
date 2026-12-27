@@ -4,9 +4,7 @@ use featherplay_controller::controller::SitOut;
 use featherplay_core::{text::plain, tr, trn};
 use featherplay_integrations::together::NAME_MAX;
 use featherplay_store::Settings;
-use rune::{
-    Align, Cx, El, Key, KeyEvent, SelectionStyle, Side, TextEdit, Tx, col, el, row, secret_input,
-};
+use rune::{Align, Cx, El, Key, KeyEvent, Side, TextEdit, Tx, col, el, row, secret_input};
 
 use super::{
     Control, Entry, Intent, Page, Phase, RoomCode, State, TogetherView, details, dismiss, host,
@@ -1003,7 +1001,7 @@ fn code_field(s: &State) -> El {
         .fill(look.field)
         .border(thick, edge)
         .color(look.ink)
-        .selection_style(SelectionStyle::new(look.solid).ink(look.on_solid))
+        .selection_style(look.selection())
         .on_secret_edit_opt(|s: &mut State| {
             (s.page == Page::Room
                 && s.rooms.view.is_none()
