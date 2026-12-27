@@ -121,6 +121,19 @@ pub struct PlayingFrom {
 }
 
 impl PlayingFrom {
+    /// The sender checks the play request. A rename can change the label
+    /// while the next page of the same playlist is on its way.
+    fn same_list(&self, other: &Self) -> bool {
+        use featherplay_ytm::convert::bare_playlist_id;
+
+        match (&self.page, &other.page) {
+            (Some(Place::Playlist(a)), Some(Place::Playlist(b))) => {
+                bare_playlist_id(&a.0) == bare_playlist_id(&b.0)
+            }
+            _ => self.page.is_some() && self.page == other.page,
+        }
+    }
+
     /// A deleted playlist loses both its name and its link. A radio has no playlist page.
     pub fn playlist_changed(&mut self, id: &PlaylistId, title: Option<&str>) -> bool {
         use featherplay_ytm::convert::bare_playlist_id;
@@ -523,7 +536,7 @@ impl Controller {
                 });
             }
             QueueAction::Extend { tracks, mix, from } => {
-                if from != self.playing_from || self.player.queue().current().is_none() {
+                if !from.same_list(&self.playing_from) || self.player.queue().current().is_none() {
                     log!(
                         "{} more tracks of a list: the queue is from elsewhere now",
                         tracks.len()

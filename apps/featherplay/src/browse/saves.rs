@@ -353,10 +353,6 @@ impl Browse {
 
     pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
         self.saves.renamed(id, title);
-        // Later pages must still match the source of the playing queue.
-        if let Some(playing) = &mut self.playing {
-            playing.from.playlist_changed(id, Some(title));
-        }
         self.playlists_changed();
     }
 

@@ -369,6 +369,52 @@ pub(super) fn next(s: &mut State, item: &HomeItem) -> bool {
 
 #[cfg(feature = "probe")]
 #[test]
+fn sidebar_play_keeps_loading_after_a_playlist_rename() {
+    use featherplay_controller::controller::Action;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for mix in [false, true] {
+        let mut s = crate::probe::start("playlist", true).unwrap();
+        let p = crate::browse::playlist(&s).unwrap().clone();
+        let id = p.summary.id;
+        let from = PlayingFrom::on_page(p.summary.title, Place::Playlist(id.clone()));
+        let request = s.transport.catalog.request_play();
+        s.quick.plays.push(Play {
+            request,
+            queue: None,
+            mix,
+            task: task::boxed_on(&s.transport.runtime, std::future::pending::<()>()),
+        });
+        let deliver = |s: &mut State, from: &PlayingFrom, tracks: &[Track]| {
+            let n = s.queue.asked;
+            let part = (from.clone(), tracks.to_vec(), None);
+            receive(s, request, s.source(), Some(part));
+            assert!(s.queue.asked > n);
+            crate::probe::wait(s, |s| Ok(s.player.as_ref().unwrap().queue.answered > n)).unwrap();
+        };
+        deliver(&mut s, &from, &p.tracks[..2]);
+        assert_eq!(s.player.as_ref().unwrap().upcoming.len(), 1);
+        s.browse.renamed(&id, "New title");
+        assert!(s.send(Action::PlaylistChanged(
+            id,
+            Some("New title".into()),
+            s.source()
+        )));
+        crate::probe::wait(&mut s, |s| {
+            Ok(s.player.as_ref().unwrap().queue.playing_from.label == "New title")
+        })
+        .unwrap();
+        let other = PlayingFrom::on_page("New title", Place::Playlist(PlaylistId("other".into())));
+        deliver(&mut s, &other, &p.tracks[2..]);
+        assert_eq!(s.player.as_ref().unwrap().upcoming.len(), 1);
+        deliver(&mut s, &from, &p.tracks[2..]);
+        let player = s.player.as_ref().unwrap();
+        assert_eq!(player.upcoming.len(), p.tracks.len() - 1);
+        assert_eq!(player.queue.playing_from.label, "New title");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn late_playlist_pages_respect_queue_ownership_and_allow_skips_within_a_mix() {
     use featherplay_controller::controller::{Action, TogetherPhase, UiEvent};
     use featherplay_core::model::PlaylistId;
