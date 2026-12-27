@@ -669,6 +669,9 @@ impl State {
             // Crossing the compact breakpoint can hide the lyrics pane
             // without any navigation, controller action or queue toggle.
             if open != self.queue_visible() {
+                if !open {
+                    self.front.restore_queue();
+                }
                 self.post().send(State::sync_panels);
             }
         }

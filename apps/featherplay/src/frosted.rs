@@ -45,6 +45,16 @@ pub(crate) struct Front {
     light: RefCell<Option<Live<f32>>>,
 }
 
+impl Front {
+    /// When a resize restores the saved panel, give both surfaces their
+    /// final fill in `hold`. Only a user toggle should fade between them.
+    pub(crate) fn restore_queue(&self) {
+        self.hands
+            .borrow_mut()
+            .retain(|hand| hand.key != BAR && !follows(&hand.key));
+    }
+}
+
 /// One surface that can be glass.
 struct Hand {
     key: String,
@@ -672,6 +682,23 @@ mod tests {
         rt.frame(DT);
         let left = rt.presented("library-size-menu-leaves").unwrap().0;
         assert_eq!(left, now);
+    }
+
+    #[test]
+    fn up_next_restored_by_a_resize_has_the_glass_on_the_first_frame() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-queue", (985., 629.));
+        // Close only the sheet. The wider window remembers its open panel.
+        rt.update(|s, _| s.toggle_queue());
+        rt.frame(DT);
+        assert!(rt.state.scene.moving());
+        assert_eq!(play(&mut rt, "sheet closed"), [BAR]);
+        assert!(rt.state.settings.queue_open && !rt.state.queue_visible());
+
+        rt.set_viewport((2560., 1392.), 1.);
+        rt.frame(DT);
+        assert_eq!(blurred(&rt), ["queue-ground"]);
+        assert_eq!(play(&mut rt, "panel restored"), ["queue-ground"]);
     }
 
     #[test]
