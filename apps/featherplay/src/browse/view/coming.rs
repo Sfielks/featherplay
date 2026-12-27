@@ -2,7 +2,7 @@
 //! and what is waited for only once that has taken a while.
 use std::time::Duration;
 
-use rune::{El, Live, Tx};
+use rune::{El, Live, Tx, WakeKey};
 
 use super::super::Fill;
 use super::{Page, State, empty_groups};
@@ -11,6 +11,7 @@ use crate::ui::motion::{PATIENCE, Swell, Tick, speed};
 const REACH: f32 = 12.;
 /// A refresh already has something to show. Only mention a long wait.
 const SLOW: f64 = 3.;
+const HINT: WakeKey = WakeKey::new(u64::from_be_bytes(*b"listHint"));
 
 pub(super) struct Ink {
     swell: Swell,
@@ -218,15 +219,16 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
         coming.lists[0].place.jump(false);
     }
     let mut moving = false;
+    let mut next: Option<f64> = None;
     for (list, waits) in coming.lists.iter_mut().zip(waits) {
         if let Some(delay) = waits {
             let since = *list.since.get_or_insert(tick.now);
-            let left = delay - (tick.now - since);
-            if left > 0. && !still {
+            let due = since + delay;
+            if tick.now < due && !still {
                 if delay == SLOW && list.place.value() > 0. {
                     list.place.jump(false);
                 }
-                tx.wake_after(Duration::from_secs_f64(left));
+                next = Some(next.map_or(due, |at| at.min(due)));
             } else {
                 moving |= list.place.arrive(tick);
             }
@@ -249,6 +251,11 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
             }
             moving |= list.ink.arrive(tick);
         }
+    }
+    // One deadline for all lists. A reply can remove the earliest hint or all of them.
+    match next {
+        Some(at) => tx.wake_at_key(HINT, at),
+        None => tx.cancel_wake(HINT),
     }
     if coming.aside.value() < 1. {
         if still {

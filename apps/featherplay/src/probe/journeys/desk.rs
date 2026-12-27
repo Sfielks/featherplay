@@ -117,6 +117,11 @@ impl Desk {
     }
 
     fn act(&mut self, action: &Action) {
+        // The controller acknowledges even a no-op. A matching song alone
+        // cannot confirm which copy on a playlist was pressed.
+        if let Action::QueueFrom(_, _, asked) = action {
+            self.player.queue.answered = self.player.queue.answered.max(asked.number);
+        }
         match action {
             Action::Toggle => self.player.playing = !self.player.playing,
             Action::Next => return self.go(self.at + 1, None),
@@ -129,6 +134,7 @@ impl Desk {
                 self.tracks.clone_from(tracks);
                 return self.go(*start, None);
             }
+            Action::QueueFrom(..) => return self.show(),
             Action::RateFrom(id, status, _) => {
                 self.rated.push(id.clone());
                 for track in &mut self.tracks {
