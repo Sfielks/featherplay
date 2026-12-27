@@ -336,8 +336,8 @@ impl Lyrics {
         }
     }
 
-    fn next_sung(&self, active: Option<usize>) -> Option<usize> {
-        let start = active.map_or(0, |i| i + 1);
+    fn next_sung(&self, ms: u64) -> Option<usize> {
+        let start = self.started(ms);
         self.lines()[start..]
             .iter()
             .position(|line| !line.text.trim().is_empty())
@@ -1015,7 +1015,10 @@ fn word_progress_observes_the_songs_timing_and_backward_seeks() {
         timing: Timing::shifted(500),
         ..Default::default()
     };
-    assert_eq!(lyrics.active(500), Some(0));
+    assert_eq!(
+        (lyrics.active(500), lyrics.next_sung(500)),
+        (Some(0), Some(2))
+    );
     assert_eq!(lyrics.next_cue(499, true), Some(500));
     assert_eq!(lyrics.next_cue(500, true), Some(600));
     assert_eq!(lyrics.next_cue(600, true), Some(800));
@@ -1109,7 +1112,7 @@ fn tap_line(s: &mut State, lyric: Duration) {
 
 /// Press the line that is sung next, once it lies where it can be read.
 fn press_next(s: &mut State) {
-    let Some(i) = s.lyrics.next_sung(s.lyrics.active(s.position_ms)) else {
+    let Some(i) = s.lyrics.next_sung(s.position_ms) else {
         return;
     };
     if crate::song::rests(s) && mount::clear(s, i) {
