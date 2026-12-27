@@ -585,7 +585,8 @@ fn network(text: &str) -> bool {
             .next()
             .unwrap_or_default();
         let host = host.rsplit('@').next().unwrap_or_default();
-        host.contains('.')
+        // "Mr." and "...And" are words.
+        host.trim_matches('.').contains('.')
             || host.eq_ignore_ascii_case("localhost")
             || host.starts_with('[') && host.contains(']')
             || host.split_once(':').is_some_and(|(name, port)| {
