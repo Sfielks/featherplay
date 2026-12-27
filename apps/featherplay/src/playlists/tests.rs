@@ -835,6 +835,68 @@ fn destination_picker_excludes_follows_and_special_lists() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn sidebar_refresh_between_end_and_up_cannot_turn_rename_into_delete() {
+    use crate::probe::press;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let load = |s: &mut State, owned| {
+        let rows = [featherplay_ytm::HomeItem::Playlist(summary(
+            "PLmine", owned,
+        ))];
+        crate::home::library(
+            &mut s.home,
+            &rows,
+            featherplay_store::LibraryList::Playlists,
+        );
+    };
+    load(&mut s, true);
+    let mut rt = browse::tests::window(s, (1280., 800.));
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
+    let (x, y) = rt.find("sidebar-row-0-playlist:PLmine").unwrap();
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    assert!(rt.find("sidebar-menu").is_some());
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-delete"));
+    // Two library reads disagree. Losing the focused row would return focus
+    // to Play, where Up wraps around to Delete.
+    for owned in [false, true] {
+        rt.update(|s, _| load(s, owned));
+        rt.frame(0.016);
+    }
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-rename"));
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("playlist-name"));
+    press(&mut rt, Key::Escape);
+    assert!(!dialog_open(&rt.state));
+
+    // A saved playlist must not acquire Delete while its menu is open.
+    rt.update(|s, _| load(s, false));
+    rt.frame(0.25);
+    rt.frame(0.25);
+    let (x, y) = rt.find("sidebar-row-0-playlist:PLmine").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-remove"));
+    rt.update(|s, _| load(s, true));
+    rt.frame(0.016);
+    assert!(rt.find("sidebar-delete").is_none());
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-remove"));
+    assert!(!dialog_open(&rt.state));
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("sidebar-menu").is_none());
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it() {
     use featherplay_store::LibraryList;
     use featherplay_ytm::HomeItem;

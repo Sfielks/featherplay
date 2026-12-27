@@ -32,6 +32,22 @@ pub(super) struct Menu {
     place: Place,
     link: bool,
     at: rune::PointerPress,
+    /// Keep the same rows until dismissal. Losing the focused row resets
+    /// focus to Play, where Up wraps around to Delete.
+    owned_at_open: Option<bool>,
+}
+
+/// Which edit commands the library offers. None while ownership is unknown
+/// or another edit is waiting for its answer.
+fn edit_rows(s: &State, place: &Place) -> Option<bool> {
+    let Place::Playlist(id) = place else {
+        return None;
+    };
+    let id = bare_playlist_id(&id.0);
+    if playlists::editing(s, id) {
+        return None;
+    }
+    s.home.shortcuts.playlist_owners.get(id).copied()
 }
 
 impl Shortcuts {
@@ -660,8 +676,12 @@ pub(crate) fn liked_menu(s: &State, link: El) -> El {
         if same_login(s, &source) && !crate::account::pending(s) {
             close_popup(s);
             let place = Place::Playlist(PlaylistId("LM".into()));
-            let link = true;
-            s.home.shortcuts.sidebar_menu = Some(Menu { place, link, at });
+            s.home.shortcuts.sidebar_menu = Some(Menu {
+                place,
+                link: true,
+                at,
+                owned_at_open: None,
+            });
         }
     })
 }
@@ -737,8 +757,12 @@ fn sidebar_item(
                 && sidebar_row(s, &place).is_some()
             {
                 close_popup(s);
-                let (place, link) = (place.clone(), false);
-                s.home.shortcuts.sidebar_menu = Some(Menu { place, link, at });
+                s.home.shortcuts.sidebar_menu = Some(Menu {
+                    owned_at_open: edit_rows(s, &place),
+                    place: place.clone(),
+                    link: false,
+                    at,
+                });
             }
         }
     };
@@ -849,6 +873,7 @@ fn context_menu(s: &State) -> Option<El> {
     use Pick::*;
     let menu = s.home.shortcuts.sidebar_menu.as_ref()?;
     let (place, liked, at) = (&menu.place, menu.link, menu.at);
+    let owned_at_open = menu.owned_at_open;
     let (entry, pin) = menu_entry(s, place, liked)?;
     let t = &s.theme;
     let label = match entry.kind {
@@ -998,19 +1023,27 @@ fn context_menu(s: &State) -> Option<El> {
     } else {
         action(Pin, "sidebar-pin", s.tr("Pin"), Icon::Pin)
     });
-    if entry.kind == Kind::Playlist
-        && !playlists::editing(s, &entry.id)
-        && let Some(owned) = s.home.shortcuts.playlist_owners.get(&entry.id)
-    {
+    if let Some(owned) = owned_at_open {
+        // A disabled menu item keeps its place and focus. The handlers
+        // still check the current ownership before acting.
+        let current = edit_rows(s, place) == Some(owned);
+        let edit = |pick, key, name, icon| {
+            let row = action(pick, key, name, icon);
+            if current {
+                row
+            } else {
+                row.aria_disabled(true).opacity(0.5)
+            }
+        };
         menu = menu.child(divider());
-        menu = if *owned {
-            menu.child(action(
+        menu = if owned {
+            menu.child(edit(
                 Rename,
                 "sidebar-rename",
                 s.tr("Rename…"),
                 Icon::Rename,
             ))
-            .child(action(
+            .child(edit(
                 Delete,
                 "sidebar-delete",
                 s.tr("Delete…"),
@@ -1018,7 +1051,7 @@ fn context_menu(s: &State) -> Option<El> {
             ))
         } else {
             let name = s.tr("Remove from library");
-            let entry = action(Remove, "sidebar-remove", name, Icon::Remove);
+            let entry = edit(Remove, "sidebar-remove", name, Icon::Remove);
             menu.child(if browse::removes(s) {
                 let entry = entry.aria_disabled(true).opacity(0.5);
                 entry.description(browse::wait(s))

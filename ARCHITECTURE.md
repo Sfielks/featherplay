@@ -95,6 +95,9 @@ Under `apps/featherplay/src/`, start with these modules.
 - `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists all of one
   kind with the pins first, or only the pins and what was opened or played lately.
   Partial reads merge with stored rows by id. Only a complete list retires missing rows.
+  A sidebar menu keeps the playlist commands it opened with so a library refresh cannot
+  move keyboard focus. Commands that no longer apply are disabled until ownership agrees
+  again. Reopening the menu shows the current commands.
   When an artist page names an older channel, the sidebar folds its pins, visits, plays
   and hidden suggestions into the page id, keeping the first occurrence of each.
   Each identity's `artist-pages.json` remembers the two ids across restarts without
