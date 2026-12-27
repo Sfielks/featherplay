@@ -884,11 +884,14 @@ impl State {
             }
             other => other,
         };
-        match &mut action {
+        if let Action::QueueFrom(edit, ..) | Action::Queue(edit) = &mut action
+            && let QueueAction::PlayFrom { from, .. } | QueueAction::Extend { from, .. } = edit
+        {
+            self.browse.saves.mend_source(from);
+        }
+        match &action {
             Action::QueueFrom(QueueAction::PlayFrom { from, .. }, ..)
             | Action::Queue(QueueAction::PlayFrom { from, .. }) => {
-                // A sidebar play request can finish after the playlist was deleted.
-                self.browse.saves.clear_deleted_source(from);
                 home::queue_started(&mut self.home, from.page.clone());
                 self.transport.catalog.replace_queue();
             }
@@ -1176,7 +1179,7 @@ impl State {
         if let UiEvent::Player(player) = &mut event {
             self.browse
                 .saves
-                .clear_deleted_source(&mut player.queue.playing_from);
+                .mend_source(&mut player.queue.playing_from);
         }
         queue::event(self, &event);
         rooms::event(self, &event);

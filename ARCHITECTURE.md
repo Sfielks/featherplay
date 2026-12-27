@@ -402,7 +402,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   Later playlist pages join the queue by play request and playlist ID, even if the
-  title has changed since the first page. Both a rename and a
+  title has changed since the first page. `Saves::mend_source` applies local edits to
+  play requests, later pages and player snapshots. Both a rename and a
   permanent deletion send `Action::PlaylistChanged` to the controller. If the queue came
   from that playlist, the controller updates its name or clears the name and page, then
   saves the whole session without changing the tracks.

@@ -110,13 +110,17 @@ impl Saves {
         matches!(self.edits.get(bare_playlist_id(id)), Some(None))
     }
 
-    /// Also cover player snapshots already on their way when deletion was confirmed.
-    pub(crate) fn clear_deleted_source(&self, from: &mut PlayingFrom) -> bool {
-        if matches!(&from.page, Some(Place::Playlist(id)) if self.gone(&id.0)) {
-            *from = PlayingFrom::default();
-            return true;
+    /// Play requests and player snapshots can both predate a confirmed edit.
+    pub(crate) fn mend_source(&self, from: &mut PlayingFrom) -> bool {
+        let Some(Place::Playlist(id)) = &from.page else {
+            return false;
+        };
+        match self.edits.get(bare_playlist_id(&id.0)) {
+            Some(Some((_, title))) if title != &from.label => from.label.clone_from(title),
+            Some(None) => *from = PlayingFrom::default(),
+            _ => return false,
         }
-        false
+        true
     }
 
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {

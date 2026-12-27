@@ -369,6 +369,46 @@ pub(super) fn next(s: &mut State, item: &HomeItem) -> bool {
 
 #[cfg(feature = "probe")]
 #[test]
+fn sidebar_play_keeps_a_rename_before_the_first_page() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let p = crate::browse::playlist(&s).unwrap().clone();
+    let id = p.summary.id.clone();
+    let from = PlayingFrom::on_page(p.summary.title.clone(), Place::Playlist(id.clone()));
+    let request = s.transport.catalog.request_play();
+    s.quick.plays.push(Play {
+        request,
+        queue: None,
+        mix: false,
+        task: task::boxed_on(&s.transport.runtime, std::future::pending::<()>()),
+    });
+    s.browse.renamed(&id, "New title");
+    assert!(
+        s.send(featherplay_controller::controller::Action::PlaylistChanged(
+            id.clone(),
+            Some("New title".into()),
+            s.source()
+        ))
+    );
+    let n = s.queue.asked;
+    let origin = s.source();
+    let part = (from, p.tracks, Some(HomeItem::Playlist(p.summary)));
+    receive(&mut s, request, origin, Some(part));
+    assert!(s.queue.asked > n);
+    crate::probe::wait(
+        &mut s,
+        |s| Ok(s.player.as_ref().unwrap().queue.answered > n),
+    )
+    .unwrap();
+    assert_eq!(s.browse.saves.local_title(&id.0), Some("New title"));
+    assert_eq!(
+        s.player.as_ref().unwrap().queue.playing_from.label,
+        "New title"
+    );
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn sidebar_play_keeps_loading_after_a_playlist_rename() {
     use featherplay_controller::controller::Action;
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
