@@ -3,13 +3,12 @@
 
 use std::time::Duration;
 
-use rune::{Easing, El, Live, Tx, WakeKey, WheelEvent, row};
+use rune::{El, Live, Tx, WakeKey, WheelEvent, row};
 
 use crate::State;
 use crate::ui::{Icon, motion, parts, target};
 
 const EPS: f32 = 0.001;
-const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
 const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"railrest"));
 const LANDS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"raillans"));
 /// How far the ring of what has the focus goes past it.
@@ -31,7 +30,7 @@ pub(super) struct Rail {
 }
 
 enum Travel {
-    Page { from: f32, start: f64 },
+    Page(motion::Sweep),
     Wheel(crate::wheel::Glide),
 }
 
@@ -70,13 +69,27 @@ impl Position {
         self.shift.set([-at * self.step, 0.]);
     }
 
+    fn velocity(&self, now: f64) -> f32 {
+        match &self.glide {
+            Some(Travel::Page(sweep)) => sweep.sample(now).1,
+            Some(Travel::Wheel(curve)) => curve.velocity(now) as f32,
+            None => 0.,
+        }
+    }
+
     /// Goes to this column, or stands on it.
     fn turn(&mut self, to: f32, now: f64, still: bool) {
+        let speed = self.velocity(now);
         self.lands = None;
         self.goal = to;
-        self.glide = (!still && to != self.at).then_some(Travel::Page {
-            from: self.at,
-            start: now,
+        self.glide = (!still && to != self.at).then(|| {
+            Travel::Page(motion::Sweep::new(
+                self.at,
+                to,
+                speed,
+                now,
+                motion::PAGE_TURN,
+            ))
         });
         if self.glide.is_none() {
             self.place(to);
@@ -109,9 +122,8 @@ impl Position {
         };
         if !snap {
             match g {
-                Travel::Page { from, start } if now < *start + 0.28 => {
-                    let k = PAGE.eval(((now - *start) / 0.28).max(0.) as f32);
-                    let at = *from + (self.goal - *from) * k;
+                Travel::Page(sweep) if !sweep.done(now) => {
+                    let (at, _) = sweep.sample(now);
                     self.place(at);
                     return false;
                 }
@@ -261,7 +273,7 @@ impl Rail {
 
     /// Brings this column to the front.
     pub(super) fn show(self, s: &mut State, column: usize, tx: &mut Tx) {
-        self.slide(s, Move::To(column), 0.28, tx.clock(), tx);
+        self.slide(s, Move::To(column), motion::PAGE_TURN, tx.clock(), tx);
     }
 
     fn autoscroll(self, s: &mut State, dx: f32) -> (bool, bool) {
@@ -324,7 +336,7 @@ impl Rail {
             .filter(|&t| t != 0.)
             .or(e.ticks.filter(|&t| t != 0.));
         if rail.pages && ticks.is_some_and(|t| t.abs() >= 1.) {
-            rail.slide(s, Move::Page(dx < 0.), 0.28, now, tx);
+            rail.slide(s, Move::Page(dx < 0.), motion::PAGE_TURN, now, tx);
             return true;
         }
         let (distance, duration) = s
@@ -365,7 +377,7 @@ impl Rail {
         let button = button
             .press_group()
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                self.slide(s, Move::Page(forward), 0.28, tx.clock(), tx)
+                self.slide(s, Move::Page(forward), motion::PAGE_TURN, tx.clock(), tx)
             });
         if t.hover_held {
             return motion::press(button.child(face), 0.96);
@@ -647,6 +659,95 @@ mod tests {
         rt.frame(0.);
         assert_eq!(rt.state.page, crate::Page::List);
         assert!(rt.panic_report().is_none());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn shelf_page_turn_preserves_velocity_on_mid_glide_reversal_and_double_click() {
+        use rune::tooling::HeadlessScopeGuard;
+
+        const FRAME: f64 = 1. / 240.;
+        let _scope = HeadlessScopeGuard::enter();
+        let mut state = crate::probe::start("still-home", true).unwrap();
+        state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        crate::home::lengthen(&mut state);
+        let mut rt = crate::browse::tests::window(state, (1280., 1080.));
+        let click = |rt: &mut rune::Runtime<State>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        };
+        let card_x = |rt: &rune::Runtime<State>, key: &str| rt.presented(key).unwrap().0[0];
+
+        let visible = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("home-card-0-"))
+            .count();
+        assert!(visible >= 3, "expected at least 3 visible cards: {visible}");
+        // Track the rightmost card on page 1 so it remains unclipped across
+        // 0 -> page -> 0 reversal and 0 -> page -> 2*page double-click.
+        let tracked = format!("home-card-0-{}", visible - 1);
+
+        let start = card_x(&rt, &tracked);
+        click(&mut rt, "shelf-next-0");
+        rt.frame(0.);
+        let mut prev = start;
+        let mut last_step = 0.;
+        for _ in 0..30 {
+            rt.frame(FRAME);
+            let now = card_x(&rt, &tracked);
+            last_step = now - prev;
+            prev = now;
+        }
+        assert!(last_step < -5., "expected fast forward glide: {last_step}");
+
+        // Reverse mid-glide: velocity must carry smoothly rather than halting.
+        click(&mut rt, "shelf-prev-0");
+        rt.frame(0.);
+        rt.frame(FRAME);
+        let after_reverse = card_x(&rt, &tracked) - prev;
+        assert!(
+            (after_reverse - last_step).abs() < last_step.abs() * 0.25,
+            "reversal slammed velocity from {last_step:.3} to {after_reverse:.3} pt/frame"
+        );
+        for _ in 0..80 {
+            rt.frame(FRAME);
+        }
+        assert!(
+            (card_x(&rt, &tracked) - start).abs() < 0.1,
+            "did not return to start: {} vs {start}",
+            card_x(&rt, &tracked)
+        );
+
+        // Double-click forward mid-glide: velocity must continue smoothly without stalling.
+        click(&mut rt, "shelf-next-0");
+        rt.frame(0.);
+        prev = card_x(&rt, &tracked);
+        for _ in 0..30 {
+            rt.frame(FRAME);
+            let now = card_x(&rt, &tracked);
+            last_step = now - prev;
+            prev = now;
+        }
+        click(&mut rt, "shelf-next-0");
+        rt.frame(0.);
+        rt.frame(FRAME);
+        let after_second = card_x(&rt, &tracked) - prev;
+        assert!(
+            (after_second - last_step).abs() < last_step.abs() * 0.25,
+            "second click stalled velocity from {last_step:.3} to {after_second:.3} pt/frame"
+        );
+        for _ in 0..80 {
+            rt.frame(FRAME);
+        }
+        let pos = rt.state.home.offsets.borrow().get(&0).unwrap().at;
+        assert!(
+            (pos - pos.round()).abs() < 0.001,
+            "shelf did not settle on a whole column: {pos}"
+        );
     }
 }
 

@@ -555,6 +555,10 @@ pub(crate) struct Glide {
 }
 
 impl Glide {
+    pub(crate) fn velocity(&self, now: f64) -> f64 {
+        self.sample(now).1
+    }
+
     pub(crate) fn advance(&mut self, now: f64) -> (f64, bool) {
         let (at, _) = self.sample(now);
         let delta = at - self.done;

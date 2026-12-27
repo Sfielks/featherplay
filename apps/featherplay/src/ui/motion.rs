@@ -21,6 +21,8 @@ pub const HOVER: Curve = Curve::linear(0.1);
 pub(crate) const PATIENCE: f64 = 0.15;
 pub const FAST: Curve = Curve::tween(0.14, EASE_OUT);
 pub const REDUCED_FAST: Curve = Curve::tween(0.1, EASE_OUT);
+/// How long a shelf takes to turn a page.
+pub(crate) const PAGE_TURN: f64 = 0.28;
 pub const MORPH: Spring = Spring::new(0.24, 0.25);
 /// The knob of a switch and its ground.
 pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
@@ -1043,6 +1045,57 @@ impl Trail {
         if (self.value - self.to).abs() < 0.001 && self.speed.abs() < 0.001 * self.omega {
             (self.value, self.speed) = (self.to, 0.);
         }
+    }
+}
+
+/// A fixed-duration cubic Hermite glide ending at rest that preserves velocity
+/// across mid-flight retargets and reversals.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sweep {
+    start: f64,
+    duration: f64,
+    from: f32,
+    to: f32,
+    speed: f32,
+}
+
+impl Sweep {
+    pub fn new(from: f32, to: f32, speed: f32, now: f64, duration: f64) -> Self {
+        let distance = to - from;
+        // Cap same-direction carry so the cubic cannot overshoot `to`. On
+        // reversal (`speed * distance < 0`), any incoming velocity turns back
+        // monotonically without overshooting `to`.
+        let speed = if speed * distance > 0. {
+            let limit = 3. * distance.abs() / duration as f32;
+            speed.abs().min(limit).copysign(distance)
+        } else {
+            speed
+        };
+        Self {
+            start: now,
+            duration,
+            from,
+            to,
+            speed,
+        }
+    }
+
+    /// Position and velocity (units/s) at `now`.
+    pub fn sample(&self, now: f64) -> (f32, f32) {
+        if now >= self.start + self.duration {
+            return (self.to, 0.);
+        }
+        let t = ((now - self.start) / self.duration).clamp(0., 1.) as f32;
+        let u = 1. - t;
+        let h = self.to - self.from;
+        let lead = self.speed * self.duration as f32;
+        let pos = self.from + t * (lead * u * u + h * t * (3. - 2. * t));
+        let vel = u * (lead * (1. - 3. * t) + 6. * h * t) / self.duration as f32;
+        (pos, vel)
+    }
+
+    pub fn done(&self, now: f64) -> bool {
+        now >= self.start + self.duration
     }
 }
 
