@@ -214,10 +214,16 @@ impl Theme {
             self.dark,
             &[self.bg, self.panel, self.raised, self.active],
         );
-        let accent = tint(
-            if self.dark { 0.70 } else { 0.50 },
-            (1.1 * c).clamp(0.035, 0.13),
-        );
+        let warm = super::light::title_warmth(a, b);
+        let light = if self.dark {
+            0.70 + 0.094 * warm
+        } else {
+            0.50 - 0.02 * warm
+        };
+        let (sin, cos) = (-6. * warm).to_radians().sin_cos();
+        let k = (1.1 * c).clamp(0.035, 0.13) * (1. - 0.05 * warm) / c;
+        let accent =
+            Color::from_oklab_mapped([light, (a * cos - b * sin) * k, (b * cos + a * sin) * k, 1.]);
         // Bound the lightest dark bar and darkest light bar after their
         // black and white overlays, including marks on the seek rail.
         let bar = Color::srgb(if self.dark { 0x303030 } else { 0xe4e4e4 });

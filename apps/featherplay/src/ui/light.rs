@@ -188,6 +188,59 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+/// Only a strong yellow needs warmth. Fade out before lime, which keeps
+/// its hue. Both colours can spare some chroma on large surfaces.
+fn yellow(hue: f32) -> f32 {
+    smooth((hue - 68.) / 14.) * (1. - smooth((hue - 129.) / 14.))
+}
+
+fn warmth(hue: f32) -> f32 {
+    yellow(hue) * (1. - smooth((hue - 111.) / 12.))
+}
+
+pub(crate) fn colour(cover: &Cells) -> ([f32; 2], f32) {
+    // The record's own colour counts each cell by how colourful it is. Pale
+    // cells lean towards it, or a mixed cover would turn to mud.
+    let (mut sum, mut weight, mut most) = ([0.; 2], 0., 0_f32);
+    for &[_, a, b] in cover {
+        let c = a.hypot(b);
+        sum[0] += a * c;
+        sum[1] += b * c;
+        weight += c;
+        most = most.max(c);
+    }
+    let main = sum.map(|v| if weight > 0. { v / weight } else { 0. });
+
+    (main, most)
+}
+
+/// One turn for the whole field, so adjacent patches stay the same distance
+/// apart in hue. A mixture of yellow and green needs little or no turn.
+pub(crate) fn paper([a, b]: [f32; 2]) -> (f32, f32) {
+    let hue = b.atan2(a).to_degrees();
+    let strength = smooth((a.hypot(b) - 0.1) / 0.06);
+    let angle = -(hue - 82.).clamp(0., 30.) * strength * warmth(hue);
+    let k = 1. - 0.20 * strength * yellow(hue);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    (k * cos, k * sin)
+}
+
+pub(super) fn title_warmth(a: f32, b: f32) -> f32 {
+    smooth((a.hypot(b) - 0.1) / 0.06) * warmth(b.atan2(a).to_degrees())
+}
+
+impl Band {
+    /// Up next takes the bar's current colour. Soften it a little further
+    /// on the larger panel. Leave faint colours and the theme's grey alone.
+    pub(super) fn panel_chroma(&self, a: f32, b: f32) -> f32 {
+        let c = a.hypot(b) / self.cap.max(f32::EPSILON);
+        let [x, y] = self.neutral;
+        let gain = if self.dark { 1. } else { 1.05 };
+        let tinted = smooth(((a - x * gain).hypot(b - y * gain) - 0.002) / 0.01);
+        1. - 0.30 * tinted * smooth((c - 0.35) / 0.32) * yellow(b.atan2(a).to_degrees())
+    }
+}
+
 /// The light a cover throws, or the neutral one when there is no cover.
 pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
     field(cover, band, [0.; 2])
@@ -204,17 +257,8 @@ fn field(cover: Option<&Cells>, band: Band, grey: [f32; 2]) -> Cells {
     let Some(cover) = cover else {
         return out;
     };
-    // The record's own colour counts each cell by how colourful it is. Pale
-    // cells lean towards it, or a mixed cover would turn to mud.
-    let (mut sum, mut weight, mut most) = ([0.; 2], 0., 0_f32);
-    for &[_, a, b] in cover {
-        let c = a.hypot(b);
-        sum[0] += a * c;
-        sum[1] += b * c;
-        weight += c;
-        most = most.max(c);
-    }
-    let main = sum.map(|v| if weight > 0. { v / weight } else { 0. });
+    let (main, most) = colour(cover);
+    let (cos, sin) = paper(main);
     let last = (SIDE - 1) as f32;
     for (i, (cell, &[l, a, b])) in out.iter_mut().zip(cover).enumerate() {
         let (x, y) = ((i % SIDE) as f32 / last, (i / SIDE) as f32 / last);
@@ -243,7 +287,7 @@ fn field(cover: Option<&Cells>, band: Band, grey: [f32; 2]) -> Cells {
         };
         let k = if chroma > 1e-4 { colour / chroma } else { 0. };
         let [a, b] = if most <= GREY { grey } else { [a * k, b * k] };
-        *cell = [light, a, b];
+        *cell = [light, a * cos - b * sin, b * cos + a * sin];
     }
     out
 }

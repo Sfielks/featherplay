@@ -114,6 +114,8 @@ pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field;
     let n = SIDE as u32;
     let lab = cells(cover);
     let grey = monochrome(&lab);
+    let (main, _) = crate::ui::light::colour(&lab);
+    let (cos, sin) = crate::ui::light::paper(main);
     [true, false].map(|dark| {
         let mut bytes = Vec::with_capacity(SIDE * SIDE * 4);
         let mut sum = [0.; 3];
@@ -124,7 +126,13 @@ pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field;
             } else {
                 (0.87 + 0.08 * l, (c * 0.6).min(0.055) / c)
             };
-            let toned = Color::from_oklab_mapped([light, a * k, b * k, 1.]).premul_srgb(1.);
+            let toned = Color::from_oklab_mapped([
+                light,
+                (a * cos - b * sin) * k,
+                (b * cos + a * sin) * k,
+                1.,
+            ])
+            .premul_srgb(1.);
             if (4..20).contains(&(i / SIDE)) && (2..22).contains(&(i % SIDE)) {
                 for j in 0..3 {
                     sum[j] += toned[j];

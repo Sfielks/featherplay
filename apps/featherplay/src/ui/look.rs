@@ -215,6 +215,7 @@ impl Look {
         } else {
             (0.024, 0.988, 0.6)
         };
+        let chroma = chroma * band.panel_chroma(a, b);
         let light = (l + lift).min(most);
         let at = |l| Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.]);
         let panel = at(light);
