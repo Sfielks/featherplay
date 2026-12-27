@@ -139,9 +139,25 @@ pub(crate) fn repeats(mode: RepeatMode) -> (&'static str, Glyph) {
     }
 }
 
-fn ink([a, b]: [f32; 2], dark: bool) -> Color {
+pub(crate) const DISC: f32 = 0.24;
+
+/// Both icon and disc use the same ink. Check the two together, including
+/// the button's own hover fill behind the disc.
+pub(crate) fn ink([a, b]: [f32; 2], dark: bool, ground: Option<Color>) -> Color {
     let light = if dark { 0.79 } else { 0.48 };
-    Color::from_oklab_mapped([light, a, b, 1.])
+    let at = |l| Color::from_oklab_mapped([l, a, b, 1.]);
+    let mut ink = at(light);
+    if let Some(bg) = ground {
+        let step = if dark { 0.02 } else { -0.02 };
+        for i in 1..=24 {
+            let disc = crate::ui::look::laid(bg, ink.alpha(DISC));
+            if crate::ui::contrast(ink, disc) >= 3.08 {
+                break;
+            }
+            ink = at((light + i as f32 * step).clamp(0., 1.));
+        }
+    }
+    ink
 }
 
 fn line(shape: Shape, path: &str, ink: Color) -> Shape {
@@ -199,6 +215,7 @@ pub(crate) fn button<A: 'static>(
         let on = if on { On::Tone } else { On::Off };
         return button::round(look, inks, Spot::Order, say, glyph, on);
     }
+    let ground = look.light.order;
     let shuffles = glyph == Glyph::Shuffle;
     let dim = if say.live() { 1. } else { 0.42 };
     let hover = if say.live() { inks.ink } else { inks.ink2 };
@@ -235,7 +252,7 @@ pub(crate) fn button<A: 'static>(
             if there <= 0. {
                 return shape;
             }
-            let ink = ink(m.song, dark);
+            let ink = ink(m.song, dark, ground);
             let shape = draw(m, shape, ink.alpha(there));
             if shuffles || m.one <= 0. {
                 return shape;
@@ -244,7 +261,7 @@ pub(crate) fn button<A: 'static>(
         }));
         let ground = followers.live(now, move |at| {
             let m = order(at);
-            ink(m.song, dark).alpha(0.24 * part(m) * dim)
+            ink(m.song, dark, ground).alpha(DISC * part(m) * dim)
         });
         let out = (size - GROUND) * 0.5;
         let round = el()

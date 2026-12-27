@@ -72,6 +72,13 @@ impl Light {
         self.hues[2][3]
     }
 
+    /// The colour behind the join between the two parts of the seek line.
+    pub(super) fn under_seek(&self, u: f32) -> Option<Color> {
+        let x = (u.clamp(0., 1.) * (ACROSS - 1) as f32).round() as usize;
+        let [l, a, b] = *self.shown.get((DOWN - 2) * ACROSS + x)?;
+        Some(Color::from_oklab_mapped([l, a, b, 1.]))
+    }
+
     /// One wave out of Shuffle's button, unless one still runs.
     fn wave(&mut self, tick: Tick) {
         if self.wave.on {

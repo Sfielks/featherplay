@@ -215,8 +215,38 @@ impl Look {
         } else {
             (0.024, 0.988, 0.6)
         };
-        let l = (l + lift).min(most);
-        Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.])
+        let light = (l + lift).min(most);
+        let at = |l| Color::from_oklab_mapped([l, a * chroma, b * chroma, 1.]);
+        let panel = at(light);
+        // The title and artist sit on the row, the empty message on the panel
+        // and its button on the same fills as the row. Keep the sleeve's hue.
+        let artist = self.light.ink2.mix(self.light.ink, 0.5);
+        let clear = |panel| {
+            contrast(self.ink2, panel) >= 4.55
+                && [self.tone, self.tone_hover].into_iter().all(|fill| {
+                    let row = laid(panel, fill);
+                    [self.ink, self.light.ink, artist]
+                        .into_iter()
+                        .all(|ink| contrast(ink, row) >= 4.55)
+                })
+        };
+        if clear(panel) {
+            return panel;
+        }
+        let mut near = light;
+        let mut far = if band.dark() { 0. } else { 1. };
+        let mut best = at(far);
+        for _ in 0..8 {
+            let mid = (near + far) * 0.5;
+            let trial = at(mid);
+            if clear(trial) {
+                best = trial;
+                far = mid;
+            } else {
+                near = mid;
+            }
+        }
+        best
     }
 
     /// Dialogs and desktop windows.
@@ -438,6 +468,9 @@ pub(crate) struct OnLight {
     /// For large text and icons only.
     pub ink3: Color,
     pub rail: Color,
+    /// The line across the player bar and the hardest ground under its order buttons.
+    pub seek: Color,
+    pub order: Option<Color>,
 }
 
 struct Alphas {
@@ -556,6 +589,26 @@ impl Look {
             })
             .unwrap_or(ink3);
         let end = if dark { Color::WHITE } else { Color::BLACK };
+        // A theme can put the light nearer the middle of the scale than the
+        // default design. Leave a little room for rounding on the bar.
+        let limit = hardest.filter(|_| t.themed && !t.high_contrast);
+        let seek = limit.map_or_else(
+            || end.alpha(a.light_rail),
+            |bg| {
+                faintest(end, a.light_rail, |line| {
+                    contrast(bg, laid(bg, line)) >= 3.08
+                })
+                .unwrap_or(end)
+            },
+        );
+        let order = limit.map(|bg| {
+            let hover = laid(bg, over(a.hover));
+            if contrast(end, hover) < contrast(end, bg) {
+                hover
+            } else {
+                bg
+            }
+        });
         // A theme's solid button need not look like its ink. The ink can be
         // read on every surface, and so a surface on the ink.
         let floor = if t.high_contrast { 7. } else { 4.5 };
@@ -661,6 +714,15 @@ impl Look {
             },
             accent: if t.system {
                 t.playback
+            } else if t.themed && !t.high_contrast {
+                // A playing name can also be selected. It is text on that fill.
+                let chosen = laid(base.ground, over(a.tone));
+                readable_at(
+                    4.55,
+                    mark(t.playback),
+                    dark,
+                    &[base.ground, chosen, laid(base.ground, over(a.hover))],
+                )
             } else {
                 mark(t.playback)
             },
@@ -673,6 +735,8 @@ impl Look {
                 ink2: base.on_light[1],
                 ink3: base.on_light[2],
                 rail: end.alpha(a.light_rail),
+                seek,
+                order,
             },
         }
     }

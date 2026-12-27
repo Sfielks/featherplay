@@ -407,6 +407,9 @@ fn accent(image: &RgbaImage) -> Option<u32> {
 }
 
 #[cfg(test)]
+mod contrast;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use image::Rgba;

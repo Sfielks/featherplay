@@ -198,6 +198,7 @@ pub(crate) struct Slide {
     keys: bool,
     paint: Cell<Option<Paint>>,
     line: LiveShape,
+    separate: Cell<bool>,
     /// How far it still has to rise into view, how far it is off, and how far
     /// it gives in the hand.
     pose: Cell<[f32; 3]>,
@@ -330,9 +331,15 @@ impl Slide {
         self.pose.replace(pose) != pose
     }
 
-    pub(crate) fn set(&self, at: f32, marks: &[(f32, f32)]) {
+    /// Leave the bar visible between two shades too close to tell apart.
+    pub(crate) fn set_seek(&self, at: f32, marks: &[(f32, f32)], gap: impl FnOnce(f32) -> bool) {
         self.at.set(at.clamp(0., 1.));
+        self.separate.set(gap(self.drawn()));
         self.draw(marks);
+    }
+
+    pub(crate) fn set(&self, at: f32, marks: &[(f32, f32)]) {
+        self.set_seek(at, marks, |_| false);
     }
 
     fn draw(&self, marks: &[(f32, f32)]) {
@@ -415,11 +422,21 @@ impl Slide {
             });
             return;
         }
+        let rest = if self.separate.get() && x > 0. && x + 2. < long {
+            x + 2.
+        } else {
+            x
+        };
         // What lies between two places, in the ink of the side it is on.
         let run = |mut shape: Shape, from: f32, to: f32, round: [bool; 2]| {
             for (a, b, colour, ends) in [
                 (from, to.min(x), p.done, [round[0], round[1] && to <= x]),
-                (from.max(x), to, p.rail, [round[0] && from >= x, round[1]]),
+                (
+                    from.max(rest),
+                    to,
+                    p.rail,
+                    [round[0] && from >= x, round[1]],
+                ),
             ] {
                 if b - a > 0.05 {
                     let r = ends.map(|on| if on { corner.min((b - a) * 0.5) } else { 0. });

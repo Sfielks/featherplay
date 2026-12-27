@@ -120,7 +120,8 @@ fn run(s: &mut State, tx: &Tx) {
     }
     c.seek.lags(c.run.lag.value());
     if !held {
-        c.seek.set(at, &c.silences);
+        let width = c.seek.width();
+        set_seek(s, at, width);
     }
 }
 
@@ -161,7 +162,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) {
         due = due.min(armed);
     } else if width > 0. {
         let at = ms as f32 / end as f32;
-        s.controls.seek.set(at, &s.controls.silences);
+        set_seek(s, at, width);
     }
     s.controls.seek_due = Some(due);
     tx.wake_at_key(WAKE, due);
@@ -207,6 +208,20 @@ fn seek_key(s: &mut State, event: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
+fn set_seek(s: &State, at: f32, width: f32) {
+    let c = &s.controls;
+    let light = s.look.light;
+    c.seek.set_seek(at, &c.silences, |drawn| {
+        if !s.theme.themed || light.band.is_none() {
+            return false;
+        }
+        let bar = Places::new(c.window.get()).width;
+        let u = 0.5 + (drawn - 0.5) * width / bar;
+        let bg = c.light.under_seek(u).unwrap_or(s.look.bar);
+        crate::ui::contrast(light.ink, crate::ui::look::laid(bg, light.seek)) < 3.
+    });
+}
+
 pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) -> El {
     let line = &s.controls.seek;
     let end = duration(s);
@@ -218,7 +233,15 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
     let end = end.unwrap_or(0);
     let ms = shown(s, end);
     let marks = &s.controls.silences;
-    line.set(if end > 0 { ms as f32 / end as f32 } else { 0. }, marks);
+    set_seek(
+        s,
+        if end > 0 { ms as f32 / end as f32 } else { 0. },
+        p.line.1,
+    );
+    let inks = Inks {
+        rail: s.look.light.seek,
+        ..inks
+    };
     let kind = if p.class == Class::Narrow {
         Kind::Edge
     } else {
