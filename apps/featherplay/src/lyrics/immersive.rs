@@ -75,7 +75,7 @@ pub(crate) fn poll_immersive(s: &mut State, tx: &mut Tx) -> bool {
     if s.desktop.hidden {
         exit_immersive(s);
     }
-    if !immersive(s) {
+    if !super::requested(s) {
         if before == Controls::Windowed {
             return false;
         }

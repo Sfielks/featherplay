@@ -168,7 +168,9 @@ pub(crate) struct Lyrics {
     follow: motion::Follow,
     sweep: sweep::Sweep,
     sweeping: bool,
+    /// What was requested. On Windows the host changes mode between turns.
     immersive: bool,
+    native_full: std::cell::Cell<Option<bool>>,
     /// The window was narrow before it filled the screen.
     small: bool,
     controls: immersive::Controls,
@@ -449,7 +451,22 @@ impl Lyrics {
 }
 
 pub(crate) fn immersive(s: &State) -> bool {
+    s.page.is_stage()
+        && s.settings.lyrics
+        && s.lyrics.native_full.get().unwrap_or(s.lyrics.immersive)
+}
+
+fn requested(s: &State) -> bool {
     s.page.is_stage() && s.settings.lyrics && s.lyrics.immersive
+}
+
+/// Rune syncs the window mode alongside the proposed viewport, before painting
+/// it. Keep the old page, including its panel, until that same view.
+pub(crate) fn window_mode(s: &State, cx: &rune::Cx<State>) {
+    let attached = cfg!(all(windows, not(feature = "probe"))) && s.desktop.window.is_some();
+    if attached || s.lyrics.native_full.get().is_some() {
+        s.lyrics.native_full.set(Some(cx.is_full_screen()));
+    }
 }
 
 /// Whether the words have the page to themselves.
@@ -534,7 +551,7 @@ pub(crate) fn preview_words(s: &mut State, kind: &str) {
 }
 
 pub(crate) fn exit_immersive(s: &mut State) -> bool {
-    let active = immersive(s);
+    let active = requested(s);
     s.lyrics.leave_immersive();
     active
 }

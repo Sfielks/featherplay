@@ -889,6 +889,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .children(chrome::buttons(s, cx));
     }
     let choosing = account::pending(s);
+    lyrics::window_mode(s, cx);
     let lines = !choosing && lyrics::immersive(s);
     let immersive = choosing || lines;
     let class = Class::of(width);

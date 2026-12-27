@@ -52,6 +52,8 @@ pub(crate) struct Song {
     place: Option<[Color; 2]>,
     /// The window as the last view had it, and whether a graphics card draws it.
     window: Cell<[f32; 2]>,
+    full: Cell<bool>,
+    resized: Cell<bool>,
     graphics: Cell<bool>,
     /// The row of buttons under the title, and what is offered before it.
     tools: motion::Long,
@@ -767,6 +769,9 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
     }
     // Keep the line's seat while the panel sings it. The notice and its
     // recovery action above still belong to the song when no words were found.
+    if s.scene.words().moving() {
+        return m.below.then(|| el().h(NOTE));
+    }
     let line = s
         .lyrics
         .under_cover(s.position_ms)
@@ -861,6 +866,12 @@ fn tool_inks(s: &State) -> parts::Inks {
     )
 }
 
+/// A resize has no intermediate positions. Only a hand opening or closing the
+/// panel should move the buttons across the new page.
+pub(crate) fn still_tools(s: &State) -> bool {
+    s.song.resized.get() || s.wheel.reduced.get()
+}
+
 /// The page's buttons in a row, `pad` from its ends, and how long it will be. Those
 /// for the words come with them, and leave as Up next takes their place, in its time.
 fn line_of(s: &State, f: &Frame, row: El, pad: f32, small: bool, under: bool) -> (El, f32) {
@@ -883,7 +894,7 @@ fn line_of(s: &State, f: &Frame, row: El, pad: f32, small: bool, under: bool) ->
         .mount_whole()
         .children(words)
         .children(page);
-    let still = s.wheel.reduced.get();
+    let still = still_tools(s);
     (
         motion::spans(row, &s.song.tools, long, Some(f.card()), still),
         long,
@@ -899,7 +910,7 @@ fn tools(s: &State, f: &Frame) -> El {
         true => Color::WHITE.alpha(0.07),
         false => Color::WHITE.alpha(0.42),
     };
-    let still = s.wheel.reduced.get();
+    let still = still_tools(s);
     let mut capsule = row().radius(BUTTONS * 0.5).fill(tone);
     if let Some(edge) = s.look.edge {
         capsule = capsule.border(1., edge);
@@ -922,7 +933,15 @@ fn tools(s: &State, f: &Frame) -> El {
         .mount_whole()
         .children(offer);
     let offer = motion::spans(offer, &s.song.offer, long, None, still);
-    row().mt(ABOVE).child(offer).child(capsule)
+    let row = row().mt(ABOVE).child(offer).child(capsule);
+    if f.lyrics().moving() && s.current().is_some() {
+        // The title is laid out at the destination. Give back the preview's
+        // height at the same pace as the cover, including on a reversal.
+        let end = f.end().words;
+        row.live_offset(&f.follow(move |at| [0., NOTE * (end - at.words)]))
+    } else {
+        row
+    }
 }
 
 /// The cover and even the row of tools travel when the words open. Keep the
@@ -1129,6 +1148,9 @@ pub(crate) fn sees(s: &State, cx: &mut Cx<State>) -> Option<El> {
     let card = cfg!(feature = "probe") || cx.render_tier() == Some(RenderTier::HardwareGpu);
     let known = s.song.graphics.replace(card) == card;
     let resized = s.song.window.replace([w, h]) != [w, h];
+    let full = lyrics::immersive(s);
+    let resized = s.song.full.replace(full) != full || resized;
+    s.song.resized.set(resized);
     ((resized || !known) && s.scene.song_there()).then(|| {
         el().absolute(0., 0.)
             .size(0., 0.)

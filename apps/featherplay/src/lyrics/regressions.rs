@@ -321,10 +321,18 @@ fn song_lyrics_stays_put_and_opens_the_words_in_one_press() {
                 arrive(&mut rt);
             }
             for open in [true, false] {
+                let top = |rt: &Runtime<State>| rt.presented("now-tools").unwrap().0[1];
+                let mut last = top(&rt);
                 rt.click(button);
                 for _ in 0..32 {
                     rt.frame(1. / 60.);
                     assert_eq!(at(&rt), first);
+                    let y = top(&rt);
+                    assert!(
+                        (y - last).abs() < 20.,
+                        "the tools jumped from {last} to {y}"
+                    );
+                    last = y;
                 }
                 assert_eq!(on_page(&rt.state), open);
                 assert_eq!(line_key(&rt).is_some(), open);
@@ -1801,6 +1809,48 @@ fn the_cover_keeps_the_last_line_without_announcing_it_as_sung() {
                     && e.accessible_name.as_deref() == Some("Last"))
         );
     }
+}
+
+#[test]
+fn full_screen_lays_out_once_with_the_host_and_the_tools_land_with_it() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = true;
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    // The host can report the new viewport a turn after the press.
+    s.lyrics.native_full.set(Some(false));
+    let window = (1100., 760.);
+    let mut rt = with_lines(s, window);
+    rt.update(|s, _| preview_words(s, "original"));
+    arrive(&mut rt);
+    let pose = |rt: &Runtime<State>| {
+        [
+            "now-cover",
+            "now-tools",
+            "lyrics-immersive",
+            "queue-panel",
+            "player-bar",
+        ]
+        .map(|key| rt.presented(key).map(|p| p.0))
+    };
+    let first = pose(&rt);
+    for (full, size) in [(true, (1920., 1080.)), (false, window)] {
+        let before = pose(&rt);
+        press(&mut rt, Key::Function(11));
+        assert_eq!(pose(&rt), before, "the old viewport changed on press");
+        rt.set_full_screen(full);
+        rt.set_viewport(size, 1.);
+        rt.frame(1. / 120.);
+        let landed = pose(&rt);
+        assert_eq!(immersive(&rt.state), full);
+        assert_eq!(rt.find("queue-panel").is_none(), full);
+        assert_ne!(before, landed);
+        for _ in 0..32 {
+            rt.frame(1. / 60.);
+            assert_eq!(pose(&rt), landed);
+        }
+    }
+    assert_eq!(pose(&rt), first);
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
     let l = &s.lyrics;
     let switch = |on| if on { On::Tone } else { On::Off };
     // These come with the words, once the others have made room.
-    let comes = |button| motion::seat(button, true, s.wheel.reduced.get());
+    let comes = |button| motion::seat(button, true, crate::song::still_tools(s));
     let mut own = Vec::new();
     let words = l
         .sheet
@@ -76,8 +76,8 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
         }
     }
     let mut out = Vec::new();
-    if s.settings.lyrics && (!stand.small || l.immersive) {
-        let (name, glyph) = if l.immersive {
+    if s.settings.lyrics && (!stand.small || super::immersive(s)) {
+        let (name, glyph) = if super::immersive(s) {
             (/* tr */ "Exit full screen", Glyph::NotFull)
         } else {
             (/* tr */ "Full screen", Glyph::Full)
@@ -339,7 +339,7 @@ fn panel(s: &State, above: bool) -> El {
         menu::item(look, Say::new(key, name), row)
     };
     let mut rows = Vec::new();
-    let full = s.song.width() < 800. && !l.immersive;
+    let full = s.song.width() < 800. && !super::immersive(s);
     if settings.lyrics {
         rows.push(looks(s));
         // The button for it has no room beside the others in a narrow window.
