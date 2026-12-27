@@ -1009,7 +1009,20 @@ fn raw_playlist_header(v: &Value, id: PlaylistId) -> Option<PlaylistSummary> {
             && edit.get("playlistId").is_none_or(matches);
         (edit.pointer("/header/musicResponsiveHeaderRenderer")?, ours)
     };
-    let title = text(h.get("title")).and_then(non_empty)?;
+    // A name used for confirmation must be complete, including spaces and styled text.
+    let name = h.get("title")?;
+    let title = if let Some(text) = name.get("simpleText") {
+        text.as_str()?.to_owned()
+    } else {
+        name.get("runs")?
+            .as_array()?
+            .iter()
+            .map(|run| run.get("text")?.as_str())
+            .collect::<Option<String>>()?
+    };
+    if title.trim().is_empty() {
+        return None;
+    }
     let author = text(h.get("straplineTextOne"))
         .or_else(|| {
             h.pointer("/facepile/avatarStackViewModel/text/content")
@@ -1580,12 +1593,17 @@ mod tests {
         fn only_the_delete_command_for_this_playlist_counts(
             suffix in "[a-zA-Z0-9_-]{1,24}", title in "[A-Z][a-z ]{0,30}[a-z]",
         ) {
+            let title = format!(" {title} 𝙍𝙤𝙖𝙙 ");
             let id = format!("PL{suffix}");
             let key = crate::PlaylistId(format!("VL{id}"));
             let command = json!({"deletePlaylistEndpoint": {"playlistId": id}});
-            let header = json!({"musicResponsiveHeaderRenderer": {"title": {"simpleText":title}}});
-            let mut item = json!({"header": header, "playlistId": id});
-            for own in [false, true] {
+            for (own, malformed) in [(false, false), (true, false), (true, true)] {
+                let mut runs = vec![json!({"text": title})];
+                if malformed {
+                    runs.push(json!({"text": null}));
+                }
+                let header = json!({"musicResponsiveHeaderRenderer": {"title": {"runs": runs}}});
+                let mut item = json!({"header": header, "playlistId": id});
                 if own {
                     item["actions"] = command.clone();
                 }
@@ -1595,7 +1613,8 @@ mod tests {
                 }
                 page["elsewhere"] = command.clone();
                 let result = super::playlist_head(&page.to_string(), &key);
-                prop_assert_eq!(result.map(|row| (row.owned, row.title)).ok(), own.then(|| (true, title.clone())));
+                let expected = (own && !malformed).then(|| (true, title.clone()));
+                prop_assert_eq!(result.map(|row| (row.owned, row.title)).ok(), expected);
             }
         }
 
