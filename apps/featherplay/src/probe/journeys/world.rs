@@ -102,6 +102,10 @@ impl World {
         let mut rt = shell::app(s).headless_runtime(size, Env::new(true, 1.));
         rt.pointer_move(ASIDE.0, ASIDE.1);
         crate::probe::switches::rest(&mut rt);
+        // The kinds in the Library keep the order they arrived in, which the
+        // workers decide anew on every visit.
+        rt.update(|s, _| crate::browse::in_tab_order(s));
+        crate::probe::switches::rest(&mut rt);
         let mut w = Self {
             look: Look::new(&rt, size),
             rt,
@@ -524,6 +528,7 @@ impl World {
                 crate::browse::open_place(s, place);
             } else {
                 s.navigate(page);
+                crate::browse::in_tab_order(s);
             }
         });
         self.frame()?;

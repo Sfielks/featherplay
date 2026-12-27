@@ -488,6 +488,12 @@ pub(crate) fn reset(s: &mut State) {
     s.browse.visit = generation;
 }
 
+/// The Library's kinds in the order of its tabs, whichever arrives first.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn in_tab_order(s: &State) {
+    s.browse.order.first_seen.set([1; 4]);
+}
+
 pub(crate) fn enter(s: &mut State, page: Page) {
     let b = &mut s.browse;
     b.covers.visit();
