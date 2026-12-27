@@ -562,41 +562,41 @@ fn sound(name: &str) -> Option<&str> {
     known.then_some(stem)
 }
 
-/// Check before taking a filename or splitting a line. Even the last component
-/// of a stream address can be a private token. Only local file URIs name files.
+fn scheme(word: &str) -> Option<(&str, &str)> {
+    let (name, rest) = word.split_once(':')?;
+    let mut bytes = name.bytes();
+    (bytes.next()?.is_ascii_alphabetic()
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b)))
+    .then_some((name, rest))
+}
+
+/// Look for addresses before taking a filename or splitting an artist and title.
 fn network(text: &str) -> bool {
     let text = text.trim();
-    let local = text
-        .get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("file://"));
-    let text = if local {
-        let path = &text[7..];
-        if !path.starts_with('/')
-            && !path
-                .get(..10)
-                .is_some_and(|p| p.eq_ignore_ascii_case("localhost/"))
-        {
-            return true;
-        }
-        path
-    } else {
-        text
-    };
-    text.contains("://")
-        || text.contains(r":\\")
-        || text.split_whitespace().any(|word| {
-            let word = word.trim_start_matches(['"', '\'', '(', '[', '<']);
-            word.strip_prefix("//")
-                .or_else(|| word.strip_prefix(r"\\"))
-                .is_some_and(|host| {
-                    !host.is_empty() && (word == text || host.contains(['.', '/', '\\', ':']))
-                })
-                || word.split_once(':').is_some_and(|(scheme, _)| {
-                    ["http", "https", "ftp", "rtsp", "spotify"]
+    text.split_whitespace().any(|word| {
+        let word = word.trim_start_matches(['"', '\'', '(', '[', '<']);
+        word.strip_prefix("//")
+            .or_else(|| word.strip_prefix(r"\\"))
+            .is_some_and(|host| {
+                !host.is_empty() && (word == text || host.contains(['.', '/', '\\', ':']))
+            })
+            || scheme(word).is_some_and(|(name, rest)| {
+                rest.starts_with("//")
+                    || rest.starts_with(r"\\")
+                    || ["http", "https", "ftp", "rtsp", "spotify"]
                         .iter()
-                        .any(|s| scheme.eq_ignore_ascii_case(s))
-                })
-        })
+                        .any(|s| name.eq_ignore_ascii_case(s))
+            })
+    })
+}
+
+/// An untitled M3U entry can be a relative stream reference. Only plain disk
+/// paths supply names. A Windows drive letter isn't a URI scheme.
+fn disk_path(path: &str) -> bool {
+    !path.contains(['?', '#', '&', '='])
+        && !path.starts_with("//")
+        && !network(path)
+        && scheme(path).is_none_or(|(name, rest)| name.len() == 1 && rest.starts_with(['/', '\\']))
 }
 
 /// The place of a file, which nobody else has to know. "AC/DC" is none.
@@ -788,7 +788,7 @@ impl Found {
     /// A row that is no song. A person is told what it says.
     fn leave_out(&mut self, line: &str) {
         self.left_out.count += 1;
-        if self.left_out.lines.len() < LINES && !line.is_empty() {
+        if self.left_out.lines.len() < LINES {
             let line = pathless(line).chars().take(LINE).collect::<String>();
             let line = clean(&line);
             self.left_out.lines.push(line);
@@ -931,6 +931,7 @@ impl Found {
 
     /// The lines that describe a song. Where there is none, the name of the file is one.
     fn m3u(&mut self, text: &str) -> Result<(), Unreadable> {
+        let manifest = lines(text).any(|line| line.starts_with("#EXT-X-"));
         let name = lines(text).find_map(|l| l.strip_prefix("#PLAYLIST:"));
         let list = self.open(name.unwrap_or_default());
         let mut said: Option<&str> = None;
@@ -955,15 +956,15 @@ impl Found {
             };
             let (length, song) = before.split_once(separator).unwrap_or((before, ""));
             let length = length.split(' ').next().unwrap_or_default();
-            let description = if song.trim().is_empty() { path } else { song };
-            if network(description) {
-                self.count_row()?;
-                self.leave_out(description);
-                continue;
-            }
             let song = match song.trim() {
-                "" => file_name(path),
-                song => pathless(song),
+                "" if !manifest && disk_path(path) => file_name(path),
+                title if !title.is_empty() && !network(title) => pathless(title),
+                _ => {
+                    self.count_row()?;
+                    // Never retain an address, even as an example of a skipped line.
+                    self.leave_out("");
+                    continue;
+                }
             };
             let (artist, title) = two_sides(&song).unwrap_or(("", &song));
             self.add(

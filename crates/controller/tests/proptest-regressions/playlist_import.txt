@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2153c49c06cbfb25e6debe895a279da8f6a04744e7cae3404632aeee4894bfbe # shrinks to songs = [Song { title: "夜", artist: "", album: "🎵 //", seconds: None, isrc: None, id: None }], separator = ',', line_end = "\n", always_quoted = false
+cc 0f3f1ba84cbee1837f1a8e3a6a1d2c3f4f6aab78d85a678f416016964a1081d8

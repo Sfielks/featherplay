@@ -161,7 +161,7 @@ fn a_file_is_read_as_a_person_would() {
         // No folder of the PC is shown, kept or searched for.
         ("a.m3u", "C:\\Users\\Me\\Music\\01 - Ana - Song.mp3\n", song, 0),
         ("a.m3u", "#EXTM3U\n/home/me/Ana - Song.flac\n", song, 0),
-        ("a.m3u8", "#EXTM3U\nhttps://example.invalid/listen.mp3?ticket=TEST_ONLY\nfile:///home/me/Ana%20-%20Song.flac\n", song, 1),
+        ("a.m3u8", "#EXTM3U\nhttps://example.invalid/listen.mp3?ticket=TEST_ONLY\nfile:///home/me/PRIVATE.flac\nAna%20-%20Song.flac\n", song, 2),
         ("a.m3u", "# mine\n#EXTINF:200,Ana - Song\n/home/me/x/y.mp3\n", long, 0),
         ("a.m3u", "#EXTINF:200 tvg-logo=\"https://example.invalid/a,PRIVATE\",Ana - Song\nhttps://example.invalid/b", long, 0),
         ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",
@@ -243,9 +243,20 @@ proptest! {
     #[test]
     fn stream_addresses_never_supply_search_words_or_saved_text(
         scheme in prop::sample::select(vec!["https://", "HTTP://", "rtsp://", "icy://", "//", "file://"]),
+        path in prop::sample::select(vec!["", "/radio/", "../audio/", "./", "music/"]),
+        mark in prop::sample::select(vec!["?", "#", "&", "="]),
         token in "[a-zA-Z0-9]{1,32}",
         suffix in prop::sample::select(vec!["", ".mp3", ".mp3?ticket=abc", "#fragment"]),
     ) {
+        let relative = format!("{path}part.ts{mark}PRIVATE{token}");
+        for entry in [relative, format!("custom+1:PRIVATE{token}"), format!("PRIVATE{token}.aac\n#EXT-X-ENDLIST")] {
+            let body = format!("#EXTM3U\n#EXTINF:10,\n{entry}\n#EXTINF:10,Ana - Song\n{entry}");
+            let got = read(body.as_bytes(), "a.m3u8").unwrap();
+            let job = featherplay_controller::playlist_import::Job::new(1, "a.m3u8", got, |_| true);
+            let words: Vec<_> = job.lists[0].songs.iter().map(|item| item.song.words()).collect();
+            prop_assert_eq!(words, ["Song Ana"]);
+            prop_assert!(!serde_json::to_string(&job).unwrap().contains("PRIVATE"));
+        }
         let url = format!("{scheme}example.invalid/PRIVATE{token}{suffix}");
         for (file, body) in [
             ("a.m3u", format!("#EXTM3U\n#PLAYLIST:{url}\n{url}\n#EXTINF:30,Ana - Song\n{url}")),
