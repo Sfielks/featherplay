@@ -211,6 +211,30 @@ fn a_setting_that_waits_for_another_one_says_so_and_leads_there() {
 }
 
 #[test]
+fn accessibility_focus_reveals_reset_and_its_question_above_the_bar() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(open_all);
+    open(&mut rt, Tab::Lyrics);
+    let reset = "pref-Reset lyrics settings";
+    let bar = rt.presented("player-bar").unwrap().0[1];
+    let in_view = |rt: &Runtime<State>, key| {
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        y >= 48. && y + h <= bar
+    };
+    assert!(!in_view(&rt, reset));
+    assert!(rt.accessibility_action(reset, rune::a11y::Action::Focus, None));
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some(reset));
+    let shown = in_view(&rt, reset);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("pref-no"));
+    assert_eq!(
+        [shown, in_view(&rt, "pref-no"), in_view(&rt, "pref-yes")],
+        [true; 3]
+    );
+}
+
+#[test]
 fn a_reset_of_the_lyrics_leaves_what_is_on_and_who_is_asked() {
     let _scope = HeadlessScopeGuard::enter();
     let song = TrackId("song".into());

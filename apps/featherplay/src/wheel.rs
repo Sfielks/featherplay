@@ -500,13 +500,17 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
         }
         let [top, tall] = s.wheel.focused_in;
         let under = top + tall - end;
-        if let Some([_, y, _, h]) = rect
-            && under > 0.
+        let Some([_, y, _, h]) = rect else { return };
+        if !stays && (y < top || y >= top + tall) {
+            // Accessibility focus can land outside the viewport without
+            // the scroll that accompanies Tab.
+            tx.scroll_into_view(row);
+        } else if under > 0.
             && if stays {
                 // What was scrolled away before stays there.
                 y < was && y + h > end
             } else {
-                tall - h < under * 2. + STUCK
+                tall - h < under * 2. + STUCK || y + h > end
             }
         {
             tx.scroll_key_to(row, (end - top - h).max(0.));

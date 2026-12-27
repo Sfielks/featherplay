@@ -419,6 +419,7 @@ pub(super) fn asked(
             if open.stands(s) {
                 s.preferences.open = Some(open);
                 tx.focus_when_shown("pref-no", tx.focus_visible());
+                tx.scroll_into_view("pref-no");
             }
         });
         return Row {

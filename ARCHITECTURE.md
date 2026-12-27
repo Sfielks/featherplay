@@ -308,6 +308,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `preferences/announcement.rs`, which are asked and not told. `messages/moves.rs` moves the
   card without a new view, and `messages/card.rs` measures and draws it. What has the
   keyboard's focus is kept above it, as it is above the bar (`wheel::clear_of_bar`).
+  This also brings a control into view when a screen reader moves focus to it.
+  An inline confirmation in Settings reveals its Cancel button when it opens.
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
   On the song's page a second picture has the tones the page gives the bar. Another song's
