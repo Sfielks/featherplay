@@ -91,7 +91,9 @@ fn deleting_the_playing_playlist_keeps_the_queue_without_its_source() {
     let player = rt.state.player.as_ref().unwrap();
     assert!(player.playing);
     assert_eq!(player.queue.current, before.queue.current);
-    assert_eq!(player.upcoming, before.upcoming);
+    // A song fetched ahead learns its real length, so only the songs are compared.
+    let ids = |all: &[Track]| all.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&player.upcoming), ids(&before.upcoming));
     assert_eq!(player.queue.playing_from, Default::default());
     rt.state.event(UiEvent::Player(before.clone()));
     assert_eq!(
