@@ -59,7 +59,9 @@ pub(crate) fn scrolling(mut panel: El) -> El {
             if tx.by_keys() {
                 let [_, y, _, h] = bounds.get();
                 let [_, top, _, high] = clip.get();
-                if h == 0. || y < top - 0.5 || y + h > top + high + 0.5 {
+                // Nothing is drawn yet just after opening, when the focused row is in view.
+                let drawn = high > 0.;
+                if drawn && (h == 0. || y < top - 0.5 || y + h > top + high + 0.5) {
                     tx.scroll_center_in_instant(&*scope, &*name);
                     tx.live_only();
                     return;

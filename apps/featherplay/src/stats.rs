@@ -42,6 +42,11 @@ impl Stats {
         self.data.is_none() && (self.loading || self.past.removing)
     }
 
+    /// The figures on screen are those last asked for.
+    pub(crate) fn counted(&self) -> bool {
+        self.data.as_ref().is_some_and(|v| v.ask == self.ask)
+    }
+
     fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.data = None;
@@ -152,7 +157,7 @@ fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
     (s.library() == Page::Stats
         && s.settings.keep_listening_stats
         && s.stats.generation == generation
-        && s.stats.data.as_ref().is_some_and(|v| v.ask == s.stats.ask)
+        && s.stats.counted()
         && (!cfg!(feature = "probe") || matches!(source.as_ref(), Source::Fixtures(_)))
         && s.transport.catalog.accepts_write(source))
     .then(|| source.clone())

@@ -1270,6 +1270,8 @@ mod tests {
             // The first morning of a month can have no plays yet.
             wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
             rt.click("stats-all");
+            // The month's rows take no presses while All time is counted.
+            wait_for(&mut rt, "all time", |rt| rt.state.stats.counted());
         }
         let key = format!("{page}-play-1");
         wait_for(&mut rt, &key, |rt| rt.find(&key).is_some());
