@@ -151,9 +151,13 @@ impl Glass {
         if tint > 0. {
             for (row, channel) in self.0.iter_mut().zip(base.premul_srgb(1.)) {
                 row[4] -= channel * tint;
-                for value in row {
+                for value in &mut *row {
                     *value /= 1. - tint;
                 }
+                // Fit black through white into the range the blur can draw.
+                // Clipping after the matrix turns pale pages into flat white.
+                let span = row[0] + row[1] + row[2];
+                row[4] = row[4].clamp(0., (1. - span).max(0.));
             }
         }
         self
