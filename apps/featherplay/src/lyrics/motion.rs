@@ -617,6 +617,46 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_ending_keeps_the_last_words_in_sight() {
+        use std::time::Duration;
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = lyrics();
+        rt.update(|s, _| s.position_ms = 51_000);
+        rt.frame(1.);
+        assert_eq!(rt.state.lyrics.active(51_000), None);
+        rt.update(|s, _| {
+            let sheet = std::sync::Arc::get_mut(s.lyrics.sheet.as_mut().unwrap()).unwrap();
+            sheet.lines.last_mut().unwrap().text.clear();
+            s.lyrics.generation += 1;
+        });
+        for (ms, last) in [(39_100, true), (41_000, true), (0, false), (39_100, true)] {
+            rt.update(|s, _| s.position_ms = ms);
+            rt.frame(0.);
+            rt.frame(1.);
+            rt.frame(1.);
+            assert_eq!(offset(&rt) > 0., last, "{ms}");
+            assert!((0. ..540.).contains(&line(&rt, if last { 38 } else { 0 })));
+        }
+        rt.update(|s, _| {
+            let sheet = std::sync::Arc::get_mut(s.lyrics.sheet.as_mut().unwrap()).unwrap();
+            sheet.lines.last_mut().unwrap().start = Duration::from_secs(50);
+            sheet.words.resize(39, Vec::new());
+            sheet.words[38].push(featherplay_lyrics::Part {
+                text: "Verse".into(),
+                start: Duration::from_secs(39),
+                end: Duration::from_secs(41),
+                spaced: false,
+            });
+            s.lyrics.generation += 1;
+        });
+        let l = &rt.state.lyrics;
+        assert_eq!(l.next_change(40_000, true), Some(41_800));
+        assert_eq!(l.active(41_799), Some(38));
+        assert_eq!(l.active(41_800), None);
+    }
+
+    #[test]
     fn side_buttons_name_only_the_additions_on_show() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = runtime::<true>();

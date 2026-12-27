@@ -1703,6 +1703,29 @@ fn names_at(rt: &mut Runtime<State>, at: u64) -> String {
 }
 
 #[test]
+fn the_cover_keeps_the_last_line_without_announcing_it_as_sung() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let mut rt = with_lines(s, (1280., 800.));
+    for lines in [
+        &[(1, "First"), (10, "Last"), (12, "")][..],
+        &[(1, "First"), (10, "Last")],
+    ] {
+        show_lines(&mut rt, lines);
+        rt.update(|s, _| s.position_ms = 25_000);
+        arrive(&mut rt);
+        assert!(super::sung(&rt.state).is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("now-line")
+                    && e.accessible_name.as_deref() == Some("Last"))
+        );
+    }
+}
+
+#[test]
 fn a_long_break_takes_the_light_from_a_line_without_an_end() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = full_screen();
@@ -1783,6 +1806,8 @@ fn the_last_line_and_the_dots_after_it_follow_one_another() {
     ] {
         frames(to, alone, count);
     }
+    show_lines(&mut rt, &[(1, "First"), (50, "Last")]);
+    assert_eq!(names_at(&mut rt, 59), "line-1");
 }
 
 #[test]

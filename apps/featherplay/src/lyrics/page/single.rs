@@ -11,7 +11,7 @@ use rune::{Align, Color, Easing, El, Live, TextStyle, Tx, WakeKey, col, el, row,
 use super::light;
 use super::place::Rows;
 use super::plan::{Stop, What};
-use super::song::{self, Pause, Script, Words};
+use super::song::{self, AFTER, Pause, SUNG, Script, Words};
 use super::word::{self, Run};
 use crate::ui::font;
 use crate::ui::motion::{Followers, Swell, Tick, speed};
@@ -31,9 +31,6 @@ const LEAST: f32 = 0.85;
 
 /// Without a voice for this long, dots stand where the line was.
 const SILENCE: f64 = 10_000.;
-const AFTER: f64 = 800.;
-/// How long a line is sung whose words have no times.
-const SUNG: f64 = 6_000.;
 /// In a shorter break the line stays: the window would only flicker.
 const BREATH: f64 = 1_500.;
 /// After a jump into a break the line before it is read for this long, but not
@@ -466,7 +463,9 @@ impl Single {
         } else {
             next.unwrap_or(Under::None)
         };
-        let pair = after.first().is_some_and(|s| s.stay && s.enter <= now);
+        let pair = after
+            .first()
+            .is_some_and(|s| s.stay && s.enter <= now && now < s.leave);
         let shown = Shown {
             lead,
             under,
@@ -672,8 +671,22 @@ impl Single {
     /// The words that are sung, the dots, and when there is more to do.
     fn light(&mut self, stage: &Stage, shown: Shown, now: f64, tx: &mut Tx) {
         let ms = stage.ms;
-        let [voice, ahead, _] = stage.inks;
+        let [mut voice, ahead, _] = stage.inks;
         let mut next = f64::INFINITY;
+        if stage.song.said.is_none()
+            && let Some(stop) = self.plan.last()
+        {
+            let end = match stop.what {
+                What::Line(_) => stop.leave,
+                // A pause or a seek can keep the last verse in place of the dots.
+                What::Gap(_) => stop.enter,
+            } * stage.speed;
+            if ms >= end {
+                voice = ahead;
+            } else {
+                next = end;
+            }
+        }
         let gone = self.gone.as_ref().map(|gone| &gone.scene);
         for run in gone.into_iter().flat_map(|scene| &scene.runs) {
             run.step(ms, stage.reduced);
@@ -945,6 +958,20 @@ mod tests {
         assert_eq!(at.holds, 23_800., "not into the next line");
         at.hold(&song, 5_000.);
         assert_eq!(at.holds, 0.);
+    }
+
+    #[test]
+    fn a_short_ending_turns_out_the_last_line_without_dots() {
+        let lines = [line(10, "One"), line(20, "Two")];
+        let song = Song::new(
+            &lines,
+            &[],
+            Timing::default(),
+            Some(Duration::from_secs(30)),
+        );
+        assert!(song.words.outro().is_none());
+        let at = single(&song);
+        assert!(at.plan.last().unwrap().leave <= 27000.);
     }
 
     #[test]

@@ -200,6 +200,7 @@ rest** again to continue with that visibility.
   With the focus on a picture, `Left` and `Right` switch views. `Up` and `Down` return
   to the other menu items.
   Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
+  When the singing stops, the last line goes dim and the lyrics stay at the end.
   Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,
   featherplay checks LRCLIB's timing against the original, and for slowed and sped-up versions

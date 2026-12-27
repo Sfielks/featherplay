@@ -794,9 +794,10 @@ impl Layer {
     pub fn follow(&mut self, stage: &Stage, clock: f64, at_once: bool) {
         // In a break, before the first line and after the last one.
         let rests = self.lit.gap.is_some() || self.lit.lines.is_empty();
+        let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
         let to = match self.lit.lead {
             // In a break the next lines are the ones to read.
-            Some(i) if rests => i as f64 + 1.,
+            Some(i) if rests && (self.lit.gap.is_some() || i + 1 < verses.len()) => i as f64 + 1.,
             Some(i) => i as f64,
             None => 0.,
         };
@@ -815,14 +816,13 @@ impl Layer {
         let lead = self.lit.lead;
         let mut pair: Vec<_> = match (self.lit.gap, lead) {
             (Some(gap), _) => vec![(self.gap(gap), 1.)],
-            (None, Some(i)) if !rests => {
+            (None, Some(i)) if !rests || i + 1 == verses.len() => {
                 let beside = self.lit.lines.iter().filter(|&&l| l != i);
                 beside.chain([&i]).map(|&l| (Kind::Line(l), 1.)).collect()
             }
             _ => Vec::new(),
         };
         let after = lead.map_or(0, |i| i + 1);
-        let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
         let mut rest = (after..verses.len()).filter(|&i| !verses[i].words.text.is_empty());
         if let Some(next) = rest.next() {
             pair.push((Kind::Line(next), 1.));

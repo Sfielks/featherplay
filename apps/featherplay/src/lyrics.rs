@@ -359,11 +359,63 @@ impl Lyrics {
         let lines = self.lines();
         let words = self.sheet.as_ref().map_or(&[][..], |sheet| &sheet.words);
         let timed = |i: &usize| words.get(*i).is_some_and(|parts| !parts.is_empty());
-        (0..=last)
+        let line = (0..=last)
             .rev()
             .take_while(|&i| lines[i].start == lines[last].start)
             .find(timed)
-            .or(Some(last))
+            .unwrap_or(last);
+        if lines[line].text.trim().is_empty() || self.ending(line).is_some_and(|end| ms >= end) {
+            return None;
+        }
+        Some(line)
+    }
+
+    // A blank stamp has no words to anchor the scroll. Keep the last verse
+    // in place even when seeking straight into the silence.
+    fn following(&self, ms: u64) -> (Option<usize>, Option<usize>) {
+        let active = self.active(ms);
+        let anchor = active.or_else(|| {
+            self.lines()[..self.started(ms)]
+                .iter()
+                .rposition(|line| !line.text.trim().is_empty())
+        });
+        (active, anchor)
+    }
+
+    /// Under the cover the line rests unlit only at the end, not in a break.
+    pub(crate) fn under_cover(&self, ms: u64) -> Option<(&str, bool)> {
+        let (active, anchor) = self.following(ms);
+        let text = &self.lines()[anchor?].text;
+        (active.is_some() || self.next_sung(ms).is_none()).then_some((text, active.is_some()))
+    }
+
+    /// Word times can finish before a closing stamp. With neither, use
+    /// the song page's estimate for the last verse.
+    fn ending(&self, line: usize) -> Option<u64> {
+        let lines = self.lines();
+        let tail = &lines[line + 1..];
+        if tail
+            .iter()
+            .any(|l| l.start != lines[line].start && !l.text.trim().is_empty())
+        {
+            return None;
+        }
+        let ms = |time| self.timing.to_song(time).as_millis() as u64;
+        let last = self
+            .sheet
+            .as_ref()?
+            .words
+            .get(line)
+            .and_then(|parts| parts.iter().map(|p| ms(p.end)).max());
+        if last.is_none() && tail.iter().any(|l| l.text.trim().is_empty()) {
+            return None;
+        }
+        Some(page::release(ms(lines[line].start), last))
+    }
+
+    pub(crate) fn next_change(&self, ms: u64, words: bool) -> Option<u64> {
+        let release = self.active(ms).and_then(|i| self.ending(i));
+        self.next_cue(ms, words).into_iter().chain(release).min()
     }
 
     // A sleeping window only needs to know when the displayed text will
@@ -1032,6 +1084,8 @@ fn word_progress_observes_the_songs_timing_and_backward_seeks() {
     assert_eq!(lyrics.next_cue(600, false), Some(3500));
     assert_eq!(lyrics.next_cue(800, true), Some(3500));
     assert_eq!(lyrics.next_cue(3500, true), None);
+    assert_eq!(lyrics.next_change(3500, true), Some(10_300));
+    assert_eq!(lyrics.active(10_300), None);
     assert_eq!(lyrics.sung(Some(0), 599), 0);
     assert_eq!(lyrics.sung(Some(0), 600), 1);
     assert_eq!(lyrics.sung(Some(0), 800), 2);

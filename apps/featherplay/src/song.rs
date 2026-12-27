@@ -765,17 +765,20 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
             None => room(18.).child(told),
         });
     }
-    let line = lyrics::sung(s).filter(|_| lyrics::status(s) == lyrics::Match::Found);
-    let line = line.map(|line| {
-        let target = parts::target(&s.look, Say::new("now-line", &line), false)
+    let line = s
+        .lyrics
+        .under_cover(s.position_ms)
+        .filter(|_| lyrics::status(s) == lyrics::Match::Found);
+    let line = line.map(|(line, lit)| {
+        let target = parts::target(&s.look, Say::new("now-line", line), false)
             .h(24.)
             .max_w(wide)
             .min_w(0.)
             .radius(4.)
             .child(
-                text(&*line)
+                text(line)
                     .font(ui::font(15., 600.).lh(24.))
-                    .color(inks.name)
+                    .color(if lit { inks.name } else { inks.quiet })
                     .truncate(),
             )
             .on_press(lyrics::toggle);

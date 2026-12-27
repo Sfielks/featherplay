@@ -155,7 +155,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
             page.child(status(s))
         };
     }
-    let active = l.active(s.position_ms);
+    let (active, anchor) = l.following(s.position_ms);
     let effects = super::effects(s);
     // Clip changes are live. Only reduced motion uses whole-word steps.
     let reduced = cx.is_reduced_motion();
@@ -168,8 +168,8 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     };
     let version = (
         l.generation,
-        l.follow.version(s, active, reduced),
-        active,
+        l.follow.version(s, anchor, reduced),
+        (active, anchor),
         sung,
         size.to_bits(),
         (height.to_bits(), reduced, crate::queue::card(s)),
@@ -189,10 +189,10 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     } else {
         // The outer lines dissolve into the panel as they leave the viewport.
         let list = crate::ui::plain_scroll(LIST).scroll_edge_fade(24.);
-        motion::track(s, cx, crate::wheel::listen(list, LIST), active)
+        motion::track(s, cx, crate::wheel::listen(list, LIST), anchor)
     };
     let rows = rune::memo(BODY, version, || {
-        let rows = lyric_rows(s, size, active, height, reduced, effects);
+        let rows = lyric_rows(s, size, (active, anchor), height, reduced, effects);
         crate::queue::in_list(s, LIST, rows)
     });
     page = page.child(list.w_full().child(rows));
@@ -220,7 +220,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
 fn lyric_rows(
     s: &State,
     size: f32,
-    active: Option<usize>,
+    (active, anchor): (Option<usize>, Option<usize>),
     height: f32,
     reduced: bool,
     effects: bool,
@@ -251,17 +251,25 @@ fn lyric_rows(
         return list;
     }
     list = list.pt(24.).pb(height * 0.5).gap(size * 0.18);
-    l.follow.prepare(active, reduced);
+    l.follow.prepare(anchor, reduced);
     for (i, line) in lines.iter().enumerate() {
         let mut item = if line.text.trim().is_empty() {
             el().key(format!("lyric-{i}")).h(size * 0.75)
         } else {
-            lyric(s, i, additions(&rows, i), size, active, reduced, effects)
+            lyric(
+                s,
+                i,
+                additions(&rows, i),
+                size,
+                (active, anchor),
+                reduced,
+                effects,
+            )
         };
         if !reduced {
             item = l
                 .follow
-                .row(col().w_full().child(l.follow.placed(item, i)), i, active);
+                .row(col().w_full().child(l.follow.placed(item, i)), i, anchor);
         }
         list = list.child(item);
     }
@@ -279,7 +287,7 @@ fn lyric_rows(
         list = list.child(if reduced {
             sources
         } else {
-            l.follow.row(sources, lines.len(), active)
+            l.follow.row(sources, lines.len(), anchor)
         });
     }
     list
@@ -443,7 +451,7 @@ fn lyric(
     index: usize,
     shown: [Option<&str>; 2],
     size: f32,
-    active: Option<usize>,
+    (active, anchor): (Option<usize>, Option<usize>),
     reduced: bool,
     effects: bool,
 ) -> El {
@@ -490,7 +498,7 @@ fn lyric(
         Act::Nothing => None,
     };
     let label = super::page::line_name(value, shown);
-    let line = if current {
+    let line = if anchor == Some(index) {
         col()
             .key(format!("lyric-{index}-words"))
             .child(line.w_full())

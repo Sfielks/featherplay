@@ -1415,7 +1415,7 @@ impl State {
             let side = lyrics::on_side(self);
             let main = side || !hidden && crate::song::shows_line(self);
             let words = side && self.wheel.reduced.get();
-            let next_cue = |ms| main.then(|| self.lyrics.next_cue(ms, words)).flatten();
+            let next_cue = |ms| main.then(|| self.lyrics.next_change(ms, words)).flatten();
             let mut cue = next_cue(self.position_ms);
             let crossed = cue.is_some_and(|at| next >= at) || next < self.position_ms;
             if crossed {

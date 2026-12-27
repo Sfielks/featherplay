@@ -11,9 +11,16 @@ use super::plan::{Item, Stop, What, plan};
 
 /// Silence this long gets three dots, and a line's end this much time first.
 const GAP: f64 = 10_000.;
-const AFTER: f64 = 800.;
+pub(super) const AFTER: f64 = 800.;
 /// How long a line is sung when the lyrics don't tell.
 pub(super) const SUNG: f64 = 6000.;
+
+pub(in crate::lyrics) fn release(start: u64, end: Option<u64>) -> u64 {
+    end.unwrap_or_else(|| start.saturating_add(SUNG as u64))
+        .max(start)
+        .saturating_add(AFTER as u64)
+}
+
 /// Widths are measured at this size and scaled.
 const MEASURE: f32 = 100.;
 const TRACKING: f32 = -0.014;
@@ -218,14 +225,12 @@ impl Words {
             let guess = (verse.start + SUNG).min(next);
             free = free.max(verse.end.unwrap_or(guess));
         }
-        if let Some(last) = words.verses.last() {
+        if !words.verses.is_empty() {
             let length = length.map(|length| length.as_secs_f64() * 1000.);
             words
                 .gaps
                 .extend(length.and_then(|end| gap(free, end, None)));
-            if last.end.is_some() || length.is_none() {
-                words.out = free + AFTER;
-            }
+            words.out = free + AFTER;
         }
         words
     }

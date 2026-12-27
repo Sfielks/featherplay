@@ -239,6 +239,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
   The page and side panel both use `lyrics::effects`. The side panel includes that
   result in its memo key so a change of contrast or renderer updates the current line.
+  The side panel follows the last sung line even after a blank cue or the end of
+  the last verse puts its light out. With no end time, the page, strip and panel
+  allow six seconds for that verse and another 800 ms before it goes dim.
   The page, Mini, the side tab and the desktop strip use `page::line_name` to name
   each timed line with its visible reading and translation, in that order.
   During a line change the side tab keeps its last layout, even if an answer

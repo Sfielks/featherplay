@@ -32,6 +32,7 @@ mod word;
 pub(crate) use place::Place;
 pub(crate) use song::Words;
 pub(crate) use song::additions;
+pub(super) use song::release;
 
 pub(super) fn addition_pace(reduced: bool) -> f32 {
     if reduced { speed::MARK } else { speed::MOVE }
