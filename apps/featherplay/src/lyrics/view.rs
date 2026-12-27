@@ -168,7 +168,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     };
     let version = (
         l.generation,
-        (l.extra.revision, l.follow.settled()),
+        l.follow.version(s, active, reduced),
         active,
         sung,
         size.to_bits(),
@@ -234,7 +234,7 @@ fn lyric_rows(
     } else {
         lines.len()
     };
-    let mut list = l.follow.begin(s, reduced, count, col().w_full().gap(4.));
+    let (mut list, rows) = l.follow.begin(s, reduced, count, col().w_full().gap(4.));
     if lines.is_empty() {
         let size = (size * 0.85).round();
         for (i, value) in sheet.plain.iter().enumerate() {
@@ -243,7 +243,7 @@ fn lyric_rows(
                 .color(ink.ink)
                 .wrap()
                 .min_h(size);
-            let item = decorated(s, size, additions(s, i), line, i)
+            let item = decorated(s, size, additions(&rows, i), line, i)
                 .px(INSET)
                 .key(format!("lyric-{i}"));
             list = list.child(l.follow.placed(item, i));
@@ -256,7 +256,7 @@ fn lyric_rows(
         let mut item = if line.text.trim().is_empty() {
             el().key(format!("lyric-{i}")).h(size * 0.75)
         } else {
-            lyric(s, i, &line.text, size, active, reduced, effects)
+            lyric(s, i, additions(&rows, i), size, active, reduced, effects)
         };
         if !reduced {
             item = l
@@ -441,7 +441,7 @@ fn credit(s: &State, id: &str, value: &str, url: Option<&str>, ink: Color) -> El
 fn lyric(
     s: &State,
     index: usize,
-    value: &str,
+    shown: [Option<&str>; 2],
     size: f32,
     active: Option<usize>,
     reduced: bool,
@@ -452,7 +452,7 @@ fn lyric(
     let ink = look.light;
     let l = &s.lyrics;
     let current = active == Some(index);
-    let shown = additions(s, index);
+    let value = l.lines()[index].text.as_str();
     let ahead = if shown.iter().any(Option::is_some) {
         ink.ink2.mix(ink.ink, 0.25)
     } else {
@@ -518,9 +518,8 @@ fn lyric(
     item
 }
 
-fn additions(s: &State, index: usize) -> [Option<&str>; 2] {
-    let extra = &s.lyrics.extra;
-    [&extra.romanized, &extra.translated].map(|rows| {
+fn additions(rows: &[lookup::Rows; 2], index: usize) -> [Option<&str>; 2] {
+    rows.each_ref().map(|rows| {
         rows.get(index)
             .and_then(Option::as_deref)
             .filter(|text| !text.trim().is_empty())

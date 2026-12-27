@@ -48,6 +48,9 @@ impl Reveal {
     fn prepare(&mut self, s: &State, reduced: bool, count: usize) {
         self.followers.clear();
         let l = &s.lyrics;
+        if l.follow.wait_until.get().is_some() {
+            return;
+        }
         if self
             .seen
             .as_ref()
@@ -177,6 +180,7 @@ impl Glide {
 #[derive(Default)]
 pub(super) struct Follow {
     reveal: RefCell<Reveal>,
+    wait_until: Cell<Option<f64>>,
     destination: Cell<f32>,
     offsets: OnceCell<[Live<[f32; 2]>; BANDS]>,
     emphasis: RefCell<HashMap<usize, Emphasis>>,
@@ -200,6 +204,7 @@ impl Follow {
 
     pub(super) fn reset(&mut self) {
         *self.reveal.get_mut() = Reveal::default();
+        self.wait_until.set(None);
         self.destination.set(0.);
         self.stop();
         self.resume();
@@ -235,23 +240,50 @@ impl Follow {
             .retain(|&i, _| !reduced && i.abs_diff(centre) <= RIPPLE);
     }
 
-    /// Drop the temporary live bindings once, on the frame that ends the arrival.
-    pub(super) fn settled(&self) -> u64 {
-        self.reveal.borrow().settled
+    // Keep drawing the last layout while the lines travel. A new cue may be
+    // part of this same view, before its glide has mounted. The newest answer
+    // stays in extra, so neither replacing it nor dropping it needs a queue.
+    pub(super) fn version(&self, s: &State, active: Option<usize>, reduced: bool) -> (u64, u64) {
+        let reveal = self.reveal.borrow();
+        let revision = s.lyrics.extra.revision;
+        if !reduced
+            && !s.hidden
+            && !self.paused()
+            && let Some((of, old, _)) = &reveal.seen
+            && *of == s.lyrics.of
+            && *old != revision
+            && (self.glide.is_some() || self.target.is_some_and(|t| t.active != active))
+        {
+            let end = self.wait_until.get().unwrap_or(s.clock + 1.);
+            if s.clock < end {
+                self.wait_until.set(Some(end));
+                return (*old, reveal.settled);
+            }
+        }
+        self.wait_until.set(None);
+        (revision, reveal.settled)
     }
 
-    pub(super) fn begin(&self, s: &State, reduced: bool, count: usize, list: El) -> El {
+    pub(super) fn begin(
+        &self,
+        s: &State,
+        reduced: bool,
+        count: usize,
+        list: El,
+    ) -> (El, [Rows; 2]) {
         let mut reveal = self.reveal.borrow_mut();
         reveal.prepare(s, reduced, count);
+        let (_, revision, rows) = reveal.seen.as_ref().expect("prepared side lyrics");
+        let rows = rows.clone();
         if !reveal.left.moving() {
-            return list;
+            return (list, rows);
         }
         let reading = reveal.reading.map(|(i, was)| top(i, was).max(0.));
         if let Some(y) = reading {
             self.destination.set(y);
         }
-        let key = format!("lyrics-added-{}-{reading:?}", s.lyrics.extra.revision);
-        list.child(el().key(key).absolute(0., 0.).size(0., 0.).on_mount(
+        let key = format!("lyrics-added-{revision}-{reading:?}");
+        let list = list.child(el().key(key).absolute(0., 0.).size(0., 0.).on_mount(
             move |_: &mut State, tx| {
                 if let Some(y) = reading {
                     tx.scroll_to_instant(LIST, 0., y);
@@ -259,7 +291,8 @@ impl Follow {
                 tx.wake_at_key(ADDED, tx.clock());
                 tx.live_only();
             },
-        ))
+        ));
+        (list, rows)
     }
 
     pub(super) fn addition(&self, line: El, i: usize, k: usize) -> El {
@@ -332,18 +365,6 @@ impl Follow {
 
     fn place(&mut self, target: Target, tx: &mut Tx) {
         let old = self.target.replace(target);
-        // Reveal works relative to the destination. Move both ends of a
-        // running glide by the layout change so the voice and every delayed
-        // neighbour keep their current position and remaining travel.
-        if let Some(glide) = &mut self.glide
-            && old.is_some_and(|o| o.active == target.active && o.height == target.height)
-            && !target.reduced
-            && self.reveal.get_mut().left.moving()
-        {
-            glide.from += target.y - glide.to;
-            glide.to = target.y;
-            return self.step(tx);
-        }
         let travel = (target.y - self.offset).abs();
         // Mount, resize, decoration changes and jumps of a viewport or
         // more land immediately. A resume can move within the same line.
@@ -371,6 +392,10 @@ impl Follow {
             self.stop();
             self.cancel(tx);
             tx.scroll_to_instant(LIST, 0., target.y);
+            // A cue at the scroll limit may need no travel at all.
+            if self.wait_until.get().is_some() {
+                self.wake(tx, tx.clock());
+            }
         }
     }
 
@@ -421,10 +446,16 @@ fn follow_lines(s: &mut State, side: bool, tx: &mut Tx) -> bool {
     }
     if follow.glide.is_some() {
         follow.step(tx);
-    } else {
+    } else if follow.armed {
         follow.cancel(tx);
+    } else {
+        return false;
     }
-    false
+    // The existing glide wakes suffice even for a run of fast cues.
+    follow
+        .wait_until
+        .get()
+        .is_some_and(|end| follow.glide.is_none() || tx.clock() >= end)
 }
 
 // Rune sends subsequent deltas to the listener that took the gesture.
@@ -530,6 +561,7 @@ mod tests {
         // The player and cover workers must not advance or invalidate it.
         let spec = AppSpec {
             poll: Some(|s: &mut State, _, tx| {
+                s.clock = tx.clock();
                 s.wheel.poll(tx);
                 move_lines(s, true, tx)
             }),
@@ -610,6 +642,170 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_on_the_same_turn_as_a_cue_waits_for_the_glide() {
+        check_changes(false);
+    }
+
+    #[test]
+    fn losing_text_near_the_scroll_limit_waits_for_the_glide() {
+        check_changes(true);
+    }
+
+    fn check_changes(remove: bool) {
+        let _scope = HeadlessScopeGuard::enter();
+        for reduced in [false, true] {
+            let mut rt = runtime::<true>();
+            rt.set_system_reduced_motion(reduced);
+            for (from, to) in [(3, 4), (4, 3), (11, 12), (12, 11), (39, 40), (40, 39)] {
+                for ms in [0, 20, 100, 300] {
+                    rt.update(|s, _| s.position_ms = from * 1000);
+                    rt.frame(0.);
+                    rt.frame(0.6);
+                    additions(&mut rt, false, remove);
+                    rt.frame(0.6);
+                    rt.frame(0.6);
+                    let verse = format!("Verse {}", to - 1);
+                    let top = |rt: &Runtime<State>| {
+                        rt.elements()
+                            .into_iter()
+                            .find(|e| e.text.as_ref() == Some(&verse))
+                            .unwrap()
+                            .rect[1]
+                    };
+                    let case = format!("{from}->{to} {ms} ms remove={remove} reduced={reduced}");
+                    if ms != 0 {
+                        rt.update(|s, _| s.position_ms = to * 1000);
+                        rt.frame(0.);
+                        rt.frame(ms as f64 / 1000.);
+                    }
+                    let before = top(&rt);
+                    rt.update(|s, _| {
+                        s.position_ms = to * 1000;
+                        s.lyrics.extra.translated =
+                            vec![(!remove).then(|| "Meaning".to_owned()); 40].into();
+                        s.lyrics.extra.revision += 1;
+                    });
+                    rt.frame(0.);
+                    let mut last = top(&rt);
+                    if !reduced {
+                        assert!((before - last).abs() < 0.1, "{case}: {before} -> {last}");
+                    }
+                    if rt.state.lyrics.follow.glide.is_some() {
+                        assert!(rt.state.lyrics.follow.wait_until.get().is_some(), "{case}");
+                    }
+                    // Track the original glide through the handover frame.
+                    // At the scroll limit the usual arrival then eases the
+                    // words to their new position within the viewport.
+                    let mut scroll = offset(&rt);
+                    for _ in 0..80 {
+                        if rt.wake_deadline().is_none() {
+                            break;
+                        }
+                        let moving = rt
+                            .state
+                            .lyrics
+                            .follow
+                            .glide
+                            .as_ref()
+                            .map(|g| g.sample(rt.clock() + 1. / 60.).0);
+                        rt.frame(1. / 60.);
+                        let next = top(&rt);
+                        if let Some(y) = moving {
+                            let expected = last + scroll as f32 - y;
+                            assert!(
+                                (next - expected).abs() < 1.,
+                                "{case}: {last} -> {next}, expected {expected}"
+                            );
+                        }
+                        scroll = offset(&rt);
+                        last = next;
+                    }
+                    assert_eq!(rt.wake_deadline(), None, "{case}");
+                    assert!(rt.state.lyrics.follow.wait_until.get().is_none(), "{case}");
+                    assert_eq!(
+                        rt.elements()
+                            .iter()
+                            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Meaning"))),
+                        !remove,
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_answer_cannot_reappear_after_the_sheet_or_setting_changes() {
+        let _scope = HeadlessScopeGuard::enter();
+        for sheet in [false, true] {
+            let mut rt = runtime::<true>();
+            rt.update(|s, _| s.position_ms = 12_000);
+            additions(&mut rt, true, true);
+            assert!(rt.state.lyrics.follow.wait_until.get().is_some());
+            if sheet {
+                rt.update(|s, _| {
+                    let mut replacement = s.lyrics.sheet.as_deref().unwrap().clone();
+                    replacement.lines[11].text = "Different words".into();
+                    s.lyrics.show(replacement.into(), true);
+                });
+            } else {
+                additions(&mut rt, false, false);
+            }
+            for _ in 0..80 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(rt.wake_deadline(), None);
+            assert!(rt.state.lyrics.follow.wait_until.get().is_none());
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| matches!(e.text.as_deref(), Some("Meaning 11" | "Reading 11")))
+            );
+        }
+    }
+
+    #[test]
+    fn fast_cues_share_one_second_for_the_latest_answer() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime::<true>();
+        rt.update(|s, _| {
+            let sheet = std::sync::Arc::make_mut(s.lyrics.sheet.as_mut().unwrap());
+            for (i, line) in sheet.lines.iter_mut().enumerate() {
+                line.start = std::time::Duration::from_millis((i as u64 + 1) * 400);
+            }
+            s.position_ms = 4400;
+        });
+        rt.frame(0.);
+        rt.frame(0.6);
+        let has = |rt: &Runtime<State>, name: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some(name))
+        };
+        for n in 0..3 {
+            rt.update(|s, _| s.position_ms = 4800 + n * 400);
+            if n == 0 {
+                additions(&mut rt, false, true);
+            } else if n == 1 {
+                additions(&mut rt, true, false);
+            }
+            rt.frame(0.);
+            assert!(!has(&rt, "Meaning 11") && !has(&rt, "Reading 11"));
+            if n < 2 {
+                rt.frame(0.4);
+            }
+        }
+        rt.frame(0.19);
+        assert!(!has(&rt, "Reading 11"));
+        rt.frame(0.011);
+        assert!(has(&rt, "Reading 11") && !has(&rt, "Meaning 11"));
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.wake_deadline(), None);
+    }
+
+    #[test]
     fn a_translation_keeps_each_line_in_place_during_a_glide() {
         let _scope = HeadlessScopeGuard::enter();
         for reduced in [false, true] {
@@ -648,7 +844,8 @@ mod tests {
                         assert!((a - b).abs() < 0.1, "{ms} ms, row {i}: {a} -> {b}");
                     }
                 }
-                for _ in 0..40 {
+                // Allow the arrival fade to finish after the glide.
+                for _ in 0..80 {
                     rt.frame(1. / 60.);
                 }
                 assert_eq!(rt.wake_deadline(), None);

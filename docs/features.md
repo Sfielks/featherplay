@@ -206,6 +206,8 @@ rest** again to continue with that visibility.
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
   on Translate. With both on, the pronunciation sits just under the sung words and the
   translation comes last. Desktop lyrics shows them under the current line too.
+  In the side panel, changes to readings and translations wait for the lines
+  to stop moving, for up to one second.
   **Romanize** can use pronunciations in Latin letters that come with line timings
   from LRCLIB or YouTube Music.
   At least four different Japanese or Korean lines must each share a timestamp with
