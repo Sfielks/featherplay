@@ -104,6 +104,16 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         .child(image)
         .on_secondary_press(menus::opener::secondary(menu))
         .on_press(move |s: &mut State| act(s, super::Action::Play));
+    let cover = crate::carry::cover(
+        cover,
+        top,
+        move |s| {
+            let b = &s.browse;
+            (b.generation == generation).then_some(())?;
+            Some((b.writes(&s.transport.catalog)?, self::top(b)?))
+        },
+        menu,
+    );
     let cover = crate::browse::watch_card(s, cover, top);
     // As in the rows, a name that is one artist's opens their page.
     let artists = match top {

@@ -199,6 +199,26 @@ pub(crate) fn lifts(
     })
 }
 
+/// A single cover outside Library. Look it up again at the drag threshold
+/// so a replaced page or account cannot supply different songs.
+pub(crate) fn cover(
+    tile: El,
+    item: &HomeItem,
+    current: impl Fn(&State) -> Option<(Arc<Source>, &HomeItem)> + Clone + 'static,
+    menu: impl Fn(&mut State) + Clone + 'static,
+) -> El {
+    if !matches!(item, HomeItem::Album(_) | HomeItem::Playlist(_)) {
+        return tile;
+    }
+    let id = format!("{} {}", tile.key_ref().unwrap_or_default(), card_id(item));
+    let what = move |s: &State| {
+        let (source, item) = current(s)?;
+        Some(Carry::new(vec![item.clone()], source, Lifted::Elsewhere))
+    };
+    let tile = lifts(tile, &id, what, |_, _, _| ());
+    rests(shows(tile), &id, crate::menus::opener::secondary(menu))
+}
+
 /// What is held follows the pointer, in the place of the element itself.
 pub(crate) fn shows(base: El) -> El {
     base.drag_preview(|s: &State| {

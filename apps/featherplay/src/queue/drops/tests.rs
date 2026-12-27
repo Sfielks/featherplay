@@ -410,6 +410,40 @@ fn one_card_says_that_its_songs_are_on_their_way() {
     assert!(d.said().unwrap().contains("Added to queue"));
 }
 
+#[test]
+fn search_covers_go_to_the_queue_button_and_between_songs() {
+    for (filter, target) in [
+        ("search-albums", "queue"),
+        ("search-playlists", "upcoming-2"),
+    ] {
+        let mut d = Desk::new("search", target != "queue");
+        d.rt.click(filter);
+        d.until(|s| crate::browse::perf_ready(s) == Ok(true));
+        let [x, y, w, h] =
+            d.rt.elements()
+                .into_iter()
+                .find(|e| {
+                    !e.exiting
+                        && e.key.as_deref() == Some("card-cover")
+                        && e.path.contains("browse-group-0")
+                })
+                .expect("search cover")
+                .rect;
+        let to = d.middle(target);
+        let (before, _) = d.coming();
+        d.drag((x + w / 2., y + h / 2.), to);
+        assert!(d.rt.state.press.holding(), "{filter}");
+        d.let_go(to);
+        d.until(|s| s.player.as_ref().unwrap().upcoming.len() > before.len());
+        let (after, _) = d.coming();
+        let at = if target == "queue" { before.len() } else { 2 };
+        assert_eq!(&after[..at], &before[..at]);
+        assert_eq!(&after[at + after.len() - before.len()..], &before[at..]);
+        assert!(d.said().unwrap().contains("Added to queue"));
+        assert!(d.rt.find("notice-act").is_some());
+    }
+}
+
 /// Cards bring all their songs, in their order. On the button they go to the
 /// end, whether Up next is open or not.
 #[test]

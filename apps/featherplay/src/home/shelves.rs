@@ -482,6 +482,17 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         // The cover handles hover and press. Leave the captions on the page.
         None => motion::row(target(t, &key, &label).radius(8.).w(cell)),
     };
+    let tile = crate::carry::cover(
+        tile,
+        item,
+        move |s| {
+            Some((
+                origin(s, generation)?,
+                s.home.shelves().get(i)?.items.get(j)?,
+            ))
+        },
+        menu,
+    );
     let mut tile = tile
         .on_secondary_press(crate::menus::opener::secondary(menu))
         .focusable(whole)

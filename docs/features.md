@@ -191,8 +191,10 @@ rest** again to continue with that visibility.
   act on it.
 - Songs you add with **Play next** stay next, in your order. Turning shuffle on or off
   doesn't change that, nor does a long playlist that is still loading.
-- Drag songs, albums or playlists from a page to a place between two songs, or onto the
-  **Up next** button to add them at the end. If nothing plays, the first of them starts.
+- Drag songs, album covers or playlist covers between two songs in **Up next**.
+  You can drag covers from Search, Library and the shelves on Home, Explore and
+  artist pages. Drop songs or covers on the **Up next** button to add them at the end.
+  If nothing plays, the first song starts.
 - **Clear** beside **Added by you** or the earlier songs clears only those. Earlier songs
   you clear can't be brought back.
 - After you add songs, remove them, clear the queue or move several, choose **Undo** or press
