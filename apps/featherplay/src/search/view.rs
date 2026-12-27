@@ -127,6 +127,22 @@ pub(crate) fn clear(s: &mut State, tx: &mut Tx) {
     tx.focus("search", false);
 }
 
+pub(super) fn select_query(s: &mut State, tx: &mut Tx) {
+    s.search.selected = None;
+    reveal_selection(s, tx);
+}
+
+fn reveal_selection(s: &State, tx: &mut Tx) {
+    if !visible(s) {
+        return;
+    }
+    match s.search.selected {
+        Some(i) => tx.scroll_into_view(row_key(s, i)),
+        None if s.search.all().is_some() => tx.scroll_to_instant(list_key(s), 0., 0.),
+        None => {}
+    }
+}
+
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.search.edit.is_composing() {
         return false;
@@ -143,14 +159,12 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Down | Key::Up => {
             if s.search.count() == 0 {
                 if event.key == Key::Down {
-                    edited(s);
+                    edited(s, tx);
                     s.search.tell = Some(tx.clock());
                 }
             } else {
                 s.search.step(event.key == Key::Down);
-                if let Some(i) = s.search.selected {
-                    tx.scroll_into_view(row_key(s, i));
-                }
+                reveal_selection(s, tx);
             }
         }
         Key::Delete if s.search.edit.text.is_empty() && s.search.selected.is_some() => {
@@ -229,14 +243,8 @@ fn field(s: &State, width: f32) -> El {
             })
             .on_input_change(|s: &mut State, tx| {
                 let open = visible(s);
-                let revision = s.search.revision;
                 s.search.surface.typed(tx.clock());
-                edited(s);
-                // A prefix match or a trailing space can keep the same list
-                // even though the query is the active row again.
-                if open && revision == s.search.revision {
-                    tx.scroll_to_instant(list_key(s), 0., 0.);
-                }
+                edited(s, tx);
                 s.search.tell = Some(tx.clock() + RESTS);
                 // Only the field and its suggestions show what is typed. While
                 // the suggestions neither open nor close, redraw just those.

@@ -121,9 +121,14 @@ impl Search {
         }
     }
 
-    fn show(&mut self, shown: SearchSuggestions, settings: Vec<String>, answer: bool) {
+    // A new list has its own scroll position, starting at the first row.
+    fn new_list(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.selected = None;
+    }
+
+    fn show(&mut self, shown: SearchSuggestions, settings: Vec<String>, answer: bool) {
+        self.new_list();
         self.unavailable = false;
         self.pending = false;
         self.shown_for.clear();
@@ -241,10 +246,10 @@ pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
         preferences::seek(s, tx);
         return;
     }
-    s.search.selected = None;
     let edit = &mut s.search.edit;
     edit.set_selection(0, edit.text.len());
     show_history(s);
+    view::select_query(s, tx);
     tx.focus("search", false);
 }
 
@@ -290,9 +295,8 @@ fn bind(s: &mut State) -> bool {
     false
 }
 
-fn edited(s: &mut State) {
+fn edited(s: &mut State, tx: &mut Tx) {
     s.search.wants_play = false;
-    s.search.selected = None;
     let text = s.search.edit.text.trim();
     if text.is_empty() {
         dismiss(s);
@@ -308,6 +312,7 @@ fn edited(s: &mut State) {
     if !bind(s) {
         return;
     }
+    let revision = s.search.revision;
     let next = s.search.suggester.edited(&s.search.edit.text);
     let prefix = &s.search.shown_for;
     let text = s.search.edit.text.trim();
@@ -327,11 +332,15 @@ fn edited(s: &mut State) {
             if s.search.count() == 1 {
                 s.search.waiting();
             } else if s.search.count() != before {
-                s.search.revision = s.search.revision.wrapping_add(1);
+                s.search.new_list();
             }
         }
     }
     act(s, next);
+    // A longer prefix or a trailing space can keep the same suggestions.
+    if revision == s.search.revision {
+        view::select_query(s, tx);
+    }
 }
 
 fn schedule(s: &mut State, delay: Duration) {
@@ -370,8 +379,7 @@ pub(crate) fn tray_changed(s: &mut State) {
         if settings != s.search.settings {
             let search = &mut s.search;
             search.settings = settings;
-            search.revision = search.revision.wrapping_add(1);
-            search.selected = None;
+            search.new_list();
             if search.count() == 0 {
                 search.shown_for.clear();
             }
@@ -382,8 +390,7 @@ pub(crate) fn tray_changed(s: &mut State) {
 pub(crate) fn playlists_changed(s: &mut State) {
     let search = &mut s.search;
     s.browse.saves.suggestions(&mut search.shown.results);
-    search.revision = search.revision.wrapping_add(1);
-    search.selected = None;
+    search.new_list();
 }
 
 fn show(s: &mut State, mut music: SearchSuggestions) {
@@ -450,7 +457,7 @@ fn request_first(s: &mut State, tx: &mut Tx) {
     }
     // A restored query can have no request yet.
     if s.search.count() == 0 {
-        edited(s);
+        edited(s, tx);
     }
     if !current(s) {
         return;

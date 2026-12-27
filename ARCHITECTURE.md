@@ -167,9 +167,11 @@ Under `apps/featherplay/src/`, start with these modules.
   A like or a dislike is sent for every song it is asked for, and a
   rating is taken back only where it shows. A heart does what it showed as the press went down,
   or nothing (`controls::of_rating`).
-  `search.rs` owns the search field and suggestions. Pressing the empty field or
-  using the search shortcut opens recent searches. Moving focus there leaves
-  them closed. The shell keeps the header under the window root and raises it
+  `search.rs` owns the search field and suggestions. When the field is empty,
+  pressing it or using the search shortcut opens recent searches. Moving focus
+  there leaves them closed. If the user has moved down the list of suggestions,
+  the shortcut selects the query and brings its row back into view.
+  The shell keeps the header under the window root and raises it
   above the other controls while suggestions are open. This keeps focus in the
   same editor as the panel opens and closes. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
