@@ -389,10 +389,14 @@ mod tests {
     #[test]
     fn a_scale_change_does_not_add_a_caption_to_the_window_or_its_minimum() {
         use ::windows::Win32::{
-            Foundation::{HWND, LPARAM, RECT, SIZE, WPARAM},
+            Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM},
+            UI::Shell::{DefSubclassProc, SetWindowSubclass},
             UI::WindowsAndMessaging::{
-                MINMAXINFO, SendMessageW, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-                WM_GETDPISCALEDSIZE, WM_GETMINMAXINFO,
+                GetWindowPlacement, IsIconic, IsWindowVisible, IsZoomed, MINMAXINFO, SW_HIDE,
+                SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+                SWP_SHOWWINDOW, SendMessageW, SetWindowPlacement, ShowWindow, WINDOWPLACEMENT,
+                WINDOWPOS, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETDPISCALEDSIZE,
+                WM_GETMINMAXINFO, WM_WINDOWPOSCHANGING, WPF_RESTORETOMAXIMIZED,
             },
         };
         use rune::raw_window_handle::HasWindowHandle;
@@ -405,6 +409,25 @@ mod tests {
             platform::windows::EventLoopBuilderExtWindows,
             window::{WindowAttributes, WindowId},
         };
+
+        // ShowWindow changes the real minimise/restore state. Suppress the show itself.
+        unsafe extern "system" fn keep_hidden(
+            hwnd: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            _: usize,
+            _: usize,
+        ) -> LRESULT {
+            if msg == WM_WINDOWPOSCHANGING {
+                // SAFETY: this message supplies a writable WINDOWPOS.
+                let pos = unsafe { &mut *(lp.0 as *mut WINDOWPOS) };
+                pos.flags &= !SWP_SHOWWINDOW;
+                pos.flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+            }
+            // SAFETY: forward the same message to the rest of the subclass chain.
+            unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
+        }
 
         struct Check;
         impl ApplicationHandler for Check {
@@ -426,14 +449,19 @@ mod tests {
                 window::own_title_bar(h, true, HEIGHT, TitleBar::default, |_| {}).unwrap();
                 let scale = w.scale_factor();
                 let dpi = (scale * 96.).round() as u32;
-                let target = if dpi == 192 { 144 } else { 192 };
+                // Scale up first so rounding cannot lose a pixel on the trip back.
+                let target = if dpi >= 192 { dpi + 48 } else { 192 };
                 let start = w.outer_size();
-                let client = w.inner_size();
-                let (_, _, _, bottom) = window::frame_insets(target as f32 / 96.);
-                let height = (f64::from(client.height) * f64::from(target) / f64::from(dpi)).round()
-                    as i32
-                    + bottom;
-                let mut size = SIZE::default();
+                let expected_size = |own_bar: bool| {
+                    let inner = w.inner_size();
+                    let (left, top, right, bottom) = window::frame_insets(target as f32 / 96.);
+                    let scaled =
+                        |px| (f64::from(px) * f64::from(target) / f64::from(dpi)).round() as i32;
+                    SIZE {
+                        cx: scaled(inner.width) + left + right,
+                        cy: scaled(inner.height) + bottom + if own_bar { 0 } else { top },
+                    }
+                };
                 let mut info = MINMAXINFO::default();
                 // SAFETY: all messages are synchronous on our own thread. The buffers
                 // stay live until the hidden window has finished handling each one.
@@ -444,18 +472,24 @@ mod tests {
                         None,
                         Some(LPARAM(&raw mut info as isize)),
                     );
-                    SendMessageW(
-                        hwnd,
-                        WM_GETDPISCALEDSIZE,
-                        Some(WPARAM(target as usize)),
-                        Some(LPARAM(&raw mut size as isize)),
-                    );
+                    let proposed_size = |dpi: u32| {
+                        let mut size = SIZE::default();
+                        SendMessageW(
+                            hwnd,
+                            WM_GETDPISCALEDSIZE,
+                            Some(WPARAM(dpi as usize)),
+                            Some(LPARAM(&raw mut size as isize)),
+                        );
+                        size
+                    };
                     let change = |dpi: u32, width, height| {
+                        // Minimized icon coordinates must never become the restore position.
+                        let origin = if IsIconic(hwnd).as_bool() { -32000 } else { 0 };
                         let rect = RECT {
-                            left: 0,
-                            top: 0,
-                            right: width,
-                            bottom: height,
+                            left: origin,
+                            top: origin,
+                            right: origin + width,
+                            bottom: origin + height,
                         };
                         SendMessageW(
                             hwnd,
@@ -465,14 +499,84 @@ mod tests {
                         );
                         w.outer_size()
                     };
+                    let size = proposed_size(target);
+                    assert_eq!(size, expected_size(true));
                     for _ in 0..3 {
-                        let moved = change(target, size.cx, height);
-                        assert_eq!(moved.height, height as u32);
-                        assert_eq!(size.cy, height);
+                        let moved = change(target, size.cx, size.cy);
+                        assert_eq!(moved.height, size.cy as u32);
                         assert_eq!(moved.width, size.cx as u32);
                         SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None);
                         assert_eq!(change(dpi, start.width as i32, start.height as i32), start);
                         SendMessageW(hwnd, WM_EXITSIZEMOVE, None, None);
+                    }
+                    assert!(SetWindowSubclass(hwnd, Some(keep_hidden), 1, 0).as_bool());
+                    let placement = || {
+                        assert!(!IsWindowVisible(hwnd).as_bool());
+                        let mut p = WINDOWPLACEMENT {
+                            length: size_of::<WINDOWPLACEMENT>() as u32,
+                            ..Default::default()
+                        };
+                        GetWindowPlacement(hwnd, &mut p).unwrap();
+                        p
+                    };
+                    for (own_bar, maximised) in [(true, false), (true, true), (false, false)] {
+                        window::set_own_title_bar(h, own_bar).unwrap();
+                        let normal = w.outer_size();
+                        let inner = w.inner_size();
+                        let expected = expected_size(own_bar);
+                        if maximised {
+                            // Restore to maximised without activating the window.
+                            let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                            let mut p = placement();
+                            p.flags |= WPF_RESTORETOMAXIMIZED;
+                            p.showCmd = SW_HIDE.0 as u32;
+                            SetWindowPlacement(hwnd, &p).unwrap();
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        }
+                        assert_eq!(IsZoomed(hwnd).as_bool(), maximised);
+                        let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+                        assert!(IsIconic(hwnd).as_bool());
+                        let before = placement().rcNormalPosition;
+                        let while_minimised = |dpi: u32, expected: SIZE| {
+                            assert_eq!(proposed_size(dpi), expected);
+                            change(dpi, expected.cx, expected.cy);
+                            assert!(IsIconic(hwnd).as_bool());
+                            let r = placement().rcNormalPosition;
+                            assert_eq!((r.left, r.top), (before.left, before.top));
+                            assert_eq!(
+                                (r.right - r.left, r.bottom - r.top),
+                                (expected.cx, expected.cy)
+                            );
+                        };
+                        while_minimised(target, expected);
+                        while_minimised(
+                            dpi,
+                            SIZE {
+                                cx: normal.width as i32,
+                                cy: normal.height as i32,
+                            },
+                        );
+                        while_minimised(target, expected);
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        assert_eq!(IsZoomed(hwnd).as_bool(), maximised);
+                        if maximised {
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        }
+                        let restored = placement().rcNormalPosition;
+                        assert_eq!((restored.left, restored.top), (before.left, before.top));
+                        assert!(!IsIconic(hwnd).as_bool());
+                        assert_eq!(w.outer_size().width, expected.cx as u32);
+                        assert_eq!(w.outer_size().height, expected.cy as u32);
+                        // The actual frame is still at the monitor's original DPI.
+                        assert_eq!(
+                            w.inner_size().width + (normal.width - inner.width),
+                            expected.cx as u32
+                        );
+                        assert_eq!(
+                            w.inner_size().height + (normal.height - inner.height),
+                            expected.cy as u32
+                        );
+                        change(dpi, start.width as i32, start.height as i32);
                     }
                 }
                 assert_eq!(

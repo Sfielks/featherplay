@@ -30,16 +30,16 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetClientRect, GetForegroundWindow, GetSystemMenu,
-    GetWindowLongPtrW, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsZoomed,
-    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MINMAXINFO, NCCALCSIZE_PARAMS, PostMessageW,
-    RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
-    SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_DPICHANGED,
-    WM_GETDPISCALEDSIZE, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND,
-    WM_WINDOWPOSCHANGING, WS_CAPTION,
+    GetWindowLongPtrW, GetWindowPlacement, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
+    HTTOP, IsIconic, IsWindowVisible, IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MINMAXINFO,
+    NCCALCSIZE_PARAMS, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
+    SC_MOVE, SC_RESTORE, SC_SIZE, SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SW_HIDE,
+    SW_SHOWMINNOACTIVE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetWindowPlacement, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WA_INACTIVE, WINDOWPLACEMENT, WINDOWPOS, WM_ACTIVATE, WM_DPICHANGED, WM_GETDPISCALEDSIZE,
+    WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_NCRBUTTONUP,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WS_CAPTION,
 };
 use windows::core::BOOL;
 
@@ -76,6 +76,8 @@ struct Own {
     bar_height: f32,
     /// Conservative upper bound of the bar's height in physical pixels for the current DPI.
     bar_height_px: Cell<i32>,
+    /// Scale of the restore rectangle before Windows reports the next DPI.
+    dpi: Cell<u32>,
     /// Windows' proposed bounds during a synchronous change of scale.
     dpi_rect: Rc<Cell<Option<RECT>>>,
     bar: Box<dyn Fn() -> TitleBar>,
@@ -138,6 +140,7 @@ pub fn own_title_bar(
         on: Cell::new(on),
         bar_height,
         bar_height_px: Cell::new(height_for_dpi(bar_height, dpi)),
+        dpi: Cell::new(dpi),
         dpi_rect: Rc::default(),
         bar: Box::new(bar),
         changed: Box::new(changed),
@@ -305,13 +308,68 @@ fn paint_frame(hwnd: HWND, high: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
     }
 }
 
-/// Scale the client area, then add just the sides and bottom that WM_NCCALCSIZE keeps.
-fn scaled_size(client: RECT, from: u32, to: u32) -> SIZE {
+/// The app's WM_NCCALCSIZE keeps only the sides and bottom.
+fn frame_size(dpi: u32, own_bar: bool) -> (i32, i32) {
+    let (left, top, right, bottom) = super::frame_insets(dpi as f32 / 96.);
+    (left + right, if own_bar { bottom } else { top + bottom })
+}
+
+fn scaled_size(client: RECT, from: u32, to: u32, own_bar: bool) -> SIZE {
     let scale = |px: i32| (f64::from(px) * f64::from(to) / f64::from(from)).round() as i32;
-    let (left, _, right, bottom) = super::frame_insets(to as f32 / 96.);
+    let (width, height) = frame_size(to, own_bar);
     SIZE {
-        cx: scale(client.right).saturating_add(left + right),
-        cy: scale(client.bottom).saturating_add(bottom),
+        cx: scale(client.right).saturating_add(width),
+        cy: scale(client.bottom).saturating_add(height),
+    }
+}
+
+/// A minimised window has an empty client. Only the normal placement describes
+/// the window to restore, even when the first restore will maximise it.
+fn scaled_placement(
+    hwnd: HWND,
+    from: u32,
+    to: u32,
+    own_bar: bool,
+) -> Option<(WINDOWPLACEMENT, SIZE)> {
+    if from == 0 || to == 0 {
+        return None;
+    }
+    let mut p = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a live window and an initialised placement buffer.
+    unsafe { GetWindowPlacement(hwnd, &mut p) }.ok()?;
+    let r = p.rcNormalPosition;
+    let (width, height) = frame_size(from, own_bar);
+    let client = RECT {
+        right: r.right.saturating_sub(r.left).saturating_sub(width),
+        bottom: r.bottom.saturating_sub(r.top).saturating_sub(height),
+        ..Default::default()
+    };
+    if client.right <= 0 || client.bottom <= 0 {
+        return None;
+    }
+    Some((p, scaled_size(client, from, to, own_bar)))
+}
+
+/// Rune's SetWindowPos only moves the icon. Keep the workspace origin and the
+/// restore-to-maximised flag, letting Windows correct any off-screen bounds.
+fn set_restore_size(hwnd: HWND, mut p: WINDOWPLACEMENT, size: SIZE) {
+    let r = &mut p.rcNormalPosition;
+    r.right = r.left.saturating_add(size.cx);
+    r.bottom = r.top.saturating_add(size.cy);
+    // SAFETY: update the queried placement without showing or activating the window.
+    unsafe {
+        let show = if IsWindowVisible(hwnd).as_bool() {
+            SW_SHOWMINNOACTIVE
+        } else {
+            SW_HIDE
+        };
+        p.showCmd = show.0 as u32;
+        if let Err(e) = SetWindowPlacement(hwnd, &p) {
+            log::warn!("minimised window placement: {e}");
+        }
     }
 }
 
@@ -348,9 +406,26 @@ unsafe extern "system" fn title_proc(
                     GetDpiForWindow(hwnd)
                 }));
         }
-        WM_DPICHANGED => {
-            own.bar_height_px
-                .set(height_for_dpi(own.bar_height, (wparam.0 & 0xffff) as u32));
+        WM_GETDPISCALEDSIZE | WM_DPICHANGED if lparam.0 != 0 => {
+            let from = own.dpi.get();
+            let to = (wparam.0 & 0xffff) as u32;
+            if msg == WM_DPICHANGED && to != 0 {
+                own.dpi.set(to);
+                own.bar_height_px.set(height_for_dpi(own.bar_height, to));
+            }
+            // SAFETY: a handle-only query.
+            if unsafe { IsIconic(hwnd) }.as_bool() && !full_screen(hwnd) {
+                let Some((p, size)) = scaled_placement(hwnd, from, to, own.on.get()) else {
+                    return default();
+                };
+                if msg == WM_GETDPISCALEDSIZE {
+                    // SAFETY: Windows supplies a writable SIZE.
+                    unsafe { *(lparam.0 as *mut SIZE) = size };
+                    return LRESULT(1);
+                }
+                set_restore_size(hwnd, p, size);
+                return default();
+            }
         }
         _ => {}
     }
@@ -396,7 +471,7 @@ unsafe extern "system" fn title_proc(
                 {
                     return default();
                 }
-                *(lparam.0 as *mut SIZE) = scaled_size(client, from, wparam.0 as u32);
+                *(lparam.0 as *mut SIZE) = scaled_size(client, from, wparam.0 as u32, true);
             }
             LRESULT(1)
         }
@@ -703,7 +778,7 @@ mod tests {
             ..Default::default()
         };
         let (l, _, r, b) = super::super::frame_insets(2.);
-        let up = scaled_size(client, 144, 192);
+        let up = scaled_size(client, 144, 192, true);
         assert_eq!((up.cx, up.cy), (2560 + l + r, 1660 + b));
         let back = scaled_size(
             RECT {
@@ -713,6 +788,7 @@ mod tests {
             },
             192,
             144,
+            true,
         );
         let (l, _, r, b) = super::super::frame_insets(1.5);
         assert_eq!((back.cx, back.cy), (1920 + l + r, 1245 + b));
