@@ -790,7 +790,7 @@ fn rename(s: &mut State, source: Arc<Source>, target: EditTarget, name: String, 
     request(s, source.clone(), work, move |s, result| {
         let owner = match result {
             Ok(owner) => owner,
-            Err(e) => return failed(s, source, target, Change::Rename(name, undoable), e, false),
+            Err(e) => return failed(s, source, target, Change::Rename(name, undoable), e),
         };
         let id = &target.id;
         playlist_changed(s, id, Some((&target.title, &name)));
@@ -922,23 +922,23 @@ fn reopen(source: Arc<Source>, id: PlaylistId, draft: Option<String>) -> impl Fn
     let delete = draft.is_none();
     move |s| {
         if latest(s, &id) {
-            confirm(s, source.clone(), id.clone(), delete, draft.as_deref());
+            match current_playlist(s, &id.0) {
+                Some((_, true)) => {
+                    return confirm(s, source.clone(), id.clone(), delete, draft.as_deref());
+                }
+                Some((_, false)) => s.notice(s.tr("You don't own this playlist.")),
+                None => s.notice(s.tr("This playlist isn't in your library any more")),
+            }
+            told(s, &id);
         }
     }
 }
 
-fn failed(
-    s: &mut State,
-    source: Arc<Source>,
-    target: EditTarget,
-    change: Change,
-    error: ApiError,
-    checking: bool,
-) {
+fn failed(s: &mut State, source: Arc<Source>, target: EditTarget, change: Change, error: ApiError) {
     let what = match &change {
         Change::Rename(name, _) => tr!("Couldn't rename it to “{}”.", name),
-        Change::Delete if !checking => s.tr("Couldn't delete the playlist."),
-        _ => s.tr("Couldn't check the playlist."),
+        Change::Delete => s.tr("Couldn't delete the playlist."),
+        Change::Add(..) => s.tr("Couldn't check the playlist."),
     };
     let message = if matches!(error, ApiError::Parse(_)) && !error.refused() {
         Message::of(&target.title, what).failed()
@@ -946,7 +946,8 @@ fn failed(
         menus::failed(s, &target.title, &what, &error)
     };
     let draft = match change {
-        Change::Add(..) => {
+        Change::Add(ref songs, ..) => {
+            let message = message.adding(songs);
             return menus::failure_again(s, message, &error, move |s| {
                 check(s, source.clone(), target.clone(), change.clone());
             });
@@ -1018,7 +1019,7 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
                 let line = s.tr("This playlist isn't in your library any more");
                 return denied(s, &target.title, line);
             }
-            Err(error) => return failed(s, source, target, change, error, true),
+            Err(error) => return failed(s, source, target, change, error),
         };
         if row.owned && s.browse.saves.lags(&key, &target.title, &row.title) {
             row.title.clone_from(&target.title);
@@ -1063,7 +1064,7 @@ fn remove_playlist(s: &mut State, source: Arc<Source>, target: EditTarget) {
     let work = move |src: Arc<Source>| async move { src.delete_playlist(&id).await };
     request(s, source.clone(), work, move |s, result| {
         if let Err(e) = result {
-            return failed(s, source, target, Change::Delete, e, false);
+            return failed(s, source, target, Change::Delete, e);
         }
         let item = HomeItem::Playlist(named(&target.id.0, &target.title));
         let message = messages::of_card(s, &item, tr!("Playlist deleted"));

@@ -61,6 +61,18 @@ pub(crate) fn queue(
 }
 
 impl Message {
+    /// Distinguish retries for different songs going to the same playlist.
+    pub(crate) fn adding(mut self, songs: &[Track]) -> Self {
+        if let Some(first) = songs.first() {
+            self.thing = format!("{} · {}", self.thing, plain(&first.display_title()));
+        }
+        let n = songs.len();
+        if n > 1 {
+            self.thing = trn!("{}, {n} song" | "{}, {n} songs" % n, self.thing);
+        }
+        self
+    }
+
     pub(crate) fn playlist(
         self,
         s: &State,

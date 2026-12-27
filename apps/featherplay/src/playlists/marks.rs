@@ -436,7 +436,8 @@ pub(super) fn write(
             told(s, source, to, songs, came, &notes);
         }
         Err(e) => {
-            let message = edit_failure(s, &to.1, tr!("Couldn't add to playlist."), &e);
+            let message =
+                edit_failure(s, &to.1, tr!("Couldn't add to playlist."), &e).adding(&songs);
             let again = move |s: &mut State| {
                 let target = EditTarget {
                     id: to.0.clone(),

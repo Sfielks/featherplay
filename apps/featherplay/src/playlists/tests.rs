@@ -141,7 +141,12 @@ fn retrying_an_unknown_delete_permission_still_needs_a_confirmation() {
     let mut rt = browse::tests::still(s, (1100., 760.));
     rt.click("playlist-delete-confirm");
     browse::tests::wait_for(&mut rt, "try again", |rt| rt.find("notice-act").is_some());
-    assert!(rt.state.said().unwrap().contains("Couldn't check"));
+    assert!(
+        rt.state
+            .said()
+            .unwrap()
+            .contains("Couldn't delete the playlist.")
+    );
     service.answer_playlist_head(Ok(row.clone()));
     rt.click("notice-act");
     rt.frame(0.);
@@ -775,6 +780,89 @@ fn a_partial_playlist_picker_offers_consent() {
 }
 
 #[cfg(feature = "probe")]
+fn check_add(s: &mut State, row: PlaylistSummary) {
+    let song = s.browse_visible_song(0).unwrap().clone();
+    let target = EditTarget {
+        id: row.id,
+        title: row.title,
+    };
+    dialog::check(
+        s,
+        s.source(),
+        target,
+        dialog::Change::Add(vec![song], vec![], HashSet::new()),
+    );
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_late_add_failure_cannot_replace_the_delete_retry() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let service = s.transport.catalog.fixtures().unwrap();
+    let row = browse::playlist(&s).unwrap().summary.clone();
+    let id = row.id.0.clone();
+    let song = s
+        .browse_visible_song(0)
+        .unwrap()
+        .display_title()
+        .into_owned();
+    service.answer_playlist_head(Err(featherplay_ytm::ApiError::Network("offline".into())));
+    let late = s.hold_reply(|s| check_add(s, row.clone()));
+    sidebar_edit(&mut s, &id, true);
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-delete-confirm");
+    browse::tests::wait_for(&mut rt, "failed delete", |rt| {
+        rt.find("notice-act").is_some()
+    });
+    rt.frame(0.);
+    rt.settle_all();
+    let before = messages::read(&rt).unwrap();
+    let delete = rt.state.messages.last();
+    let at = rt.find("notice-act").unwrap();
+    rt.pointer_move(at.0, at.1);
+    rt.frame(0.);
+    rt.update(move |s, _| late(s));
+    rt.frame(0.);
+    rt.settle_all();
+    let after = messages::read(&rt).unwrap();
+    service.answer_playlist_head(Ok(row));
+    tap(&mut rt, at);
+    if !dialog_open(&rt.state) && rt.state.said().is_none() {
+        probe_wait(&mut rt, |s| s.said().is_some());
+    }
+    assert!(written(&rt.state, &id).is_empty() || before != after);
+    assert!(rt.state.tells(delete));
+    assert!(before.contains("Couldn't delete the playlist."));
+    assert!(after.contains(&song) && after.contains("Couldn't check the playlist."));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn retrying_a_rename_explains_why_it_stopped() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for missing in [true, false] {
+        let (mut rt, mut row) = failed_rename();
+        let reason = if missing {
+            rt.update(|s, _| s.home.playlist_cards(&[], true));
+            "This playlist isn't in your library any more"
+        } else {
+            row.owned = false;
+            rt.update(|s, _| s.home.playlist_answers(std::iter::once(&row), false));
+            "You don't own this playlist"
+        };
+        rt.frame(0.);
+        rt.click("notice-act");
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(!dialog_open(&rt.state));
+        assert_eq!(messages::read(&rt).as_deref(), Some(reason));
+        let service = rt.state.transport.catalog.fixtures().unwrap();
+        assert_eq!(service.reads("playlist_head"), 1);
+    }
+}
+
+#[cfg(feature = "probe")]
 fn failed_rename() -> (rune::Runtime<State>, PlaylistSummary) {
     let mut s = crate::probe::start("playlist", true).unwrap();
     let row = browse::playlist(&s).unwrap().summary.clone();
@@ -850,19 +938,7 @@ fn an_add_check_cannot_restore_an_old_name() {
     let mut s = crate::probe::start("playlist", true).unwrap();
     let row = browse::playlist(&s).unwrap().summary.clone();
     let id = row.id.0.clone();
-    let song = s.browse_visible_song(0).unwrap().clone();
-    let add = s.hold_reply(|s| {
-        let target = EditTarget {
-            id: row.id,
-            title: row.title,
-        };
-        dialog::check(
-            s,
-            s.source(),
-            target,
-            dialog::Change::Add(vec![song], vec![], HashSet::new()),
-        );
-    });
+    let add = s.hold_reply(|s| check_add(s, row));
     sidebar_edit(&mut s, &id, false);
     s.playlists.draft = TextEdit::new("New name");
     dialog::submit(&mut s);

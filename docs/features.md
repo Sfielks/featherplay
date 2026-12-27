@@ -92,8 +92,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   get only the others. YouTube reports about 200 playlists. You won't see ticks beyond
   those, or if you select more than 30 songs. If you added a song as its music video,
   you might need to open that playlist before you see a tick. If adding songs
-  fails, **Try again** checks that the playlist is still yours before adding them.
-  A missing playlist or one you no longer own
+  fails, the message names the playlist and the first song. **Try again** checks
+  that the playlist is still yours. A missing playlist or one you no longer own
   stays unavailable until YouTube Music lists it as yours again.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
   also start a playlist from **Add to playlist**. An empty playlist opens as soon as
@@ -105,7 +105,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   featherplay asks again with the new name. If the playlist is gone, belongs to
   someone else or can't be checked, featherplay tells you and leaves it alone.
   After a failed rename, **Try again** shows the current name and the one you
-  typed. You can edit it before you confirm. For a failed deletion, **Try again**
+  typed. You can edit it before you confirm. If the playlist has since left
+  your library, the message tells you. For a failed deletion, **Try again**
   reopens the question. While **Delete** says **Checking…**, choose **Keep it** or
   press `Esc` to cancel. Deleting a playlist is permanent.
   You can undo the latest rename from the message over the player bar. If the
