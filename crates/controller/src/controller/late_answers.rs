@@ -472,23 +472,6 @@ async fn login_ignores_an_unreadable_file_left_by_a_test_build() {
 }
 
 #[tokio::test]
-async fn login_after_interrupted_renewal_keeps_local_files() {
-    let mut r = Rig::new("interrupted").await;
-    r.sign_in("SAPISID=A").await;
-    r.seed_library();
-    let renew = r.c.account.renewal_writer("SAPISID=A");
-    r.fake.hold(Call::AfterSet, YT);
-    let task = crate::task::blocking(move || renew("SAPISID=A", "SAPISID=B"));
-    let held = r.asked().await;
-    r.fake.refuse(&[(Call::Get, YT)]);
-    drop(held);
-    task.await.unwrap();
-    r.fake.refuse(&[]);
-    assert_eq!(r.next_login().as_deref(), Some("SAPISID=B"));
-    r.restore_library(true).await;
-}
-
-#[tokio::test]
 async fn login_replacement_keeps_local_files_until_sign_out() {
     let mut r = Rig::new("replace").await;
     r.sign_in("SAPISID=A").await;
@@ -548,16 +531,19 @@ async fn login_renewed_during_reconnect_stays_current() {
     assert!(state.due().unwrap() <= std::time::Instant::now());
     assert!(state.begin(r.c.account.renewals()));
     let header = r.next_login().unwrap();
-    let api = r.fake.check_session(&header).await;
+    // The reconnect itself renewed B to C. The store writes it, then reports failure.
+    let api = r.fake.check_session("SAPISID=C").await;
+    r.fake.refuse(&[(Call::AfterSet, YT)]);
     r.c.reconnected(Some((api, Some(account::Cookies(header)))));
+    assert!(crate::task::writes_done(Duration::from_secs(10)).await);
+    r.fake.refuse(&[]);
     assert_eq!(
         r.c.api.as_ref().unwrap().cookie_header().as_deref(),
-        Some("SAPISID=B")
+        Some("SAPISID=C")
     );
-    renew("SAPISID=B", "SAPISID=stale");
-    assert_eq!(r.next_login().as_deref(), Some("SAPISID=B"));
-    r.c.account.renewal_writer("SAPISID=B")("SAPISID=B", "SAPISID=C");
+    renew("SAPISID=C", "SAPISID=stale");
     assert_eq!(r.next_login().as_deref(), Some("SAPISID=C"));
+    r.restore_library(true).await;
     r.sign_out().await;
     assert_eq!(r.fake.has(YT), None);
 }
