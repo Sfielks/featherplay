@@ -258,7 +258,7 @@ fn a_short_source_needs_a_second_read_before_copying() {
 fn a_copy_gone_at_the_count_is_not_announced_as_created() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, _, _) = page(Book {
-        gone: true,
+        check_failure: Some(ApiError::NotFound),
         ..Default::default()
     });
     let said = copied(&mut rt);
@@ -301,4 +301,27 @@ fn a_late_copy_result_respects_a_confirmed_deletion() {
             .unwrap_or_default()
             .contains("In your library")
     );
+}
+
+#[test]
+fn the_final_count_offers_consent_or_sign_in_without_another_write() {
+    let _scope = HeadlessScopeGuard::enter();
+    let actions = [
+        (ApiError::ConsentRequired, "Open in browser"),
+        (ApiError::AuthExpired, "Sign in"),
+    ]
+    .map(|(error, action)| {
+        let (mut rt, book, _) = page(Book {
+            check_failure: Some(error),
+            ..Book::default()
+        });
+        copied(&mut rt);
+        assert!(made(&rt.state, "PLcopy1"));
+        assert_eq!(book.lock().unwrap().writes, 1);
+        assert!(rt.find_by_role("button", "Add the rest").is_err());
+        assert!(rt.find_by_role("button", "Open").is_ok());
+        assert!(rt.find_by_role("button", "Undo").is_ok());
+        rt.find_by_role("button", action).is_ok()
+    });
+    assert_eq!(actions, [true, true]);
 }

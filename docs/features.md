@@ -94,9 +94,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   The message offers **Open** and **Undo**. If the service creates the playlist
   but adding songs stops, the playlist is still in the sidebar and **Add to playlist**.
   **Add the rest** continues on that playlist without offering to undo its creation.
-  For a copy or a new playlist made
-  from selected songs, the count includes every row featherplay read back, even
-  songs it couldn't identify. Changes to the original leave the copy alone.
+  For a copy or a new playlist made from selected songs, the count includes every
+  row featherplay read back, even songs it couldn't identify. If checking the count
+  requires consent or a new sign-in, follow the message and open the playlist to
+  check it. You don't need to create it again. Changes to the original leave the copy alone.
 - A video that isn't music, added from its link, is listed and plays like a song. Songs that
   are gone or not available where you are aren't listed. The end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in

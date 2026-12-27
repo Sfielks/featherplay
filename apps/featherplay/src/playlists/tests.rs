@@ -326,7 +326,7 @@ fn losing_the_create_reply_never_adopts_a_playlist() {
         let book = Arc::new(std::sync::Mutex::new(copy::Book {
             lost_create: true,
             made: vec![("First".into(), PlaylistPrivacy::Private, Vec::new())],
-            mute,
+            check_failure: mute.then(|| featherplay_ytm::ApiError::Network("no answer".into())),
             ..Default::default()
         }));
         s.playlists.pretend = Some(book.clone());
@@ -1626,7 +1626,7 @@ fn a_new_playlist_with_picks_keeps_doubles_and_reports_only_checked_counts() {
         let mut s = crate::probe::start("album", true).unwrap();
         let book = Arc::new(std::sync::Mutex::new(copy::Book {
             dead: vec![1],
-            mute,
+            check_failure: mute.then(|| featherplay_ytm::ApiError::Network("no answer".into())),
             ..Default::default()
         }));
         s.playlists.pretend = Some(book.clone());

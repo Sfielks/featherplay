@@ -32,10 +32,8 @@ pub(crate) struct Book {
     pub loses: Option<usize>,
     /// The playlist was made, but its create reply was lost.
     pub lost_create: bool,
-    /// Nobody can read it.
-    pub mute: bool,
-    /// A playlist removed elsewhere before its first read.
-    pub gone: bool,
+    /// What stops a read of the written playlist.
+    pub check_failure: Option<ApiError>,
     pub writes: usize,
 }
 
@@ -97,9 +95,6 @@ impl Book {
     }
 
     fn songs(&self, list: &PlaylistId) -> Option<Listed> {
-        if self.gone {
-            return None;
-        }
         let (_, privacy, songs) = self.made.get(Self::at(list)?)?;
         let songs = songs.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));
@@ -148,11 +143,14 @@ impl Account for Service {
 
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some((songs, mute)) = self.pretend(|book| (book.songs(list), book.mute)).await {
-            return match mute {
-                true => Err(ApiError::Network("no answer".into())),
-                false => songs.ok_or(ApiError::NotFound),
-            };
+        if let Some(answer) = self
+            .pretend(|book| match &book.check_failure {
+                Some(error) => Err(error.clone()),
+                None => book.songs(list).ok_or(ApiError::NotFound),
+            })
+            .await
+        {
+            return answer;
         }
         let list = self.source.playlist(list).await?;
         let complete = !list.cut()

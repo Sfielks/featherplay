@@ -858,7 +858,7 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
     let mute = Book {
-        mute: true,
+        check_failure: Some(ApiError::Network("no answer".into())),
         ..Book::default()
     };
     let (mut rt, book) = library(mine(mute), folder.path());

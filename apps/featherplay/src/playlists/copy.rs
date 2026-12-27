@@ -454,10 +454,7 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
         let end = match write::write(&service, &mut wish, |n| each(Some(n))).await {
             Ok(()) => {
                 each(None);
-                match write::check(&service, &mut wish).await {
-                    Err(e @ Halt::Read(ApiError::NotFound)) => Err(e),
-                    result => Ok(result.ok()),
-                }
+                write::check(&service, &mut wish).await
             }
             Err(halt) => Err(halt),
         };
@@ -474,13 +471,7 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
     });
 }
 
-fn ended(
-    s: &mut State,
-    mut job: Arc<Job>,
-    wish: Wish,
-    makes: bool,
-    end: Result<Option<usize>, Halt>,
-) {
+fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<usize, Halt>) {
     let Some(id) = wish.playlist().cloned() else {
         let again = move |job: Arc<Job>| move |s: &mut State| start(s, job.clone(), None);
         if let Err(Halt::Unmade(Unmade::Failed(e))) = end {
@@ -520,10 +511,7 @@ fn ended(
     }
     // The create reply stands even if a later append stopped. Resuming only
     // updates the existing playlist and never offers to undo its creation.
-    let item = makes.then(|| {
-        let count = wish.writing.as_ref().and_then(|w| w.measured);
-        created(s, &id, &job.new.name, count)
-    });
+    let item = makes.then(|| created(s, &id, &job.new.name, end.as_ref().ok().copied()));
     let ids = wish
         .songs
         .iter()
@@ -535,23 +523,23 @@ fn ended(
         let (job, id) = (job.clone(), id.clone());
         move |s: &mut State| take_back(s, &job, id.clone())
     };
-    match end {
-        Ok(there) => {
-            let item = item.unwrap_or_else(|| updated(s, &id, &job.new.name));
-            let mut event = match there {
-                None => tr!("In your library").to_owned(),
-                Some(has) => counted(has, job.new.songs.len()),
-            };
-            if there.is_some() && wish.counts().uncertain > 0 {
+    let notice = match end {
+        Ok(has) => {
+            let mut event = counted(has, job.new.songs.len());
+            if wish.counts().uncertain > 0 {
                 event = tr!("{}. Check which songs are missing.", event);
             }
-            let message = message(s, &job, event).done();
-            let message = if job.picks || !makes {
-                message
+            message(s, &job, event).done()
+        }
+        // All writes finished. Opening this playlist can verify it without
+        // offering to add songs again.
+        Err(Halt::Read(e)) if wish.unseen() => {
+            if menus::signed_out(&e) || e == ApiError::ConsentRequired {
+                menus::failed(s, &job.new.name, tr!("Couldn't check the playlist."), &e)
+                    .covers(s, [job.art.as_deref()])
             } else {
-                message.act(s.tr("Undo"), undo)
-            };
-            announce(s, item, message, false);
+                message(s, &job, tr!("In your library").to_owned()).done()
+            }
         }
         Err(halt) => {
             let consent = matches!(
@@ -578,8 +566,18 @@ fn ended(
             } else {
                 told
             });
+            return;
         }
-    }
+    };
+    let item = item.unwrap_or_else(|| updated(s, &id, &job.new.name));
+    let notice = if job.picks || !makes {
+        notice
+    } else if wish.unseen() {
+        notice.button("notice-copy-undo", s.tr("Undo"), false, undo)
+    } else {
+        notice.act(s.tr("Undo"), undo)
+    };
+    announce(s, item, notice, false);
 }
 
 /// The playlist goes again.
