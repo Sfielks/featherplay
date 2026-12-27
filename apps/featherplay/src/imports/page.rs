@@ -47,6 +47,7 @@ pub(super) struct Look {
     /// Answered under "To check" or "Not found". They stay there until the tab changes.
     seen: HashSet<usize>,
     first: first::Summary,
+    pub(super) uncertain: HashSet<usize>,
     pub(super) undo: featherplay_controller::playlist_import::FirstChoice,
     /// The song that was found last. It comes up in its place.
     pub came: Option<usize>,
@@ -132,7 +133,17 @@ pub(super) fn settle(s: &mut State) {
         (here || look.seen.contains(&at)).then_some(at)
     };
     let rows = wish.songs.iter().enumerate().filter_map(shows).collect();
-    s.imports.page.first = first::Summary::of(wish);
+    let (mut first, uncertain) = first::Summary::of(wish);
+    // A retry can start while Undo is still available. Keep Undo alone
+    // until this playlist has its last answer or the search stops.
+    if let Some(run) = &s.imports.run
+        && s.imports.shows == Shows::Job(run.job)
+        && wish.songs.iter().any(|item| item.state == Answer::Waits)
+    {
+        first = first::Summary::default();
+    }
+    s.imports.page.first = first;
+    s.imports.page.uncertain = uncertain;
     (s.imports.page.rows, s.imports.page.tab) = (rows, tab);
 }
 

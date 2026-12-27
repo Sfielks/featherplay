@@ -252,7 +252,7 @@ fn linked(s: &State, target: &PlaylistId, owner: Option<&str>) -> Option<(usize,
     use featherplay_ytm::convert::bare_playlist_id;
     let matches = |id: &PlaylistId| bare_playlist_id(&id.0) == bare_playlist_id(&target.0);
     s.imports.jobs.iter().enumerate().find_map(|(at, job)| {
-        if owner.is_some() && job.owner.as_deref() != owner {
+        if matches!((job.owner.as_deref(), owner), (Some(a), Some(b)) if a != b) {
             return None;
         }
         let list = job

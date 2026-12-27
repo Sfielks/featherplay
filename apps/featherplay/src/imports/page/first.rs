@@ -1,5 +1,4 @@
-//! An explicit choice for the checks already on this page. Future answers
-//! belong to the next choice, even during a long search.
+//! Offer the checks together once the search has finished or stopped.
 use featherplay_controller::playlist_import::First;
 
 use super::*;
@@ -17,18 +16,21 @@ pub(super) struct Summary {
 }
 
 impl Summary {
-    pub(super) fn of(wish: &Wish) -> Self {
+    pub(super) fn of(wish: &Wish) -> (Self, HashSet<usize>) {
         let mut summary = Self::default();
-        for first in wish.first_matches() {
+        let mut uncertain = HashSet::new();
+        for (at, first) in wish.first_matches_by_row() {
             summary.total += 1;
             match first {
                 First::NoLength => summary.careful += 1,
                 First::Live => summary.live += 1,
                 First::Video => summary.videos += 1,
-                First::Other => {}
+                First::Other => {
+                    uncertain.insert(at);
+                }
             }
         }
-        summary
+        (summary, uncertain)
     }
 
     fn detail(self) -> String {

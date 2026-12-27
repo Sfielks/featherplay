@@ -90,15 +90,28 @@ pub(super) fn mark(offer: &Offer) -> Option<&'static str> {
 }
 
 /// Why nobody could say it was this song: a sentence, and the same in two words.
-pub(super) fn reason(song: &Song, offers: &[Offer]) -> (String, String) {
+pub(super) fn reason(s: &super::State, at: usize, item: &Item) -> (String, String) {
+    let offers = item.offers();
     // How far off says more than that it is.
     if let Some(first) = offers.first()
         && matches!(first.doubts.first(), Some(Doubt::OtherLength(_)))
-        && let Some(apart) = difference(song, &first.track)
+        && let Some(apart) = difference(&item.song, &first.track)
     {
         return (tr!("The closest one is {}", apart), apart);
     }
     let (sentence, short) = why(offers);
+    if let Some(first) = offers.first()
+        && first.doubts.first() == Some(&Doubt::NoLength)
+        && s.imports.page.uncertain.contains(&at)
+    {
+        let why = tr!("No exact match");
+        let sentence = if item.song.seconds.is_none() {
+            format!("{why}. {sentence}")
+        } else {
+            why.to_owned()
+        };
+        return (sentence, why.to_owned());
+    }
     (sentence.to_owned(), short.to_owned())
 }
 
@@ -220,7 +233,7 @@ pub(super) fn open(counts: &Counts) -> usize {
 }
 
 /// What a row says of its song, for a reader.
-pub(super) fn state(item: &Item) -> String {
+pub(super) fn state(s: &super::State, at: usize, item: &Item) -> String {
     use featherplay_controller::playlist_import::State::*;
     if item.added() {
         return tr!("Added").to_owned();
@@ -232,7 +245,7 @@ pub(super) fn state(item: &Item) -> String {
         Waits => tr!("Not searched yet").to_owned(),
         Sure(_) if item.unasked() => tr!("From your file").to_owned(),
         Sure(_) => tr!("Found").to_owned(),
-        Check(offers) => format!("{}. {}", tr!("To check"), reason(&item.song, offers).0),
+        Check(_) => format!("{}. {}", tr!("To check"), reason(s, at, item).0),
         Missing => tr!("Not found").to_owned(),
         Failed => tr!("Not looked up").to_owned(),
         Chosen { .. } => tr!("Chosen").to_owned(),

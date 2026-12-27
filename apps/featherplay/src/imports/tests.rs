@@ -104,6 +104,7 @@ fn versions(s: &mut State, tx: &mut Tx) {
     let tracks = songs(s);
     let wish = s.imports.wish_mut().unwrap();
     for (at, n) in [(10, 1), (18, 2), (19, 5)] {
+        wish.songs[at].song.seconds = None;
         let offers = tracks[..n].iter().cloned().map(|track| Offer {
             track,
             doubts: vec![Doubt::NoLength],
@@ -145,6 +146,8 @@ fn first_matches_wait_for_search_and_undo_respects_later_answers() {
     assert!(rt.presented("import-first-careful").is_none());
     rt.update(|s, _| stop(s));
     rt.settle_all();
+    rt.frame(0.1);
+    assert!(rt.presented("import-first-careful").is_some());
     let y = rt.presented("import-row-0").unwrap().0[1];
     rt.update(|_, tx| tx.focus("import-tab-2", true));
     rt.frame(0.1);
@@ -175,16 +178,21 @@ fn first_matches_wait_for_search_and_undo_respects_later_answers() {
     rt.frame(0.1);
     assert!(rt.presented("import-first-all").is_none());
     assert!(rt.presented("import-first-undo").is_some());
-    rt.update(|s, tx| {
+    rt.update(|s, _| {
         let mut track = songs(s)[0].clone();
         track.title = "New Maps".into();
         came(s, 1, Step::Found(9, Found::Doubtful(vec![track.into()])));
         assert_eq!(s.imports.wish().unwrap().counts().check, 3);
+    });
+    rt.frame(0.1);
+    assert!(rt.presented("import-first-all").is_some());
+    rt.update(|s, tx| {
         // Confirming even the same answer by hand makes it the person's own.
         page::choose(s, 0, page::Pick::One(0), tx);
         page::choose(s, 2, page::Pick::Out, tx);
     });
     rt.settle_all();
+    rt.frame(0.1);
     press(&mut rt, "import-first-undo");
     assert_eq!(rt.presented_focus_key(), Some("import-first-careful"));
     let wish = saved(&rt.state);
@@ -201,17 +209,18 @@ fn conflicting_lengths_explain_the_uncertain_match_before_the_missing_length() {
     let folder = tempfile::tempdir().unwrap();
     let (mut rt, _) = library(Book::default(), folder.path());
     rt.update(|s, tx| preview(s, "uncertain", tx).unwrap());
+    rt.frame(0.1);
     rt.settle_all();
     let text = rt.elements();
     let says = |row: &str, what: &str| {
         text.iter()
             .any(|e| e.path.contains(row) && e.text.as_deref() == Some(what))
     };
-    assert!(text.iter().any(|e| {
-        e.text
-            .as_ref()
-            .is_some_and(|t| t.contains("1 uncertain match"))
-    }));
+    let wish = rt.state.imports.wish().unwrap();
+    assert_eq!(
+        wish.first_matches().next(),
+        Some(featherplay_controller::playlist_import::First::Other)
+    );
     assert!(says("import-song-0/", "No exact match"));
     assert!(says("import-song-2/", "No length"));
     assert!(row::question(&rt.state, 0).starts_with("No exact match"));
@@ -230,16 +239,22 @@ fn an_open_check_centres_the_length_beside_choose() {
     for width in [1100., 1568., 480.] {
         rt.set_viewport((width, 760.), 1.);
         rt.settle_all();
+        rt.frame(0.1);
         let text = rt.elements();
-        let centre = |what: &str| {
+        let centre = |row: &str, what: &str| {
             let e = text
                 .iter()
-                .find(|e| e.path.contains("import-pick-0-0/") && e.text.as_deref() == Some(what))
+                .find(|e| e.path.contains(row) && e.text.as_deref() == Some(what))
                 .unwrap();
             e.rect[1] + e.rect[3] / 2.
         };
-        let by = centre(&length) - centre("Choose");
-        assert!(by.abs() <= 1., "at {width}, length off by {by}");
+        let asked = rt.presented("import-asked-0").unwrap().0;
+        let why = centre("import-asked-0/", "No length") - (asked[1] + asked[3] / 2.);
+        let by = centre("import-pick-0-0/", &length) - centre("import-pick-0-0/", "Choose");
+        assert!(
+            why.abs() <= 1. && by.abs() <= 1.,
+            "at {width}, reason off by {why}, length by {by}"
+        );
     }
 }
 

@@ -478,7 +478,12 @@ impl Wish {
     }
 
     pub fn first_matches(&self) -> impl Iterator<Item = First> {
-        self.first_rows().into_iter().map(|(_, _, why)| why)
+        self.first_matches_by_row().map(|(_, why)| why)
+    }
+
+    /// Includes the verdict shared by copies of the same file line.
+    pub fn first_matches_by_row(&self) -> impl Iterator<Item = (usize, First)> {
+        self.first_rows().into_iter().map(|(at, _, why)| (at, why))
     }
 
     pub fn choose_first(&mut self, careful: bool) -> FirstChoice {

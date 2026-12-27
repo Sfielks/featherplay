@@ -84,8 +84,9 @@ pub(super) fn question(s: &State, at: usize) -> String {
         Answer::LeftOut(_) => s.tr("You left it out."),
         Answer::Missing => s.tr("Nothing fits. Change the words and search again."),
         Answer::Failed => s.tr("The music service had no answer for this song."),
-        Answer::Check(offers) => {
-            format!("{}. {which}", words::reason(&item.song, offers).0)
+        Answer::Check(_) => {
+            let reason = words::reason(s, at, item).0;
+            format!("{reason}. {which}")
         }
         Answer::Waits => String::new(),
     }
@@ -199,8 +200,8 @@ fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
         Answer::Waits => end,
         Answer::Sure(_) => end.child(time(item)),
         Answer::Chosen { .. } => end.child(Glyph::Check.el(16., look.ink)).child(time(item)),
-        Answer::Check(offers) => {
-            let why = words::reason(&item.song, offers).1;
+        Answer::Check(_) => {
+            let why = words::reason(s, at, item).1;
             end.children((!narrow || shut).then(|| quiet(&why)))
                 .children((!shut).then(|| word(s, &s.tr("Check"), wide)))
         }
@@ -251,13 +252,11 @@ fn asked(s: &State, at: usize, item: &Item) -> El {
         .gap(GAP)
         .child(el().pt(8.).child(blank(s, Some(Glyph::File))))
         .child(lines(title, say(&from, Type::SecondLine, look.ink2)).py(9.))
-        .child(
-            row()
-                .w(long)
-                .pt(10.)
-                .justify_end()
-                .child(say(&length, Type::SecondLine, look.ink2)),
-        )
+        .child(row().size(long, ROW).center_y().justify_end().child(say(
+            &length,
+            Type::SecondLine,
+            look.ink2,
+        )))
         .child(
             row()
                 .size(wide, ROW)
@@ -274,7 +273,7 @@ pub(super) fn view(s: &State, at: usize, wide: f32) -> El {
     let card = s.imports.page.card(at);
     let key = key_of(at);
     let (name, by) = named(s, item);
-    let label = [name, by, words::state(item)].join(", ");
+    let label = [name, by, words::state(s, at, item)].join(", ");
     let still = s.wheel.reduced.get();
     let (picture, told, end) = closed(s, at, item);
     let shuts = item.state == Answer::Waits || page::fixed(s, at);
@@ -503,7 +502,10 @@ fn answers(
     if !shown.is_empty() {
         foot = foot.pt(16.);
     }
-    let what = move |s: &State| (aim(s, at, 0), page::item(s, at).map(words::state));
+    let what = move |s: &State| {
+        let status = page::item(s, at).map(|item| words::state(s, at, item));
+        (aim(s, at, 0), status)
+    };
     if item.state == Answer::Failed {
         let name = s.tr("Try again");
         foot = foot.child(
@@ -662,7 +664,7 @@ fn answer(s: &State, at: usize, item: &Item, offers: &[Offer], one: usize, gone:
     });
     let time = col()
         .min_w(long)
-        .pt(10.)
+        .self_center()
         .gap(1.)
         .items_end()
         .child(say(&time, Type::SecondLine, look_of.ink2))

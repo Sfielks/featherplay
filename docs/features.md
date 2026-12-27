@@ -133,7 +133,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    same title, artist, album and length, your choice applies to every copy still
    waiting for an answer. Each copy keeps its place.
 
-   When two or more songs need checking, **All** and **To check** offer a shortcut.
+   When the search ends or you stop it, **All** and **To check** offer a shortcut
+   if two or more songs need checking.
    Take the first match for songs that only lack a length in the file, or choose
    **Use all** to include uncertain matches such as videos and live versions too.
    This covers only the results already listed. You can reopen any row to change it.
