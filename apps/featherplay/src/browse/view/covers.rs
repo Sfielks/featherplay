@@ -27,6 +27,13 @@ pub(crate) struct Covers {
 }
 
 impl Covers {
+    /// A message can use the pictures already found, without requesting any.
+    pub(crate) fn held(&self, id: &str) -> &[String] {
+        self.found
+            .get(bare_playlist_id(id))
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub(in crate::browse) fn visit(&mut self) {
         self.failed.clear();
     }

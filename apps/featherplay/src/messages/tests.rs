@@ -26,6 +26,29 @@ fn place(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 #[test]
+fn deleting_a_playlist_keeps_its_picture_on_the_message() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let mut rt = crate::browse::tests::still(s, (1280., 800.));
+    let url = crate::browse::playlist(&rt.state)
+        .unwrap()
+        .summary
+        .thumbnail
+        .clone()
+        .unwrap();
+    crate::browse::tests::wait_for(&mut rt, "cover", |rt| {
+        art::held(&rt.state, &url, card::COVER).is_some()
+    });
+    rt.click("playlist-tools");
+    rt.click("playlist-delete");
+    rt.click("playlist-delete-confirm");
+    crate::browse::tests::wait_for(&mut rt, "deleted", |rt| rt.state.messages.short.is_some());
+    let message = &rt.state.messages.short.as_ref().unwrap().message;
+    assert_eq!(message.mark, Mark::Gone);
+    assert!(message.covers.iter().any(|c| c.url == url));
+}
+
+#[test]
 fn a_press_is_for_its_own_message() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window((480., 700.));

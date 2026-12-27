@@ -145,7 +145,7 @@ pub(crate) struct Browse {
     /// The order and the words of a Library that is gone back to.
     came: Option<Left>,
     pub(crate) shelf: view::Shelf,
-    covers: view::Covers,
+    pub(crate) covers: view::Covers,
     liked: liked::Liked,
     pub(crate) saves: saves::Saves,
     /// Albums that are being saved or taken out, whatever page is open.

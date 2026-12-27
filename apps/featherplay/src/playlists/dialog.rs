@@ -766,7 +766,7 @@ fn rename(
                     }
                 }
                 let message = Message::of(&title, tr!("Playlist renamed")).done();
-                let message = message.glyph(Glyph::Note);
+                let message = message.playlist(s, &id, None);
                 s.tell(if undoable {
                     message.act(s.tr("Undo"), once_more(previous, title, false))
                 } else {
@@ -870,11 +870,11 @@ fn delete(s: &mut State) {
         move |s, result| match result {
             Ok(()) => {
                 let list = HomeItem::Playlist(named(&target.id.0, &target.title));
+                let message = messages::of_card(s, &list, tr!("Playlist deleted"));
                 if let HomeItem::Playlist(list) = &list {
                     gone(s, list);
                     crate::imports::deleted(s, &list.id);
                 }
-                let message = messages::of_card(s, &list, tr!("Playlist deleted"));
                 s.tell(message.gone());
             }
             Err(e) => s.tell(menus::failed(

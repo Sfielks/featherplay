@@ -33,7 +33,7 @@ pub(crate) fn card(s: &State, item: &HomeItem, event: impl Into<String>) -> Mess
     match item {
         HomeItem::Track(track) => message.songs(s, [track]),
         HomeItem::Album(a) => message.covers(s, [a.thumbnail.as_deref()]),
-        HomeItem::Playlist(p) => message.covers(s, [p.thumbnail.as_deref()]),
+        HomeItem::Playlist(p) => message.playlist(s, &p.id, p.thumbnail.as_deref()),
         HomeItem::Artist(a) => message.artist(s, a.thumbnail.as_deref()),
     }
 }
@@ -61,6 +61,28 @@ pub(crate) fn queue(
 }
 
 impl Message {
+    pub(crate) fn playlist(
+        self,
+        s: &State,
+        id: &featherplay_core::model::PlaylistId,
+        image: Option<&str>,
+    ) -> Self {
+        use featherplay_ytm::convert::bare_playlist_id;
+        let bare = bare_playlist_id(&id.0);
+        let page = crate::browse::playlist(s).filter(|p| bare_playlist_id(&p.summary.id.0) == bare);
+        let cover = page.and_then(|p| p.summary.thumbnail.as_deref());
+        let saved = s.home.playlist_detail(bare).0;
+        let mut message = self;
+        for url in [image, cover, saved].into_iter().flatten() {
+            message = message.covers(s, [Some(url)]);
+            if !message.covers.is_empty() {
+                return message;
+            }
+        }
+        let songs = s.browse.covers.held(bare);
+        message.covers(s, songs.iter().map(|url| Some(url.as_str())))
+    }
+
     /// An artist's picture is round.
     pub(crate) fn artist(self, s: &State, picture: Option<&str>) -> Self {
         let mut message = self.covers(s, [picture]);
