@@ -347,10 +347,12 @@ mod tests {
                 move_lines(s, true, tx)
             }),
             ..AppSpec::without_init("lyrics", (720., 540.), |s, cx| {
-                col()
-                    .w_full()
-                    .h_full()
-                    .child(crate::lyrics::side(s, cx, 720.))
+                crate::ui::motion::still(
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(crate::lyrics::side(s, cx, 720.)),
+                )
             })
         };
         let mut rt = crate::wheel::configure(App::new(spec), s)
@@ -378,6 +380,43 @@ mod tests {
 
     fn line(rt: &Runtime<State>, i: usize) -> f32 {
         rt.find(&format!("lyric-{i}")).unwrap().1
+    }
+
+    fn additions(rt: &mut Runtime<State>, reading: bool, translation: bool) {
+        rt.update(move |s, _| {
+            let extra = &mut s.lyrics.extra;
+            let rows =
+                |on: bool, name: &str| (0..40).map(|i| on.then(|| format!("{name} {i}"))).collect();
+            extra.romanized = rows(reading, "Reading");
+            extra.translated = rows(translation, "Meaning");
+            extra.revision += 1;
+        });
+        rt.frame(0.);
+    }
+
+    #[test]
+    fn side_buttons_name_only_the_additions_on_show() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = lyrics();
+        for (reading, translation, name) in [
+            (true, false, "Verse 10. Reading 10"),
+            (true, true, "Verse 10. Reading 10. Meaning 10"),
+            (false, true, "Verse 10. Meaning 10"),
+            (false, false, "Verse 10"),
+        ] {
+            additions(&mut rt, reading, translation);
+            for (key, expected) in [
+                ("lyric-10", name.to_owned()),
+                ("lyric-11", name.replace("10", "11")),
+            ] {
+                let button = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap();
+                assert_eq!(button.accessible_name, Some(expected));
+            }
+        }
     }
 
     #[test]

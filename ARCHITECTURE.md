@@ -237,6 +237,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
   The page and side panel both use `lyrics::effects`. The side panel includes that
   result in its memo key so a change of contrast or renderer updates the current line.
+  The page, Mini, the side tab and the desktop strip use `page::line_name` to name
+  each timed line with its visible reading and translation, in that order.
   `lyrics/lookup.rs` asks for the words. For LRCLIB's line-timed LRC and YouTube Music's
   timed lines, `crates/lyrics/src/parallel.rs` checks for Japanese or Korean readings
   in Latin letters. Four different pairs must

@@ -238,7 +238,7 @@ fn lyric_rows(
                 .color(ink.ink)
                 .wrap()
                 .min_h(size);
-            list = list.child(decorated(s, size, i, line).px(INSET));
+            list = list.child(decorated(s, size, additions(s, i), line).px(INSET));
         }
         return list;
     }
@@ -442,10 +442,8 @@ fn lyric(
     let ink = look.light;
     let l = &s.lyrics;
     let current = active == Some(index);
-    let added = [&l.extra.romanized, &l.extra.translated]
-        .iter()
-        .any(|rows| rows.get(index).is_some_and(Option::is_some));
-    let ahead = if added {
+    let shown = additions(s, index);
+    let ahead = if shown.iter().any(Option::is_some) {
         ink.ink2.mix(ink.ink, 0.25)
     } else {
         ink.ink2
@@ -481,19 +479,20 @@ fn lyric(
         Act::Seek => Some("Plays from this line"),
         Act::Nothing => None,
     };
-    let mut group = decorated(s, size, index, line);
+    let label = super::page::line_name(value, shown);
+    let mut group = decorated(s, size, shown, line).a11y_hidden();
     if !reduced {
         group = l.follow.lift(group, index, active, effects);
     }
     let key = format!("lyric-{index}");
     let item = match action {
-        Some(action) => hit(t, &key, value)
+        Some(action) => hit(t, &key, &label)
             .help(t.tooltip(&s.tr(action)))
             .on_aimed_press(
                 move |s| (of, act(s)),
                 move |s: &mut State, _| press_line_of(s, of, index),
             ),
-        None => el().key(key).role("text").label(value).radius(8.),
+        None => el().key(key).role("text").label(label).radius(8.),
     };
     let mut item = item.w_full().px(INSET).py(7.).child(group);
     if current {
@@ -502,18 +501,25 @@ fn lyric(
     item
 }
 
-fn decorated(s: &State, size: f32, index: usize, line: El) -> El {
-    let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
+fn additions(s: &State, index: usize) -> [Option<&str>; 2] {
     let extra = &s.lyrics.extra;
+    [&extra.romanized, &extra.translated].map(|rows| {
+        rows.get(index)
+            .and_then(Option::as_deref)
+            .filter(|text| !text.trim().is_empty())
+    })
+}
+
+fn decorated(s: &State, size: f32, shown: [Option<&str>; 2], line: El) -> El {
+    let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
     let ink = s.look.light;
-    let rows = [&extra.romanized, &extra.translated];
     let colours = [ink.ink2.mix(ink.ink, 0.25), ink.ink2];
-    for ((rows, style), colour) in rows
+    for ((value, style), colour) in shown
         .into_iter()
         .zip(super::page::additions(size))
         .zip(colours)
     {
-        if let Some(Some(value)) = rows.get(index) {
+        if let Some(value) = value {
             let line = text(value).font(style.lh(style.size * 1.4)).color(colour);
             group = group.child(line.w_full().wrap());
         }

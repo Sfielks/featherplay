@@ -143,7 +143,7 @@ fn blur(k: f32) -> [f32; 2] {
 }
 
 /// What stands under a line.
-fn added<'a>(body: &'a Body, block: &Block) -> [Option<&'a str>; 2] {
+pub(super) fn added<'a>(body: &'a Body, block: &Block) -> [Option<&'a str>; 2] {
     let (Kind::Line(i), Some(words)) = (block.kind, body.words()) else {
         return [None; 2];
     };

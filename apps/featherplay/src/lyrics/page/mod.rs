@@ -33,6 +33,16 @@ pub(crate) use place::Place;
 pub(crate) use song::Words;
 pub(crate) use song::additions;
 
+/// One name per line, in the order the listener sees it.
+pub(super) fn line_name(original: &str, shown: [Option<&str>; 2]) -> String {
+    let mut name = original.to_owned();
+    for text in shown.into_iter().flatten().filter(|s| !s.trim().is_empty()) {
+        name.push_str(". ");
+        name.push_str(text);
+    }
+    name
+}
+
 use back::{Back, Reader};
 use layer::Layer;
 use place::Kind;

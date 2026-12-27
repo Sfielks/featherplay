@@ -764,11 +764,11 @@ impl Single {
         let seen = self.followers.live(&at, |at| at.seen);
         let grown = (self.followers).live(&at, move |at| size + (1. - size) * at.rise);
         let up = (self.followers).live(&at, move |at| [0., down * (1. - at.rise)]);
-        let mut label = scene.said[0].clone();
-        for (text, _) in scene.added.iter().flatten() {
-            label.push_str(". ");
-            label.push_str(text);
-        }
+        let shown = scene
+            .added
+            .each_ref()
+            .map(|row| row.as_ref().map(|(text, _)| text.as_str()));
+        let label = super::line_name(&scene.said[0], shown);
         let line = self
             .lead(scene, &at, high, inks)
             .key("strip-line")

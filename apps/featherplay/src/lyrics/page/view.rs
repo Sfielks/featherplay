@@ -340,15 +340,7 @@ impl Page {
         for row in latin.into_iter().chain(other) {
             group = group.child(row);
         }
-        let mut label = verse.words.text.clone();
-        for (flow, rows) in [
-            (&verse.romanized, &block.romanized),
-            (&verse.translated, &block.translated),
-        ] {
-            if let Some(flow) = flow.as_ref().filter(|_| rows.is_some()) {
-                label = format!("{label}. {}", flow.text);
-            }
-        }
+        let label = super::line_name(&verse.words.text, super::layer::added(&layer.body, block));
         if !words.timed {
             return el().role("text").label(label).child(group);
         }
