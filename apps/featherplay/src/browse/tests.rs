@@ -2277,6 +2277,14 @@ fn the_first_whole_library_card_stays_put_across_column_changes() {
 #[test]
 fn an_artists_albums_keep_the_first_card_beside_up_next() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    artist_albums((808., 1400.), None);
+    for width in [1200., 1100.] {
+        artist_albums((1199., 1440.), Some(width));
+    }
+}
+
+#[cfg(feature = "probe")]
+fn artist_albums(size: (f32, f32), resize: Option<f32>) {
     let mut s = crate::probe::start("artist", true).unwrap();
     let Rows::Cards(items) = &mut s.browse.content.groups[1].rows else {
         panic!()
@@ -2284,7 +2292,7 @@ fn an_artists_albums_keep_the_first_card_beside_up_next() {
     items.resize(27, items[0].clone());
     let id = card_id(&items[6]).to_owned();
     let card = |i| format!("browse-card-1-{i}-{id}");
-    let mut rt = still(s, (808., 1400.));
+    let mut rt = still(s, size);
     let shelf = format!("shelf-{}-1", rt.state.browse.generation);
     let turn = |rt: &mut rune::Runtime<State>, dir| {
         rt.click(&format!("{shelf}-{dir}"));
@@ -2295,10 +2303,22 @@ fn an_artists_albums_keep_the_first_card_beside_up_next() {
         let left = rt.presented(&shelf).unwrap().0[0];
         let x = rt.presented(&card(i)).unwrap().0[0];
         assert!((x - left).abs() < 0.1, "card {i} at {x} vs {left}");
+        assert_eq!(rt.state.browse.order.shelves[&1], i);
     };
     turn(&mut rt, 1);
     turn(&mut rt, 1);
     first(&rt, 6);
+    if let Some(width) = resize {
+        rt.set_viewport((width, size.1), 1.);
+        rt.frame(0.25);
+        rt.frame(0.25);
+        first(&rt, 6);
+        turn(&mut rt, 1);
+        first(&rt, 9);
+        turn(&mut rt, -1);
+        first(&rt, 6);
+        return;
+    }
     for _ in 0..2 {
         rt.update(|s, _| s.toggle_queue());
         rt.frame(0.);
