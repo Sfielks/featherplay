@@ -116,8 +116,8 @@ fn the_photo_of_the_account_is_asked_for_everywhere() {
     let all = rt.elements();
     let photos = all.iter().filter(|e| e.path.ends_with("/account-photo"));
     for (place, side) in [
-        ("sidebar-panel", 28.),
-        ("account-menu", 28.),
+        ("sidebar-panel", 24.),
+        ("account-menu", 32.),
         ("page-content", 40.),
     ] {
         let photo = photos.clone().find(|e| e.path.contains(place));

@@ -28,7 +28,8 @@ const TOP: f32 = 8.;
 /// From choosing a page in the drawer until that goes.
 const LINGER: f64 = 0.09;
 const LEAVE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"drawer  "));
-const FOOT: f32 = BREAK + 2. * HIGH + 8.;
+const ACCOUNT_HIGH: f32 = 48.;
+const FOOT: f32 = BREAK + HIGH + ACCOUNT_HIGH + 8.;
 
 /// Where each movement is: from the full width to the rail, the drawer from
 /// outside the window, and its scrim.
@@ -653,22 +654,15 @@ impl SidebarRows {
     }
 
     fn named(&self, s: &State, of: Say<'_>, picture: El, selected: bool) -> El {
-        self.with_name(s, of, picture, selected, || {
+        self.with_name(self.row(s, of, selected, false), of, picture, || {
             nav::level(s, nav::title(&s.look, of.name, selected))
                 .grow(1.)
                 .min_w(0.)
         })
     }
 
-    fn with_name(
-        &self,
-        s: &State,
-        of: Say<'_>,
-        picture: El,
-        selected: bool,
-        name: impl FnOnce() -> El,
-    ) -> El {
-        let base = self.row(s, of, selected, false).child(picture);
+    fn with_name(&self, base: El, of: Say<'_>, picture: El, name: impl FnOnce() -> El) -> El {
+        let base = base.child(picture);
         match &self.fade {
             Some(fade) => base.child(fade.on(name())),
             None => base.help(of.name),
@@ -706,16 +700,19 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
     let invitation = (!s.signed_in).then(|| s.tr("Your playlists go here"));
     let detail = handle.or(invitation.as_deref());
     let ink = nav::ink(look, selected);
-    let face = if identity.is_none() {
-        Glyph::Artist
-            .el(20., ink)
-            .group_color(if selected { ink } else { look.ink })
+    // Keep the gear's centre as the sidebar folds, with five points clear
+    // between a portrait and the column of names in the open sidebar.
+    let (side, face) = if identity.is_none() {
+        (
+            20.,
+            Glyph::Artist
+                .el(20., ink)
+                .group_color(if selected { ink } else { look.ink }),
+        )
     } else {
-        // The gear draws about 17 points across inside its 20 point slot.
-        // Round the radius so the photo stays centred at fractional scales.
         let scale = s.art.scale.get();
-        let radius = (8.5 * scale).round() / scale;
-        crate::account::face(s, name, photo, 2. * radius)
+        let side = 2. * (12. * scale).round() / scale;
+        (side, crate::account::face(s, name, photo, side))
     };
     // Who it is comes a while after the account.
     let still = s.wheel.reduced.get();
@@ -724,9 +721,15 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
         row().mount_whole().child(el)
     };
     let menu = crate::account::popover(s);
-    let face = icon_of(fold, comes("account-face", face));
+    let face = el().size(WORD, ACCOUNT_HIGH).shrink_by(0.).child(fold.icon(
+        comes("account-face", face),
+        nav::ICON + (20. - side) * 0.5,
+        (ACCOUNT_HIGH - side) * 0.5,
+    ));
+    let of = Say::new("account", name);
+    let button = rows.row(s, of, selected, menu.is_some()).h(ACCOUNT_HIGH);
     let mut base = rows
-        .with_name(s, Say::new("account", name), face, selected, || {
+        .with_name(button, of, face, || {
             let title = say(name, Type::RowTitle, if selected { ink } else { look.ink })
                 .w_full()
                 .help_when_truncated(name);
@@ -746,7 +749,12 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
                 .center_y()
                 .child(nav::level(s, labels));
             if s.signed_in {
-                line = line.child(Glyph::Down.el(16., ink));
+                let arrow = if menu.is_some() {
+                    Glyph::Down
+                } else {
+                    Glyph::Up
+                };
+                line = line.child(arrow.el(16., ink));
             }
             comes("account-name", line.a11y_hidden()).grow(1.).min_w(0.)
         })
@@ -756,6 +764,11 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
         base = base.expanded(menu.is_some());
         if identity.is_some() {
             base = base.description(name);
+            if !fold.labelled()
+                && let Some(handle) = handle
+            {
+                base = base.help_row(handle);
+            }
         }
     } else {
         // Sign in leads to a page. An account menu only expands.
@@ -978,13 +991,14 @@ fn the_account_lines_up_with_settings_above_the_bar_in_a_short_window() {
         }
         let at = |key| rt.presented(key).unwrap().0;
         let [x, y, w, h] = at("account");
-        assert_eq!(at("settings"), [x, y - HIGH, w, h]);
+        assert_eq!(h, 48.);
+        assert_eq!(at("settings"), [x, y - HIGH, w, HIGH]);
         assert_eq!(y + h + 8., crate::controls::outer(size)[1]);
         let rail = width == 900.;
         let left = if rail { nav::RAIL_ICON } else { nav::ICON };
         assert_eq!(
             at("account-face-Listener"),
-            [x + left + 1., y + 11., 18., 18.]
+            [x + left - 2., y + 12., 24., 24.]
         );
         let label = rt
             .elements()

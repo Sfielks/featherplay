@@ -432,7 +432,8 @@ pub(crate) fn line(look: &Look) -> El {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Row<'a> {
     pub glyph: Option<Glyph>,
-    /// Whose row it is, before the name.
+    /// Whose row it is, before the name. A choice with a portrait puts the
+    /// check after the name so the portrait keeps the first column.
     pub face: Option<&'a dyn Fn() -> El>,
     /// The state it is in, or its keys, at the right.
     pub end: &'a str,
@@ -477,8 +478,9 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
             .press(look.hover)
             .hover_motion(response, response);
     }
+    let portrait = of.face.is_some() && of.chosen.is_some();
     let mark = if on { Some(Glyph::Check) } else { of.glyph };
-    if mark.is_some() || of.chosen.is_some() {
+    if !portrait && (mark.is_some() || of.chosen.is_some()) {
         let ink = if on { look.ink } else { look.ink2 };
         let ink = if live { ink } else { ink.alpha(0.42) };
         base = base.child(el().size(20., 20.).children(mark.map(|m| m.el(20., ink))));
@@ -489,13 +491,19 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
         .grow(1.)
         .min_w(0.)
         .child(super::say(say.name, style, ink).help_when_truncated(say.name));
-    if !small.is_empty() {
+    if portrait && live && !small.is_empty() {
+        base = base.description(small);
+        name = name.child(super::say(small, Type::Time, look.ink2).help_when_truncated(small));
+    } else if !small.is_empty() {
         // A reason is read to the end, however many lines that takes.
         name = name
             .py(5.)
             .child(super::words(small, Type::Time, look.ink2));
     }
     base = base.child(name);
+    if portrait && on {
+        base = base.child(Glyph::Check.el(20., ink));
+    }
     let end = if of.end.is_empty() { say.hint } else { of.end };
     let end = match of.turn {
         Some(turn) => Some(choice::drawn(look, turn, live)),

@@ -21,56 +21,67 @@ pub(crate) fn who(people: &People) -> Option<&str> {
 }
 
 pub(super) fn menu(s: &State) -> El {
+    const PHOTO: f32 = 32.;
     let look = &s.look;
     let revision = revision(s);
     let people = people(s);
     let label = s.tr("Account");
-    let mut panel = menu::menu(look, "account-menu", &label, "account", 264.)
+    let mut panel = menu::menu(look, "account-menu", &label, "account", menu::PANEL)
         .modal(true, |s: &mut State| s.post().send(super::close_menu))
         .modal_wheel_outside(true)
         .anchored_fit("account", Side::Top, Align::Start, 4.);
     for person in &people.list {
         let key = format!("account-menu-{}", person.id);
-        let face = || page::face(s, person.name.trim(), person.photo.as_deref(), 28.);
+        let face = || page::face(s, person.name.trim(), person.photo.as_deref(), PHOTO);
         let of = Item {
             face: Some(&face),
             small: &person.detail,
             chosen: Some(person.active),
             ..Item::default()
         };
-        let item = menu::item(look, Say::new(&key, person.name.trim()), of);
+        let item = menu::item(look, Say::new(&key, person.name.trim()), of).min_h(50.);
         panel = panel.child(page::on(item, revision, Act::Pick(person.id.clone())));
     }
+    // Centre each command's glyph under the portraits so its words line up too.
+    let command = |key: &str, name: &str, glyph: Glyph, act| {
+        let face = || {
+            row()
+                .size(PHOTO, 20.)
+                .center()
+                .child(glyph.el(20., look.ink2))
+        };
+        let of = Item {
+            face: Some(&face),
+            ..Item::default()
+        };
+        page::on(menu::item(look, Say::new(key, name), of), revision, act)
+    };
     if people.list.is_empty() {
         panel = panel.child(if people.loading {
             menu::sub(look, &s.tr("Loading accounts…")).role("status")
         } else {
-            let again = s.tr("Refresh accounts");
-            let item = menu::item(
-                look,
-                Say::new("account-menu-refresh", &again),
-                Item::default(),
-            );
-            page::on(item, revision, Act::Refresh)
+            command(
+                "account-menu-refresh",
+                &s.tr("Refresh accounts"),
+                Glyph::Refresh,
+                Act::Refresh,
+            )
         });
     }
-    panel = panel.child(menu::line(look));
-    for (key, name, glyph, act) in [
-        (
+    panel = panel
+        .child(menu::line(look))
+        .child(command(
             "account-menu-switch",
-            "Switch Google account",
-            Glyph::Artist,
+            &s.tr("Switch Google account"),
+            Glyph::SwitchAccount,
             Act::Switch,
-        ),
-        ("account-menu-out", "Sign out", Glyph::Close, Act::AskOut),
-    ] {
-        let of = Item {
-            glyph: Some(glyph),
-            ..Item::default()
-        };
-        let item = menu::item(look, Say::new(key, &s.tr(name)), of);
-        panel = panel.child(page::on(item, revision, act));
-    }
+        ))
+        .child(command(
+            "account-menu-out",
+            &s.tr("Sign out"),
+            Glyph::SignOut,
+            Act::AskOut,
+        ));
     let panel = crate::frosted::Surface::Menu.apply(s, menu::scrolling(panel));
     motion::pop(panel, s.wheel.reduced.get())
 }
@@ -132,4 +143,40 @@ fn clearing(s: &State, revision: u64) -> El {
         .center_y()
         .child(label)
         .child(page::on(switch, revision, Act::Clear(!on)))
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn account_names_and_commands_share_one_column() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home-returning", true).unwrap();
+    s.account.shown = Some("menu".into());
+    let mut rt = crate::browse::tests::still(s, (1100., 600.));
+    rt.update(|_, tx| tx.focus("account", true));
+    rt.frame(0.);
+    crate::probe::press(&mut rt, rune::Key::Enter);
+    rt.settle_all();
+    let [x, _, w, _] = rt.presented("account-menu").unwrap().0;
+    assert_eq!(w, 296.);
+    let all = rt.elements();
+    for label in [
+        "Maren Holt",
+        "@marenholt",
+        "Harbour Kitchen",
+        "Maren, tapes",
+        "Switch Google account",
+        "Sign out",
+    ] {
+        let line = all
+            .iter()
+            .find(|e| e.path.contains("account-menu") && e.text.as_deref() == Some(label))
+            .unwrap();
+        assert_eq!(line.rect[0], x + 62., "{label}");
+        assert!(!line.text_cut, "{label}");
+    }
+    assert_eq!(rt.presented_focus_key(), Some("account-menu-maren-holt"));
+    crate::probe::press(&mut rt, rune::Key::Escape);
+    rt.settle_all();
+    assert!(rt.presented("account-menu").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("account"));
 }
