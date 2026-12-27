@@ -429,6 +429,7 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
         return;
     }
     s.playlists.copying = Some(number);
+    let makes = resume.is_none();
     let mut wish = resume.unwrap_or_else(|| Wish::copy(&job.new));
     say(s, &job, Some(wish.sent()));
     let (post, of) = (s.post(), job.clone());
@@ -460,12 +461,12 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
         {
             s.playlists.copying = None;
             s.worked();
-            ended(s, job, wish, end);
+            ended(s, job, wish, makes, end);
         }
     });
 }
 
-fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Halt>) {
+fn ended(s: &mut State, job: Arc<Job>, wish: Wish, makes: bool, end: Result<Option<usize>, Halt>) {
     let Some(id) = wish.playlist().cloned() else {
         let again = move |job: Arc<Job>| move |s: &mut State| start(s, job.clone(), None);
         if let Err(Halt::Unmade(Unmade::Failed(e))) = end {
@@ -511,7 +512,11 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
     };
     match end {
         Ok(there) => {
-            let item = created(s, &id, &job.new.name, there);
+            let item = if makes {
+                created(s, &id, &job.new.name, there)
+            } else {
+                updated(s, &id, &job.new.name)
+            };
             let mut event = match there {
                 None => tr!("In your library").to_owned(),
                 Some(has) => counted(has, job.new.songs.len()),
@@ -520,7 +525,7 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
                 event = tr!("{}. Check which songs are missing.", event);
             }
             let message = message(s, &job, event).done();
-            let message = if job.picks {
+            let message = if job.picks || !makes {
                 message
             } else {
                 message.act(s.tr("Undo"), undo)

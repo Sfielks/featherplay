@@ -426,18 +426,20 @@ Under `apps/featherplay/src/`, start with these modules.
   Each song is unsent, pending or sent. The writer checks permission before and after
   saving each pending batch (`Account::keep`). A refusal releases the songs. If the
   reply is lost, the batch stays pending until the person chooses **Add the rest**.
-  That reads the playlist first and stops for a change in visibility. After subtracting
-  one occurrence per sent ID, any remaining match for a pending ID counts the whole
-  batch as sent. Otherwise the songs are available to send again in file order.
+  That reads the playlist first and stops for a change in visibility. Pending songs
+  become sent but unconfirmed. The writer continues with unsent songs in file order.
   Only the last read in a series can authorize a write or settle the count.
   An explicit denial releases the batch even if session renewal or the account
   check fails. A signed-out account still gets sign-in advice.
-  Only the final count allows for video substitutions (`Listed::deliveries`).
-  An empty gap means the songs are missing. A full gap counts as delivered.
-  A partial gap leaves every song in it sent but unconfirmed. Only choosing
-  a song again makes it eligible for **Add the rest**. `Writing::measured`
-  keeps the row count separate from those matches. If the read fails,
-  `write::look` can repeat it without writing to the account.
+  At the final count, `Listed::confirm` reserves one occurrence of each previously
+  confirmed song, then matches remaining IDs one for one, regardless of order.
+  A song under a different ID or without one counts towards `Writing::measured`
+  but leaves its file row unconfirmed. Only choosing that row again makes it
+  eligible for **Add the rest**. If the read fails, `write::look` can repeat it
+  without writing to the account.
+  Only the operation that created a playlist can offer to undo it. Later additions
+  refresh the existing playlist. A confirmed rename or its undo saves the new
+  name in the import linked to that account and playlist ID.
   After a successful local deletion, `imports::deleted` drops any operation
   for that playlist, clears its ID and delivery states and saves the answers.
   `Wish::deleted` excludes it from **Do the same** until an explicit new creation.

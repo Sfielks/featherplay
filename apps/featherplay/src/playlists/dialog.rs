@@ -727,7 +727,11 @@ fn rename(
     s.playlists
         .last_rename
         .insert(bare_playlist_id(&id.0).into(), token.clone());
-    let work = move |src: Arc<Source>| async move { src.rename_playlist(&target, &name).await };
+    let owner = crate::imports::rename_owner(s, &target);
+    let work = move |src: Arc<Source>| async move {
+        src.rename_playlist(&target, &name).await?;
+        Ok(owner.await)
+    };
     request(s, source, work, move |s, result| {
         let once_more = |title: String, previous: String, undoable| {
             let (origin, id, token) = (origin.clone(), id.clone(), token.clone());
@@ -749,9 +753,12 @@ fn rename(
             }
         };
         match result {
-            Ok(()) if !latest(s, &id, &token) => {}
-            Ok(()) => {
+            Ok(_) if !latest(s, &id, &token) => {}
+            Ok(owner) => {
                 s.browse.renamed(&id, &title);
+                if let Some(owner) = owner {
+                    crate::imports::renamed(s, &id, &title, &owner);
+                }
                 s.send(Action::PlaylistRenamed(
                     id.clone(),
                     title.clone(),

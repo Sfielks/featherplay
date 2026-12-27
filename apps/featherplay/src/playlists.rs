@@ -318,18 +318,27 @@ pub(crate) fn imported(
     s: &mut State,
     id: PlaylistId,
     songs: impl Iterator<Item = TrackId>,
-    new: Option<(&str, Option<usize>)>,
+    name: &str,
+    new_count: Option<usize>,
     message: Option<Message>,
 ) {
     s.playlists.marks.came(&id, songs);
-    if let Some((name, count)) = new {
-        let item = created(s, &id, name, count);
-        if let Some(message) = message {
-            announce(s, item, message, false);
-        }
-    } else if let Some(message) = message {
-        s.tell(message);
+    let item = match new_count {
+        Some(count) => created(s, &id, name, Some(count)),
+        None => updated(s, &id, name),
+    };
+    if let Some(message) = message {
+        announce(s, item, message, false);
     }
+}
+
+fn updated(s: &mut State, id: &PlaylistId, name: &str) -> featherplay_ytm::HomeItem {
+    // announce refreshes Library. The playlist itself can also be open.
+    s.browse.forget_playlist(id);
+    if browse::Visit::shows_playlist(s, id) {
+        browse::refresh_playlist(s);
+    }
+    featherplay_ytm::HomeItem::Playlist(dialog::named(&id.0, name))
 }
 
 /// The playlist of an import goes again.

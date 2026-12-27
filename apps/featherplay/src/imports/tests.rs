@@ -310,6 +310,81 @@ fn a_short_search_has_no_time_estimate() {
 }
 
 #[test]
+fn renaming_a_playlist_and_undoing_it_keep_the_import_in_step() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(mine(Book::default()), folder.path());
+    rt.update(|s, tx| preview(s, "done", tx).unwrap());
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    rt.update(|s, _| s.navigate(Page::Library));
+    rt.settle_all();
+    let (x, y) = rt.find("sidebar-row-0-playlist:PLcopy1").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    press(&mut rt, "sidebar-rename");
+    // A rename can precede the lookup of the current account.
+    rt.update(|s, _| s.imports.whose = None);
+    rt.key(rune::Key::Text("After hours".into()).into());
+    rt.frame(0.1);
+    press(&mut rt, "playlist-submit");
+    for (undo, name) in [(false, "After hours"), (true, "Night drives")] {
+        if undo {
+            press(&mut rt, "notice-act");
+        }
+        until(&mut rt, |s| {
+            s.home.sidebar_playlist("PLcopy1") == Some((name, true))
+        });
+        assert!(
+            rt.state
+                .transport
+                .runtime
+                .block_on(task::writes_done(Duration::from_secs(10)))
+        );
+        assert_eq!(Job::load_all(folder.path()).0[0].lists[0].name, name);
+        assert_eq!(rt.state.imports.jobs[0].lists[0].name, name);
+    }
+
+    rt.update(|s, _| {
+        let id = featherplay_core::model::PlaylistId("VLPLcopy1".into());
+        renamed(s, &id, "Wrong account", "other");
+        assert_eq!(s.imports.jobs[0].lists[0].name, "Night drives");
+        renamed(s, &id, "After hours", "me");
+    });
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(10)))
+    );
+    drop(rt);
+    let made = book.lock().unwrap().made.clone();
+    let (mut rt, _) = library(
+        mine(Book {
+            made,
+            ..Book::default()
+        }),
+        folder.path(),
+    );
+    until(&mut rt, |s| s.imports.whose.is_some());
+    press(&mut rt, "library-import-7");
+    rt.update(|s, tx| page::choose(s, 2, page::Pick::One(0), tx));
+    rt.frame(0.3);
+    press(&mut rt, "import-add");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(
+        rt.state
+            .said()
+            .unwrap()
+            .starts_with("After hours: In your library")
+    );
+    assert!(!crate::playlists::made(&rt.state, "PLcopy1"));
+    assert!(rt.find_by_role("button", "Undo").is_err());
+}
+
+#[test]
 fn deleting_the_playlist_keeps_the_import_without_a_link() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
@@ -1274,4 +1349,11 @@ fn a_stopped_search_offers_to_add_to_the_playlist_it_made() {
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(book.lock().unwrap().made.len(), 1);
     assert!(rt.state.imports.wish().unwrap().songs[2].added());
+    assert!(
+        rt.find_by_role("button", "Undo").is_err(),
+        "adding a song offered to delete the playlist"
+    );
+    assert!(rt.find_by_role("button", "Open").is_ok());
+    press(&mut rt, "notice-act");
+    assert_eq!(crate::browse::playlist_id(&rt.state).unwrap().0, "PLcopy1");
 }

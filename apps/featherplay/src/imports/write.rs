@@ -248,17 +248,51 @@ fn unassigned(wish: &Wish) -> bool {
     !wish.deleted && wish.writing.is_none() && wish.follows.is_none()
 }
 
-/// A successful deletion ends this link, including any read still in flight.
-pub(crate) fn deleted(s: &mut State, target: &PlaylistId) {
+fn linked(s: &State, target: &PlaylistId, owner: Option<&str>) -> Option<(usize, usize)> {
     use featherplay_ytm::convert::bare_playlist_id;
     let matches = |id: &PlaylistId| bare_playlist_id(&id.0) == bare_playlist_id(&target.0);
-    let Some((job, list)) = s.imports.jobs.iter().enumerate().find_map(|(at, job)| {
+    s.imports.jobs.iter().enumerate().find_map(|(at, job)| {
+        if owner.is_some() && job.owner.as_deref() != owner {
+            return None;
+        }
         let list = job
             .lists
             .iter()
             .position(|wish| wish.playlist().is_some_and(matches))?;
-        (!foreign(s, job)).then_some((at, list))
-    }) else {
+        Some((at, list))
+    })
+}
+
+/// A sidebar rename can come before the first visit to Library.
+pub(crate) fn rename_owner(
+    s: &State,
+    target: &PlaylistId,
+) -> impl Future<Output = Option<String>> + use<> {
+    let owner = s.imports.whose.clone();
+    let service = (owner.is_none() && linked(s, target, None).is_some())
+        .then(|| Service::new(s, &s.source()));
+    async move {
+        match service {
+            Some(service) => service.whose().await.ok(),
+            None => owner,
+        }
+    }
+}
+
+pub(crate) fn renamed(s: &mut State, target: &PlaylistId, name: &str, owner: &str) {
+    let Some((job, list)) = linked(s, target, Some(owner)) else {
+        return;
+    };
+    let job = &mut s.imports.jobs[job];
+    name.clone_into(&mut job.lists[list].name);
+    let id = job.id;
+    save_edit(s, id, Unkept::List(list));
+    changed(s);
+}
+
+/// A successful deletion ends this link, including any read still in flight.
+pub(crate) fn deleted(s: &mut State, target: &PlaylistId) {
+    let Some((job, list)) = linked(s, target, s.imports.whose.as_deref()) else {
         return;
     };
     let id = s.imports.jobs[job].id;
@@ -633,12 +667,18 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
     };
     menus::request(s, source, work, move |s, end| {
         if let Ok((progress, end)) = end {
-            ended(s, number, progress, end);
+            ended(s, number, makes, progress, end);
         }
     });
 }
 
-fn ended(s: &mut State, number: u64, progress: Option<Wish>, end: Result<usize, Stop>) {
+fn ended(
+    s: &mut State,
+    number: u64,
+    makes: bool,
+    progress: Option<Wish>,
+    end: Result<usize, Stop>,
+) {
     let Some(writes) = s.imports.writes.take_if(|w| w.number == number) else {
         return;
     };
@@ -648,6 +688,8 @@ fn ended(s: &mut State, number: u64, progress: Option<Wish>, end: Result<usize, 
         return;
     };
     let wish = &mut job.lists[list];
+    let first_read = matches!(does, Does::Looks { .. })
+        && wish.writing.as_ref().is_some_and(|w| w.measured.is_none());
     if let Some(progress) = progress {
         update(wish, progress);
     }
@@ -710,15 +752,17 @@ fn ended(s: &mut State, number: u64, progress: Option<Wish>, end: Result<usize, 
             let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
             let told = if quiet && whole {
                 None
-            } else if whole {
+            } else if whole && makes {
                 let list_id = target.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
+            } else if whole {
+                Some(about(s, line).done())
             } else {
                 Some(about(s, line).failed().act(s.tr("Open import"), open))
             };
-            let new = whole.then_some((name.as_str(), Some(has)));
-            crate::playlists::imported(s, target, ids.into_iter(), new, told);
+            let new = (makes || first_read).then_some(has);
+            crate::playlists::imported(s, target, ids.into_iter(), &name, new, told);
         }
     }
     if unseen {

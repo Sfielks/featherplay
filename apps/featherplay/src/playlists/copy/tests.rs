@@ -91,6 +91,30 @@ fn what_did_not_go_well_is_said() {
     assert_eq!(book.lock().unwrap().writes, 1);
 }
 
+#[test]
+fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, songs) = page(Book {
+        loses: Some(2),
+        ..Book::default()
+    });
+    rt.update(|s, _| {
+        let Songs::Whole(list) = &mut asked_mut(s).unwrap().songs else {
+            panic!("the playlist is not ready");
+        };
+        list.tracks[1] = list.tracks[0].clone();
+    });
+    let line = copied(&mut rt);
+    assert!(line.contains("No reply"), "{line}");
+    rt.click("notice-act");
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    let book = book.lock().unwrap();
+    assert_eq!(book.writes, 2);
+    let count = counted(book.made[0].2.len(), songs.len());
+    assert!(rt.state.said().unwrap().contains(&count));
+    assert!(rt.find_by_role("button", "Undo").is_err());
+}
+
 /// What can't be copied is said before, and a list that did not come whole is not copied.
 #[test]
 fn a_list_that_is_cut_or_did_not_come_is_told_before_the_copy() {
