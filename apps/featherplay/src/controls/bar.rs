@@ -647,8 +647,8 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
 /// Where the words are not on the page, its tip shows the line that is sung.
 fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let s = b.s;
-    let on = lyrics::on_page(s);
-    let name = s.tr(if on { "Hide lyrics" } else { "Show lyrics" });
+    let on = lyrics::on_page(s) || lyrics::on_side(s);
+    let name = lyrics::toggle_label(s);
     let reason;
     let can = if !s.settings.lyrics {
         reason = s.tr("Lyrics are off in Settings");

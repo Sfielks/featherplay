@@ -1859,6 +1859,10 @@ msgstr ""
 msgid "Show lyrics"
 msgstr ""
 
+#: src/lyrics.rs:593
+msgid "Show large lyrics"
+msgstr ""
+
 #: src/controls/bar.rs:654
 msgid "Lyrics are off in Settings"
 msgstr ""

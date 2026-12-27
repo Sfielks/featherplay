@@ -2337,6 +2337,10 @@ msgstr "Ocultar letras"
 msgid "Show lyrics"
 msgstr "Mostrar letras"
 
+#: src/lyrics.rs:593
+msgid "Show large lyrics"
+msgstr "Mostrar letras em tamanho grande"
+
 #: src/controls/bar.rs:654
 msgid "Lyrics are off in Settings"
 msgstr "As letras estão desativadas nas Configurações"

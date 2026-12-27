@@ -101,6 +101,11 @@ pub(crate) fn toggle(s: &mut State) {
         Match::Missing if s.page.is_stage() => {}
         Match::Looking if s.page == Page::Lyrics => s.navigate(Page::NowPlaying),
         state => {
+            // Move the side tab's words onto the page. Otherwise its hidden
+            // selection would bring them straight back when the page closes.
+            if s.page.is_stage() && super::on_side(s) {
+                s.toggle_queue();
+            }
             s.navigate(Page::Lyrics);
             if state == Match::Failed {
                 s.lyrics.panel.hold = false;

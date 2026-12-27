@@ -586,6 +586,16 @@ pub(crate) fn on_side(s: &State) -> bool {
     crate::queue::side_lyrics(s) && !immersive(s) && !s.lyrics.picker.in_side()
 }
 
+pub(crate) fn toggle_label(s: &State) -> String {
+    s.tr(if on_page(s) {
+        "Hide lyrics"
+    } else if on_side(s) {
+        "Show large lyrics"
+    } else {
+        "Show lyrics"
+    })
+}
+
 /// The desktop strip can show additions only with timed lines. The cover
 /// and the microphone's tip show only the line itself.
 fn added_visible(s: &State) -> bool {

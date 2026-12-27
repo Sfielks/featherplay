@@ -302,6 +302,44 @@ fn grounds(rt: &Runtime<State>) -> Vec<String> {
 }
 
 #[test]
+fn song_lyrics_stays_put_and_opens_the_words_in_one_press() {
+    let _scope = HeadlessScopeGuard::enter();
+    for size in [(480., 600.), (1100., 760.), (1920., 1080.)] {
+        let mut s = crate::probe::start("still-now-playing", true).unwrap();
+        s.settings.nowplaying_side_open = false;
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        let mut rt = with_lines(s, size);
+        rt.update(|s, _| preview_words(s, "original"));
+        arrive(&mut rt);
+        let button = "song-lyrics";
+        let at = |rt: &Runtime<State>| rt.presented(button).expect("Lyrics beside Back").0;
+        let first = at(&rt);
+        for full in [false, true] {
+            if full {
+                press(&mut rt, Key::Function(11));
+                rt.set_full_screen(true);
+                arrive(&mut rt);
+            }
+            for open in [true, false] {
+                rt.click(button);
+                for _ in 0..32 {
+                    rt.frame(1. / 60.);
+                    assert_eq!(at(&rt), first);
+                }
+                assert_eq!(on_page(&rt.state), open);
+                assert_eq!(line_key(&rt).is_some(), open);
+                assert_eq!(immersive(&rt.state), full);
+            }
+        }
+        rt.update(|s, _| install(s, Arc::new(Sheet::default()), true));
+        arrive(&mut rt);
+        assert!(rt.find("now-none").is_some());
+        rt.click(button);
+        assert_eq!(rt.state.page, Page::NowPlaying);
+    }
+}
+
+#[test]
 fn the_lyrics_beside_the_song_lie_on_its_colour() {
     let _scope = HeadlessScopeGuard::enter();
     for dark in [true, false] {

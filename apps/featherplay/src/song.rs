@@ -923,6 +923,39 @@ fn tools(s: &State, f: &Frame) -> El {
     row().mt(ABOVE).child(offer).child(capsule)
 }
 
+/// The cover and even the row of tools travel when the words open. Keep the
+/// switch beside Back, including when the words have the page to themselves.
+fn lyrics_button(s: &State, small: bool) -> (El, f32) {
+    let name = s.tr("Lyrics");
+    let style = tokens::Type::Button.style();
+    let glyph = (!small).then_some(Glyph::Microphone);
+    let width = controls::measured(&name, style.size, style.weight) + if small { 32. } else { 58. };
+    let on = lyrics::on_page(s);
+    let reason = if !s.settings.lyrics {
+        Some(s.tr("Lyrics are off in Settings"))
+    } else if lyrics::none(s) {
+        Some(s.tr("No lyrics for this song"))
+    } else if s.current().is_none() {
+        Some(s.tr("Play a song to see its lyrics here"))
+    } else {
+        None
+    };
+    let can = reason.as_deref().map_or(parts::Can::Yes, parts::Can::No);
+    let say = Say::new("song-lyrics", &name).can(can);
+    let base = button::pill(&s.look, say, on, glyph)
+        .size(width, 36.)
+        .radius(18.)
+        .checked(on);
+    let base = if say.live() {
+        base.help(&*lyrics::toggle_label(s))
+            .help_keys(["Ctrl L"])
+            .on_press(lyrics::toggle)
+    } else {
+        base
+    };
+    (base, width)
+}
+
 /// The way back at the left, and beside it what can be done with the words
 /// when that has no place under the title.
 fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
@@ -936,14 +969,17 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
     let back = button("song-back", &s.tr("Back"), "Esc", Glyph::Down, On::Never)
         .absolute(left, 8.)
         .on_press(State::back);
+    let (lyrics, width) = lyrics_button(s, small);
+    let lyrics = lyrics.absolute(left + 44., 8.);
+    let end = 44. + width;
     // In a room, its page is one press away.
     let room = s.rooms.view.is_some().then(|| {
         let name = crate::rooms::label(s);
         button("song-room", &name, "", Glyph::People, On::Tone)
-            .absolute(left + 40., 8.)
+            .absolute(left + end + 4., 8.)
             .on_press(crate::rooms::details)
     });
-    let lead = if room.is_some() { 76. } else { 36. };
+    let lead = end + if room.is_some() { 40. } else { 0. };
     let mut hits = vec![(left, lead)];
     let beside = (!m.below).then(|| {
         let from = left + lead + 20.;
@@ -964,6 +1000,7 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
         .h(chrome::HEIGHT)
         .window_drag()
         .child(back)
+        .child(lyrics)
         .children(room)
         .children(beside)
 }
