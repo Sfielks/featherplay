@@ -541,7 +541,7 @@ pub(crate) struct Fold<'a> {
     /// Where it comes to rest: 0 at its full width, 1 as a rail.
     pub fold: f32,
     now: At,
-    moves: bool,
+    pub(super) moves: bool,
     followers: &'a Followers<At>,
 }
 

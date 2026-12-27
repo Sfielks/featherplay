@@ -567,6 +567,14 @@ impl Header {
             (self.lead, count * (self.button + self.gap) - self.gap),
             (self.field, self.field_width),
         ];
+        // Live offsets move the controls between layouts. Keep their whole
+        // path out of the title bar's drag area until the fold ends.
+        if self.rides && fold.moves {
+            for (x, w) in &mut spans {
+                *x -= (1. - fold.fold) * TRAVEL;
+                *w += TRAVEL;
+            }
+        }
         spans.extend(self.apart.then_some((18., 36.)));
         chrome::hits(s, &spans);
         let rides = |el: El| if self.rides { fold.beside(el) } else { el };

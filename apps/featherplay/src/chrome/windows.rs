@@ -639,6 +639,39 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn folding_the_sidebar_keeps_the_moving_controls_out_of_the_drag_area() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.queue_open = false;
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        let mut rt = crate::probe::mount(s, (1100., 720.));
+        // At x=820 the title bar is free after folding and over Search after reopening.
+        for at_rest in [TitleHit::Drag, TitleHit::Client] {
+            rt.click("sidebar");
+            for _ in 0..32 {
+                rt.frame(1. / 60.);
+                let bar = rt.state.chrome.bar.borrow();
+                for key in ["search-focus", "navigation"] {
+                    let [x, _, w, _] = rt.presented(key).unwrap().0;
+                    let end = (x + w).min(bar.buttons_x as f32);
+                    for at in [x + 1., end - 1.] {
+                        assert_eq!(
+                            title_hit(&bar, at.round() as i32, 24, 4),
+                            TitleHit::Client,
+                            "{key} at {at}, bar {bar:?}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                title_hit(&rt.state.chrome.bar.borrow(), 820, 24, 4),
+                at_rest
+            );
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn caption_labels_follow_maximisation_and_system_frame_choice() {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let s = crate::probe::start("home", true).unwrap();
