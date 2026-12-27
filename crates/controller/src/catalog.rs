@@ -1,6 +1,5 @@
 //! Where pages get their data: the signed-in music API, or the recorded fixtures
-//! (`--fixtures`). `Catalog` is shared by the controller (which signs in and sets the
-//! source) and the UI thread (which reads it through `Ctx::load`).
+//! (`--fixtures`). The controller sets the source in `Catalog` and the window reads it.
 //!
 //! Every call goes out once; nothing here retries or loops.
 
