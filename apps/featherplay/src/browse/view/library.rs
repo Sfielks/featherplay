@@ -1543,7 +1543,8 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
     let counts: Vec<_> = blocks.iter().map(|b| (b.group, b.shown)).collect();
     let base = base
         .virtual_grid_cols(m.cols)
-        .virtual_overscan(0.65, 0.25)
+        // Mount the next covers early enough to arrive during a steady scroll.
+        .virtual_overscan(0.6, 0.35)
         .virtual_rows_version((
             b.generation,
             b.order.revision,

@@ -302,6 +302,34 @@ pub(crate) fn open_albums(s: &mut State, count: usize) {
 
 #[cfg(feature = "probe")]
 #[test]
+fn long_lists_mount_the_next_half_screen_of_covers() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (page, prefix) in [
+        ("still-long-playlist", "playlist-pick-"),
+        ("still-home", "card-album-"),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        if page == "still-home" {
+            open_albums(&mut s, 480);
+        }
+        let key = crate::scene::list(&s);
+        let mut rt = still(s, (2560., 1440.));
+        rt.settle_all();
+        rt.update(|_, tx| tx.scroll_to_instant(key.clone(), 0., 3000.));
+        rt.frame(0.);
+        rt.settle_all();
+        assert_eq!(rt.scroll_offset_f64(&key).unwrap().1, 3000.);
+        let [_, top, _, height] = rt.presented(&key).unwrap().0;
+        let ahead = rt.elements().into_iter().any(|e| {
+            let [_, y, _, h] = e.rect;
+            e.key.as_deref().is_some_and(|k| k.starts_with(prefix)) && y + h >= top + 1.5 * height
+        });
+        assert!(ahead, "{prefix} covers are requested too late");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn two_line_titles_keep_a_long_first_word_inside_their_column() {
     use rune::tooling::HeadlessScopeGuard;
 
