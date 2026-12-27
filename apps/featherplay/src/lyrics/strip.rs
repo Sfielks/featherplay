@@ -490,7 +490,7 @@ impl Frame {
             round: CORNER,
         };
         // The ground grows from the foot, under what is already in its place.
-        let turn = moves.turn.leaves().map(|last| {
+        let turn = moves.turn.leaves().map(|&last| {
             let to = self.tone;
             moves.followers.shape(&at, move |at, shape| {
                 let top = (h - at.tall).max(0.);

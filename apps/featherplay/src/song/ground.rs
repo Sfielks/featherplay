@@ -671,15 +671,15 @@ impl Light {
             out.reserve_exact(WIDE * HIGH * 4);
         }
         mixed.clear();
-        let turn = turn.map(|turn| (turn.way.law(Change::PAGE), turn.over([w, h])));
+        let turn = turn.map(|turn| turn.over([w, h]));
         for (i, &cell) in cells.iter().enumerate() {
             let x = (i % WIDE) as f32 / (WIDE - 1) as f32 * w;
             let y = (i / WIDE) as f32 / (HIGH - 1) as f32 * h;
             let (mut cell, mut alpha) = (cell, 1.);
             // The edge of a light is a little brighter than what it leaves.
             let up = if cell[0] < 0.5 { 0.1 } else { -0.02 };
-            if let Some((law, share)) = &turn {
-                cell = law.between(before[i], cell, share(x, y));
+            if let Some(share) = &turn {
+                cell = Change::between(before[i], cell, share(x, y));
                 mixed.push(cell);
             }
             if let Some(open) = open {

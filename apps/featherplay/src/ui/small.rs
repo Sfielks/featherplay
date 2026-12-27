@@ -176,32 +176,41 @@ impl Tone {
         look.float = laid(self.ground, look.tone);
         look
     }
+}
 
-    /// Between this one and the next, as seen this far from the cover.
-    fn towards(&self, to: &Self, way: Way, away: f32) -> Color {
-        let law = way.law(Change::PAGE);
-        let lab = |c: Color| {
-            let [l, a, b, _] = c.to_oklab();
-            [l, a, b]
-        };
-        let at = way.share(Change::PAGE, away);
-        let [l, a, b] = law.between(lab(self.ground), lab(to.ground), at);
-        Color::from_oklab_mapped([l, a, b, 1.])
+const STOPS: usize = 12;
+
+/// The light a new song spreads over. A skip can leave the middle and
+/// the rim of the window at different points in the previous change.
+#[derive(Clone, Copy)]
+pub(crate) struct Start {
+    ground: [[f32; 3]; STOPS + 1],
+    song: [f32; 2],
+}
+
+impl Start {
+    fn new(tone: &Tone) -> Self {
+        let [l, a, b, _] = tone.ground.to_oklab();
+        Self {
+            ground: [[l, a, b]; STOPS + 1],
+            song: tone.song,
+        }
+    }
+
+    fn towards(&self, to: &Tone, way: Way) -> Self {
+        let mut next = Self::new(to);
+        for (i, end) in next.ground.iter_mut().enumerate() {
+            let at = way.share(Change::PAGE, i as f32 / STOPS as f32);
+            *end = Change::between(self.ground[i], *end, at);
+        }
+        next.song = self.mixed(to, way);
+        next
     }
 
     /// The song's own hue on the way to the next one's, all of it at once.
-    fn mixed(&self, to: &Self, way: Way) -> [f32; 2] {
+    fn mixed(&self, to: &Tone, way: Way) -> [f32; 2] {
         let at = way.share(Change::PAGE, 0.5);
         std::array::from_fn(|i| self.song[i] + (to.song[i] - self.song[i]) * at)
-    }
-
-    /// What is seen in the middle of a change, for one that breaks into it.
-    pub(crate) fn halfway(&self, to: &Self, way: Way) -> Self {
-        Self {
-            ground: self.towards(to, way, 0.5),
-            song: self.mixed(to, way),
-            ..*to
-        }
     }
 
     /// The ground of a window while its colour goes over to the next one,
@@ -209,20 +218,23 @@ impl Tone {
     /// that is still growing.
     pub(crate) fn spread(
         &self,
-        to: &Self,
+        to: &Tone,
         way: Way,
         frame: Frame,
         [top, high]: [f32; 2],
         cover: [f32; 2],
         shape: Shape,
     ) -> Shape {
-        const STOPS: usize = 12;
         let [w, h] = frame.size;
         let far = cover[0].max(w - cover[0]).hypot(cover[1].max(h - cover[1]));
         let solid = if frame.glass { to.solid } else { 1. };
+        let now = self.towards(to, way);
         let stops: [(f32, Color); STOPS + 1] = std::array::from_fn(|i| {
-            let away = i as f32 / STOPS as f32;
-            (away, self.towards(to, way, away).alpha(solid))
+            let [l, a, b] = now.ground[i];
+            (
+                i as f32 / STOPS as f32,
+                Color::from_oklab_mapped([l, a, b, solid]),
+            )
         });
         shape.view_box(w, h).rounded_rect_gradient(
             [0., top, w, high],
@@ -253,7 +265,7 @@ impl Clock {
 pub(crate) struct Turn {
     tone: Option<Tone>,
     /// The colour that gives way to `tone`.
-    last: Option<Tone>,
+    last: Option<Start>,
     run: Run,
     way: Way,
 }
@@ -265,8 +277,8 @@ impl Turn {
     }
 
     /// The colour of the last song, while it is still seen.
-    pub(crate) fn leaves(&self) -> Option<Tone> {
-        self.last
+    pub(crate) fn leaves(&self) -> Option<&Start> {
+        self.last.as_ref()
     }
 
     pub(crate) fn way(&self) -> Way {
@@ -275,7 +287,7 @@ impl Turn {
 
     /// The song's own hue as it is now.
     pub(crate) fn song(&self) -> [f32; 2] {
-        match (self.last, self.tone) {
+        match (&self.last, self.tone) {
             (Some(last), Some(tone)) => last.mixed(&tone, self.way),
             (_, tone) => tone.map_or([0.; 2], |tone| tone.song),
         }
@@ -293,9 +305,9 @@ impl Turn {
         let mut dirty = false;
         if old != Some(tone) {
             dirty = true;
-            let from = match (self.last, old) {
-                (Some(last), Some(old)) => Some(last.halfway(&old, self.way)),
-                (_, old) => old,
+            let from = match (&self.last, old) {
+                (Some(last), Some(old)) => Some(last.towards(&old, self.way)),
+                (_, old) => old.as_ref().map(Start::new),
             };
             self.last = from.filter(|_| !plain);
             self.run = Run::new(if reduced { pace.whole() } else { pace }, tick.now);
@@ -457,6 +469,37 @@ mod tests {
     use super::*;
     use crate::ui::theme::contrast;
     use featherplay_store::{ColourTheme, Settings};
+
+    #[test]
+    fn skipping_again_keeps_the_colour_at_each_distance_from_the_cover() {
+        let tone = |rgb| Tone {
+            ground: Color::srgb(rgb),
+            inks: [Color::WHITE; 3],
+            song: [0.; 2],
+            solid: 1.,
+        };
+        let (a, b) = (tone(0x261e48), tone(0x2e2d01));
+        let mut turn = Turn::default();
+        let step = |turn: &mut Turn, tone, now| {
+            turn.poll(
+                (tone, Pace::default()),
+                false,
+                false,
+                Tick { now, frame: 0 },
+            );
+        };
+        step(&mut turn, a, 0.);
+        step(&mut turn, b, 0.1);
+        step(&mut turn, b, 0.2);
+        let shown = |turn: &Turn| {
+            let last = turn.leaves().unwrap();
+            last.towards(&turn.tone.unwrap(), turn.way()).ground
+        };
+        let before = shown(&turn);
+        assert_ne!(before[0], before[STOPS]);
+        step(&mut turn, a, 0.2);
+        assert_eq!(shown(&turn), before);
+    }
 
     #[test]
     fn mini_takes_the_bars_hue_on_a_monochrome_cover() {

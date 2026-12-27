@@ -60,7 +60,7 @@ impl Frame {
         };
         let over = !self.below;
         let deck_y = if over { (h - DECK).max(0.) } else { 0. };
-        let turn = moves.leaves().map(|last| {
+        let turn = moves.leaves().map(|&last| {
             let to = self.tone;
             let [x, y] = COVER.map(|v| v + cover::SIDE * 0.5);
             moves.followers.shape(&at, move |at, shape| {

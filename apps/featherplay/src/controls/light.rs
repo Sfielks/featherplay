@@ -17,13 +17,8 @@ use crate::{State, art};
 const ACROSS: usize = 128;
 const DOWN: usize = 8;
 
-/// Shuffle's wave. The light at its top is its own, in `Wave::lit`, and the way
-/// between the hues adds none.
-const WAVE: Change = Change {
-    wide: 0.9,
-    glow: 0.,
-    ..Change::BAR
-};
+/// Shuffle adds its own lift at the crest in `Wave::lit`.
+const WAVE: Change = Change { wide: 0.9 };
 
 type Field = Vec<[f32; 3]>;
 /// The bar's ground along its width, in OKLab.
@@ -123,7 +118,7 @@ impl Wave {
         let k = smooth(place - i as f32);
         let to: [f32; 2] = std::array::from_fn(|n| mix(tones[i][n], tones[i + 1][n], k));
         let lift = if dark { 0.04 } else { -0.016 };
-        let [_, x, y] = WAVE.between([0., c[1], c[2]], [0., to[0], to[1]], 0.65 * crest);
+        let [_, x, y] = Change::between([0., c[1], c[2]], [0., to[0], to[1]], 0.65 * crest);
         [c[0] + lift * crest, x, y]
     }
 }
@@ -280,12 +275,11 @@ impl Light {
         }
         match way.filter(|_| self.flows) {
             Some(way) => {
-                let law = way.law(Change::BAR);
                 let part = |u: f32| way.share(Change::BAR, away(u, places.0));
                 for x in 0..ACROSS {
                     let k = part(x as f32 / (ACROSS - 1) as f32);
                     for i in (x..ACROSS * DOWN).step_by(ACROSS) {
-                        self.shown[i] = law.between(self.from[i], self.to[i], k);
+                        self.shown[i] = Change::between(self.from[i], self.to[i], k);
                     }
                 }
                 // Each at its place along the bar, with the ground under it.

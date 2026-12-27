@@ -16,7 +16,7 @@ use crate::lyrics::MiniLines;
 use crate::lyrics::page::{Inks, Page, Place, Stage};
 use crate::ui::motion::{Followers, Motion, Swell, Trail, speed};
 use crate::ui::parts::slide::{self, Slide};
-use crate::ui::small::{Clock, RISE, Tone, Turn};
+use crate::ui::small::{Clock, RISE, Start, Turn};
 use crate::ui::times::moment;
 
 const TIME: WakeKey = WakeKey::new(u64::from_be_bytes(*b"mini-sec"));
@@ -159,7 +159,7 @@ impl Moves {
     }
 
     /// The colour of the last song, while it is still seen.
-    pub(super) fn leaves(&self) -> Option<Tone> {
+    pub(super) fn leaves(&self) -> Option<&Start> {
         self.turn.leaves()
     }
 

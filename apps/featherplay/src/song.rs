@@ -241,10 +241,10 @@ impl Song {
             let to = controls::even(bar);
             self.tone = Some(turn.zip(shown).map_or(to, |(turn, from)| {
                 let [x, y, w, h] = controls::outer(window.into());
-                let (law, at) = (turn.way.law(Change::BAR), turn.over(window));
+                let at = turn.over(window);
                 let step = w / (to.len() - 1) as f32;
                 std::array::from_fn(|i| {
-                    law.between(from[i], to[i], at(x + step * i as f32, y + h * 0.5))
+                    Change::between(from[i], to[i], at(x + step * i as f32, y + h * 0.5))
                 })
             }));
         }

@@ -88,22 +88,12 @@ pub(crate) struct Way {
 }
 
 impl Way {
-    pub(crate) fn law(self, law: Change) -> Change {
-        match self.kind {
-            Kind::Out => law,
-            // There is no edge that could glow.
-            Kind::Whole => Change { glow: 0., ..law },
-            Kind::Sound => Change { wide: SOUND, ..law },
-        }
-    }
-
     /// How much of them a place has, `away` from the cover as in `Change::at`.
     pub(crate) fn share(self, law: Change, away: f32) -> f32 {
-        let law = self.law(law);
         match self.kind {
             Kind::Out => law.at(self.at, away),
             Kind::Whole => (self.at * 1.03).min(1.),
-            Kind::Sound => evenly(law, self.at, away),
+            Kind::Sound => evenly(Change { wide: SOUND }, self.at, away),
         }
     }
 }

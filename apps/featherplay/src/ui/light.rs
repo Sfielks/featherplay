@@ -67,28 +67,16 @@ const LIGHT: Band = Band {
 
 /// How a new song's colours take over what is shown: one value from 0 to 1, at
 /// `speed::LIGHT`, and each place takes its part later the farther it is from
-/// the cover. The way between two hues never goes through grey.
+/// the cover.
 #[derive(Clone, Copy)]
 pub(crate) struct Change {
     /// How long one place takes, as a share of the whole way.
     pub wide: f32,
-    /// How much of the two colours' strength is always there.
-    pub keep: f32,
-    /// How much lighter a place is half-way.
-    pub glow: f32,
 }
 
 impl Change {
-    pub(crate) const BAR: Self = Self {
-        wide: 1.6,
-        keep: 0.9,
-        glow: 0.012,
-    };
-    pub(crate) const PAGE: Self = Self {
-        wide: 1.8,
-        keep: 0.7,
-        glow: 0.008,
-    };
+    pub(crate) const BAR: Self = Self { wide: 1.6 };
+    pub(crate) const PAGE: Self = Self { wide: 1.8 };
 
     /// Whether every place has the new colour.
     pub(crate) fn over(way: f32) -> bool {
@@ -103,32 +91,10 @@ impl Change {
         part * (2. - part)
     }
 
-    /// Between two colours in OKLab.
-    pub(crate) fn between(&self, from: [f32; 3], to: [f32; 3], at: f32) -> [f32; 3] {
-        let mix = |a: f32, b: f32| a + (b - a) * at;
-        let [l, mut a, mut b] = std::array::from_fn(|k| mix(from[k], to[k]));
-        let least = self.keep * mix(from[1].hypot(from[2]), to[1].hypot(to[2]));
-        // The straight way between two opposite hues runs through grey, where a
-        // colour has no direction to be kept strong in. It takes a small bow.
-        let (da, db) = (to[1] - from[1], to[2] - from[2]);
-        let long = da.hypot(db);
-        let strengths = from[1].hypot(from[2]) * to[1].hypot(to[2]);
-        let against = -(from[1] * to[1] + from[2] * to[2]) / strengths;
-        if against > 0. {
-            let clear = (from[2] * da - from[1] * db) / long;
-            let bow = (0.3 * least * against - clear.abs()).max(0.) * 4. * at * (1. - at);
-            let side = bow.copysign(clear) / long;
-            (a, b) = (a - db * side, b + da * side);
-        }
-        let strong = a.hypot(b);
-        let k = if 1e-5 < strong && strong < least {
-            least / strong
-        } else {
-            1.
-        };
-        let glow = self.glow * 4. * at * (1. - at);
-        let k = k * (1. + 8. * glow);
-        [l + glow, a * k, b * k]
+    /// Stay on the line between the two patches in OKLab. Opposite hues
+    /// lose colour briefly instead of turning in different directions.
+    pub(crate) fn between(from: [f32; 3], to: [f32; 3], at: f32) -> [f32; 3] {
+        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * at)
     }
 }
 
@@ -284,11 +250,41 @@ fn field(cover: Option<&Cells>, band: Band, grey: [f32; 2]) -> Cells {
 
 #[cfg(test)]
 mod tests {
-    /// Blue to orange, the pair that goes through grey when it is mixed evenly,
-    /// and two that are exactly opposite.
     #[test]
-    fn a_new_songs_colour_leaves_the_cover_and_never_turns_grey() {
-        let strong = |c: [f32; 3]| c[1].hypot(c[2]);
+    fn distant_colours_do_not_turn_aside_or_split_between_neighbours() {
+        // A small variation across the cover puts neighbouring cells on
+        // opposite sides of the complementary hue.
+        for law in [Change::BAR, Change::PAGE] {
+            for hue in [0_f32, 25., 105., 285., 340.] {
+                let (y, x) = hue.to_radians().sin_cos();
+                let from = [0.28, 0.07 * x, 0.07 * y];
+                let mut worst = 0_f32;
+                let mut jump = 0_f32;
+                for n in 0..=60 {
+                    let mut previous: Option<[f32; 2]> = None;
+                    for i in 0..SIDE {
+                        let u = i as f32 / (SIDE - 1) as f32;
+                        let offset = 0.01 * (u - 0.5);
+                        let to = [0.32, -from[1] - offset * y, -from[2] + offset * x];
+                        let at = law.at(n as f32 / 60., u);
+                        let [_, a, b] = Change::between(from, to, at);
+                        worst = worst.max((a * y - b * x).abs());
+                        if let Some([p, q]) = previous {
+                            jump = jump.max(f32::hypot(a - p, b - q));
+                        }
+                        previous = Some([a, b]);
+                    }
+                }
+                assert!(
+                    worst < 0.006 && jump < 0.009,
+                    "{hue}: off axis {worst}, jump {jump}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_songs_colour_leaves_the_cover_and_reaches_every_place() {
         let laws = [Change::BAR, Change::PAGE];
         let pairs = [
             ([0.25, -0.02, -0.09], [0.3, 0.06, 0.07]),
@@ -297,7 +293,7 @@ mod tests {
         for (law, (blue, orange)) in laws.into_iter().flat_map(|law| pairs.map(|p| (law, p))) {
             for away in [0., 1.] {
                 for (way, end) in [(0., blue), (1., orange)] {
-                    let shown = law.between(blue, orange, law.at(way, away));
+                    let shown = Change::between(blue, orange, law.at(way, away));
                     let far = (0..3).map(|i| (shown[i] - end[i]).abs());
                     assert!(far.fold(0., f32::max) < 1e-5, "{way}: {shown:?}");
                 }
@@ -306,9 +302,8 @@ mod tests {
                 let way = n as f32 / 20.;
                 let [near, far] = [0., 1.].map(|away| law.at(way, away));
                 assert!(near > far, "{way}: {near} {far}");
-                let shown = strong(law.between(blue, orange, near));
-                let least = law.keep * strong(blue).min(strong(orange));
-                assert!(shown >= least, "{way}: {shown} under {least}");
+                let [l, ..] = Change::between(blue, orange, near);
+                assert!((blue[0]..=orange[0]).contains(&l));
             }
         }
     }
