@@ -313,7 +313,8 @@ All off until you turn them on, except Match song volumes.
 - With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
-  Repeat. `Ctrl+L` shows or hides lyrics when enabled. Where the window has no
+  Repeat. Extra modifiers cancel these playback shortcuts.
+  `Ctrl+L` shows or hides lyrics when enabled. Where the window has no
   room for both, showing them closes **Up next**. `Ctrl+M` toggles the mini player.
 - `F` opens and closes the song's page. On it, `W` leaves the words alone and `T` shows
   their translation.

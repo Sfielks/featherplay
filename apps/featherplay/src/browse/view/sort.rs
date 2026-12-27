@@ -89,7 +89,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
     .gap(8.)
     .child(icon(&SORT, 18.).color(t.text))
     .on_key(|s: &mut State, e, _| {
-        if e.key == Key::Down && e.mods.alt {
+        if e.key == Key::Down && e.mods == rune::Mods::ALT {
             open(s);
             return true;
         }

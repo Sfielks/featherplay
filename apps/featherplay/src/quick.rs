@@ -751,6 +751,8 @@ mod tests {
             row.1.author_id(),
             Some(format!("quick-{revision}-1").as_str())
         );
+        press(&mut rt, Key::Enter, Mods::CTRL | Mods::SHIFT);
+        assert_eq!(rt.state.quick.input.tags[1], None);
         press(&mut rt, Key::Enter, Mods::SHIFT);
         assert_eq!(rt.state.quick.input.tags[1], Some("Plays next"));
         // Without a screen reader, what is said in a later frame replaces it.

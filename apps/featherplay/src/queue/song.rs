@@ -48,6 +48,7 @@ impl Song {
     fn space(self, s: &mut State, source: &Arc<Source>, shift: bool, tx: &mut Tx) {
         match self.row(s).filter(|_| !s.following()) {
             Some(i) => picks::pick(s, i, true, shift),
+            None if shift => {}
             None => self.press(s, source, tx),
         }
     }
@@ -257,8 +258,8 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
             .position_in_set(i + 1, count)
             .on_key_preview(move |s, event, tx| {
                 let s: &mut State = s;
-                // It picks a song, or presses one that cannot be picked. It never
-                // pauses, or falls to the window.
+                // Shift+Space extends a selection. Only plain Space can play
+                // a song that cannot be picked.
                 if matches!(&event.key, Key::Text(k) if k == " ")
                     && matches!(event.mods, Mods::NONE | Mods::SHIFT)
                 {
@@ -297,7 +298,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
                 {
                     return true;
                 }
-                if event.key == Key::Down && event.mods.alt {
+                if event.key == Key::Down && event.mods == Mods::ALT {
                     if !tx.key_repeat() && s.queue.dragging.is_none() {
                         entry.menu(s, &source);
                         crate::menus::anchor(s, tx);

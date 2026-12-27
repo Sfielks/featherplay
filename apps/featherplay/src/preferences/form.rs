@@ -448,7 +448,7 @@ impl<'a> Form<'a> {
             return value;
         }
         let value = value.on_key(move |s: &mut State, event, tx| {
-            let down = event.key == Key::Down && event.mods.alt;
+            let down = event.key == Key::Down && event.mods == rune::Mods::ALT;
             if down {
                 show(s, tx);
             }

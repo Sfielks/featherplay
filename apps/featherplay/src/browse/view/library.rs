@@ -1751,7 +1751,9 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
             match event.key {
                 // A key that is held acts once.
                 Key::Enter if tx.key_repeat() || taken => {}
-                Key::Enter if event.mods.cmd && plays => pick.activate(s, Action::Cover),
+                Key::Enter if crate::shell::primary(event) && plays => {
+                    pick.activate(s, Action::Cover)
+                }
                 // A press picks once others are picked. Enter still opens.
                 Key::Enter if event.mods.is_empty() && s.browse.shelf.picks.any() => {
                     pick.activate(s, Action::Play);

@@ -168,15 +168,24 @@ pub(crate) fn leaves(event: &KeyEvent) -> bool {
     event.key == Key::Escape || event.key == Key::Function(4) && event.mods == Mods::ALT
 }
 
+/// The primary modifier alone. A letter can carry it in the key itself.
+pub(crate) fn primary(event: &KeyEvent) -> bool {
+    (event.mods.cmd || matches!(event.key, Key::Command(_)))
+        && !event.mods.shift
+        && !extra_modifiers(event)
+}
+
 pub(crate) fn mini_shortcut(event: &KeyEvent) -> bool {
-    event.is_command('m') && !event.mods.shift && !extra_modifiers(event)
+    primary(event) && event.is_command('m')
 }
 
 fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods.cmd || event.mods.alt || event.key == Key::Escape {
         tx.instant();
     }
-    let shortcuts = event.is_command('/') || (event.mods.shift && event.is_command('?'));
+    // Shift can be part of typing '/' on some layouts.
+    let shortcuts = !extra_modifiers(event)
+        && (event.is_command('/') || (event.mods.shift && event.is_command('?')));
     if shortcuts && s.menus.shortcuts {
         if !tx.key_repeat() {
             menus::close(s);
@@ -199,16 +208,19 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if lyrics::immersive_key(s, event, tx) || crate::appearance::zoom_key(s, event, tx) {
         return true;
     }
+    let command = primary(event);
+    let find = command && event.is_command('f');
+    let search = find || command && event.is_command('k');
     if s.sidebar.open {
         if event.key == Key::Escape {
             sidebar::close(s);
             return true;
         }
-        if event.is_command('k') || event.is_command('f') {
+        if search {
             sidebar::close(s);
         }
     }
-    if !event.mods.shift && event.is_command('f') {
+    if find {
         // Either field is out from under the sheet.
         s.hide_compact_queue();
         if s.library_live() && browse::can_find(s) {
@@ -218,7 +230,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if !event.mods.shift && (event.is_command('k') || event.is_command('f')) {
+    if search {
         lyrics::exit_immersive(s);
         search::focus(s, tx);
         return true;
@@ -229,11 +241,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.text_focused() {
         return false;
     }
-    if event.is_command('z')
-        && !event.mods.shift
-        && !extra_modifiers(event)
-        && crate::messages::undo(s, tx)
-    {
+    if command && event.is_command('z') && crate::messages::undo(s, tx) {
         return true;
     }
     if shortcuts && !tx.key_repeat() {
@@ -257,7 +265,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
-    if event.is_command('b') && !extra_modifiers(event) {
+    if command && event.is_command('b') {
         if !tx.key_repeat() && !s.page.is_stage() {
             sidebar::toggle(s);
         }
@@ -270,26 +278,27 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     #[cfg(target_os = "linux")]
-    if event.is_command('q') && !extra_modifiers(event) {
+    if command && event.is_command('q') {
         if !tx.key_repeat() {
             s.quit();
         }
         return true;
     }
-    if event.is_command('l') && s.settings.lyrics {
+    if command && event.is_command('l') && s.settings.lyrics {
         if !tx.key_repeat() {
             lyrics::microphone(s);
         }
         return true;
     }
-    if let Some(player) = &s.player
+    if command
+        && let Some(player) = &s.player
         && player.current.is_some()
     {
         let action = match event.key {
             Key::Command('r') => Some(Action::SetRepeat(controls::next_repeat(player.repeat))),
             Key::Command('s') => Some(Action::SetShuffle(!player.shuffle)),
-            Key::Left if event.mods.cmd && !event.mods.alt => Some(Action::Previous),
-            Key::Right if event.mods.cmd && !event.mods.alt => Some(Action::Next),
+            Key::Left => Some(Action::Previous),
+            Key::Right => Some(Action::Next),
             _ => None,
         };
         if let Some(action) = action {
@@ -325,8 +334,8 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             s.escape();
         }
-        Key::Left if event.mods.alt => s.back(),
-        Key::Right if event.mods.alt => s.forward(),
+        Key::Left if event.mods == Mods::ALT => s.back(),
+        Key::Right if event.mods == Mods::ALT => s.forward(),
         Key::Text(k) if k.eq_ignore_ascii_case("u") && event.mods.is_empty() => {
             if !tx.key_repeat() {
                 s.toggle_queue_by(tx);

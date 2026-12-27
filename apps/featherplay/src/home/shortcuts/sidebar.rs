@@ -699,8 +699,8 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str
             };
             // Before the one above it, or before the one after the next.
             let to = match event.key {
-                Key::Up if event.mods.alt && i > 0 => i - 1,
-                Key::Down if event.mods.alt => i + 2,
+                Key::Up if event.mods == rune::Mods::ALT && i > 0 => i - 1,
+                Key::Down if event.mods == rune::Mods::ALT => i + 2,
                 _ => return false,
             };
             // Keys that are held go on with the pin that they began on.

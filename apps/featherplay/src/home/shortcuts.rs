@@ -1379,7 +1379,9 @@ fn context(s: &State, base: El, i: usize, place: &Place) -> El {
         move |s: &mut State, at, _| open(s, Some(at))
     })
     .on_key(move |s: &mut State, e, _| {
-        if e.key == Key::ContextMenu || (e.mods.shift && e.key == Key::Function(10)) {
+        if e.key == Key::ContextMenu && e.mods.is_empty()
+            || e.mods == rune::Mods::SHIFT && e.key == Key::Function(10)
+        {
             open(s, None);
             true
         } else {

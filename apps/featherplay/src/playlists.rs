@@ -817,7 +817,7 @@ pub(crate) fn retain_visible(s: &mut State) {
 
 pub(crate) fn selection_key(s: &mut State, event: &KeyEvent) -> bool {
     let clear = event.key == Key::Escape && event.mods.is_empty();
-    let all = event.is_command('a') && !event.mods.shift && !event.mods.alt;
+    let all = crate::shell::primary(event) && event.is_command('a');
     if !(clear || all) {
         return false;
     }

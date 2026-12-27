@@ -234,12 +234,7 @@ fn panel_key<T: Target>(model: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if !matches!(&event.key, Key::Text(k) if k == " ")
-        || event.mods.ctrl
-        || event.mods.alt
-        || event.mods.logo
-        || event.mods.cmd
-    {
+    if !matches!(&event.key, Key::Text(k) if k == " ") || !event.mods.is_empty() {
         return false;
     }
     if !tx.key_repeat() {
@@ -620,6 +615,12 @@ mod tests {
         rt.settle_all();
         rt.click("mini-next");
         assert_eq!(rt.presented_focus_key(), Some("mini-next"));
+        let shifted = KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: rune::Mods::SHIFT,
+        };
+        rt.key(shifted.clone());
+        rt.key_up(shifted);
         let space = KeyEvent::from(Key::Text(" ".into()));
         rt.key(space.clone());
         rt.repeat_key(space.clone());

@@ -323,15 +323,16 @@ fn key<T: Target>(s: &mut T, event: &KeyEvent, tx: &mut Tx) -> bool {
             tx.request_poll();
         }
         _ if crate::shell::leaves(event) => s.issue(Command::Dismiss),
-        Key::Enter if !event.mods.alt => {
+        Key::Enter => {
+            let how = match event.mods {
+                rune::Mods::NONE => How::Play,
+                rune::Mods::SHIFT => How::Next,
+                rune::Mods::CTRL => How::Open,
+                _ if crate::shell::primary(event) => How::Open,
+                _ => return false,
+            };
             if !tx.key_repeat() {
-                s.enter(if event.mods.shift {
-                    How::Next
-                } else if event.mods.ctrl || event.mods.cmd {
-                    How::Open
-                } else {
-                    How::Play
-                });
+                s.enter(how);
                 tx.request_poll();
             }
         }

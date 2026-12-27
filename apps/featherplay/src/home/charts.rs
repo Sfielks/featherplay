@@ -94,7 +94,7 @@ pub(super) fn picker(s: &State, width: f32) -> Option<El> {
         .gap(8.)
         .child(motion::Arrow::plain(16.).el(t.text, tab.open, s.wheel.reduced.get()))
         .on_key(move |s: &mut State, e, _| {
-            if e.key == Key::Down && e.mods.alt {
+            if e.key == Key::Down && e.mods == rune::Mods::ALT {
                 open(s);
                 return true;
             }

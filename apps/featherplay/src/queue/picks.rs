@@ -374,7 +374,7 @@ pub(super) fn key(
         if !tx.key_repeat() {
             act_there(s, id, Act::Remove, source, tx);
         }
-    } else if event.is_command('a') && !event.mods.shift && !event.mods.alt {
+    } else if crate::shell::primary(event) && event.is_command('a') {
         s.queue.picks.chosen = player.upcoming.ids().iter().copied().collect();
         s.queue.picks.pivot = None;
     } else if event.key == Key::Escape && event.mods.is_empty() && s.queue.picks.count() > 0 {

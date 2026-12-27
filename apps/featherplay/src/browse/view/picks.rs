@@ -259,7 +259,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if event.is_command('a') && !event.mods.shift && !event.mods.alt {
+    if crate::shell::primary(event) && event.is_command('a') {
         s.browse.shelf.picks.ids = ids(s).into_iter().collect();
         say_count(s, tx);
         return true;

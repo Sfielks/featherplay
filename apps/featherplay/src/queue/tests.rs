@@ -453,6 +453,18 @@ fn related_plays_the_chosen_radio_and_refreshes_for_the_new_song() {
     let rows = related::rows(&rt.state).unwrap();
     assert!(rows.iter().all(|t| t.id != seed.id));
     let chosen = rows[1].id.clone();
+    rt.update(|_, tx| tx.focus("related-1", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("related-1"));
+    let before = rt.state.queue.asked;
+    crate::probe::press(
+        &mut rt,
+        rune::KeyEvent {
+            key: rune::Key::Text(" ".into()),
+            mods: rune::Mods::SHIFT,
+        },
+    );
+    assert_eq!(rt.state.queue.asked, before);
     rt.click("queue-tab-up-next");
     assert!(rt.find("queue-scroll").is_some());
     rt.click("queue-tab-related");

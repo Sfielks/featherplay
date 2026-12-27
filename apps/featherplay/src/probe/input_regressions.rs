@@ -557,12 +557,22 @@ fn window_shortcuts_ignore_extra_modifiers_and_auto_repeat() {
         Mods::LOGO
     };
     for modifier in [Mods::ALT, Mods::SHIFT, extra] {
-        for key in ['q', 'm'] {
+        for key in ['q', 'm', 'k', 'f'] {
             let mut chord = command(key);
             chord.mods |= modifier;
             press(&mut rt, chord);
             assert!(!rt.state.quit, "quit with {modifier:?}");
             assert!(!crate::mini::is_open(&rt.state), "opened with {modifier:?}");
+            assert_ne!(rt.presented_focus_key(), Some("search"), "{modifier:?}");
+        }
+        if modifier != Mods::SHIFT {
+            for key in ['/', 'l'] {
+                let mut chord = command(key);
+                chord.mods |= modifier;
+                press(&mut rt, chord);
+                assert!(rt.find("shortcut-list").is_none());
+                assert_eq!(rt.state.page, Page::Home);
+            }
         }
     }
     rt.repeat_key(command('q'));
@@ -818,6 +828,20 @@ fn transport_keys_ignore_text_focus_and_act_once_per_press_after_escape() {
         press(&mut rt, Key::Escape);
     }
     assert!(!rt.has_focus());
+    let extra = if cfg!(target_os = "macos") {
+        Mods::CTRL
+    } else {
+        Mods::LOGO
+    };
+    let sent = actions(&mut rt, |rt| {
+        for modifier in [Mods::ALT, Mods::SHIFT, extra] {
+            for mut key in keys.clone() {
+                key.mods |= modifier;
+                press(rt, key);
+            }
+        }
+    });
+    assert!(sent.is_empty(), "{sent:?}");
     let sent = actions(&mut rt, |rt| {
         for _ in 0..2 {
             for key in &keys {
