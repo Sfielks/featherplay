@@ -165,7 +165,9 @@ Under `apps/featherplay/src/`, start with these modules.
   are gone. The window or the controller refuses the drop then (`QueueInfo::refused`), and saying so
   (`State::mention`) leaves the Undo of an earlier edit or removal. All of them tell the songs apart by the
   queue's own number for each entry (`EntryId`), never by place or recording, so two copies of a
-  song are two songs here.
+  song are two songs here. Before a row key can move or remove a song, the window
+  checks that the entry at the focused position still has that number. The header
+  acts directly on the selection.
   `queue/related.rs` keeps the answers of the last 32 songs and the requests still on their way,
   so a song is asked about once per account by itself. One that failed is asked for again on a
   later visit, when the song's sound comes through after a stall, or with Try again.
@@ -412,8 +414,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
   glass. A menu or list is in place from the start. Its background grows from the button
   or row that opened it. In a scrolling menu or sheet, Enter can take the opening
-  selection from its first frame. If a row has scrolled out of view, Enter or Space
-  reveals it first. A screen reader can still activate a row by name.
+  selection from its first frame. If a row has scrolled out of view, the first
+  key that would act on it brings it back into view with focus. For virtual rows
+  `ui/parts/menu.rs` scrolls to the slot even when the button inside it is gone,
+  then focuses the button by name. A screen reader can still activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
   and fades in. On the way out a picture stays until the blur has faded. One live value
   moves the surface and its blur together, so a view is needed only at either end.

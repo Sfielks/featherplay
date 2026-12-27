@@ -191,6 +191,16 @@ pub(super) fn play(s: &mut State, start: usize, source: Arc<Source>) {
 }
 
 #[cfg(all(test, feature = "probe"))]
+pub(super) fn fill(s: &mut State, songs: Vec<Track>) {
+    let seed = s.current().unwrap().id.clone();
+    s.queue.related.forget(&seed);
+    s.queue
+        .related
+        .recent
+        .push_back((seed, Answer::Here(songs)));
+}
+
+#[cfg(all(test, feature = "probe"))]
 mod tests {
     use super::*;
 

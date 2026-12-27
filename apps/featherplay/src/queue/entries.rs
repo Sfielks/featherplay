@@ -35,6 +35,42 @@ impl Desk {
         coming.iter().map(|t| t.id.clone()).collect()
     }
 
+    fn card() -> Self {
+        let mut d = Self::new();
+        let s = &mut d.rt.state;
+        let song = s.current().unwrap().clone();
+        assert!(s.edit_queue(QueueAction::Enqueue(vec![song; 20]), s.source()));
+        d.answered();
+        d.rt.set_viewport((720., 600.), 1.);
+        d.settle();
+        d
+    }
+
+    fn scroll_away(&mut self, list: &str, key: &str) {
+        self.rt.update(|_, tx| tx.focus(key, true));
+        self.settle();
+        assert_eq!(self.rt.presented_focus_key(), Some(key));
+        let (x, y) = self.rt.find(list).unwrap();
+        self.rt.wheel(x, y, -700.);
+        self.settle();
+        assert!(self.rt.presented(key).is_none(), "{key} still mounted");
+    }
+
+    fn reveal(&mut self, list: &str, name: &str, key: Key, mods: Mods) {
+        let asked = self.rt.state.queue.asked;
+        self.press(key.clone(), mods);
+        assert_eq!(self.rt.state.queue.asked, asked, "acted out of sight");
+        assert_eq!(self.rt.state.queue.picks.count(), 0);
+        assert_eq!(
+            self.rt.presented_focus_key(),
+            Some(name),
+            "{key:?} {mods:?}"
+        );
+        let [_, y, _, h] = self.rt.presented(name).unwrap().0;
+        let [_, top, _, high] = self.rt.presented(list).unwrap().0;
+        assert!(y >= top && y + h <= top + high, "{name} at {y}");
+    }
+
     /// Until the list is another one than this.
     fn changed(&mut self, was: &[TrackId]) {
         let ids = |s: &State| -> Vec<_> {
@@ -125,6 +161,125 @@ fn a_copy_does_not_take_over_the_pick_of_the_one_that_was_removed() {
     d.changed(&was);
     assert_eq!(d.ids(), was[1..]);
     assert!(d.picked().is_empty(), "the copy is picked now");
+}
+
+#[test]
+fn removal_keys_reveal_an_unmounted_song_before_removing_it() {
+    let mut d = Desk::card();
+    for key in [Key::Delete, Key::Backspace] {
+        let old = d.ids();
+        d.scroll_away("queue-scroll", "upcoming-0");
+        d.reveal("queue-scroll", "upcoming-0", key.clone(), Mods::NONE);
+        d.press(key, Mods::NONE);
+        d.changed(&old);
+        assert_eq!(d.ids(), old[1..]);
+        assert_eq!(d.rt.presented_focus_key(), Some("upcoming-0"));
+    }
+}
+
+#[test]
+fn enter_and_space_reveal_an_unmounted_song_before_acting() {
+    let mut d = Desk::card();
+    let old = d.ids();
+    for key in [Key::Text(" ".into()), Key::Enter] {
+        d.scroll_away("queue-scroll", "upcoming-0");
+        d.reveal("queue-scroll", "upcoming-0", key.clone(), Mods::NONE);
+        d.press(key.clone(), Mods::NONE);
+        if key == Key::Enter {
+            d.changed(&old);
+            assert_eq!(d.rt.state.current().unwrap().id, old[0]);
+        } else {
+            assert_eq!(d.picked(), [0]);
+            d.press(Key::Escape, Mods::NONE);
+        }
+    }
+}
+
+#[test]
+fn the_menu_and_selection_keys_also_reveal_the_song_first() {
+    let mut d = Desk::card();
+    for (key, mods) in [
+        (Key::ContextMenu, Mods::NONE),
+        (Key::Function(10), Mods::SHIFT),
+        (Key::Down, Mods::ALT),
+        (Key::Down, Mods::SHIFT),
+        (Key::Command('a'), CTRL),
+        (Key::Text(" ".into()), Mods::SHIFT),
+    ] {
+        d.scroll_away("queue-scroll", "upcoming-0");
+        d.reveal("queue-scroll", "upcoming-0", key.clone(), mods);
+        assert!(d.rt.find("actions-panel").is_none());
+        let before = d.ids();
+        d.press(key.clone(), mods);
+        match key {
+            Key::ContextMenu | Key::Function(_) => {
+                assert!(d.rt.find("actions-panel").is_some());
+                d.press(Key::Escape, Mods::NONE);
+            }
+            Key::Down if mods.alt => {
+                d.changed(&before);
+                assert_eq!(d.ids()[1], before[0]);
+            }
+            _ => {
+                let count = match key {
+                    Key::Down => 2,
+                    Key::Text(_) => 1,
+                    _ => d.ids().len(),
+                };
+                assert_eq!(d.rt.state.queue.picks.count(), count);
+                d.press(Key::Escape, Mods::NONE);
+            }
+        }
+    }
+}
+
+#[test]
+fn modified_clicks_still_pick_individual_songs_and_ranges() {
+    let mut d = Desk::card();
+    let ctrl = Mods {
+        cmd: true,
+        ..Mods::CTRL
+    };
+    for (mods, row) in [(ctrl, 0), (ctrl, 2), (Mods::SHIFT, 3)] {
+        d.rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+        d.rt.click(&format!("upcoming-{row}"));
+        d.rt.physical_input(rune::PhysicalInput::Modifiers(Mods::NONE));
+        d.settle();
+        if row == 2 {
+            assert_eq!(d.picked(), [0, 2]);
+        }
+    }
+    assert_eq!(d.picked(), [2, 3]);
+}
+
+#[test]
+fn earlier_and_related_reveal_an_unmounted_song_before_playing() {
+    let mut d = Desk::card();
+    let s = &mut d.rt.state;
+    let song = s.player.as_ref().unwrap().upcoming[0].clone();
+    for _ in 0..30 {
+        s.queue.previous.started(song.clone());
+    }
+    s.queue.previous.expanded = true;
+    let first = format!("replay-{}-0", s.queue.previous.revision);
+    d.settle();
+    d.rt.update(|_, tx| tx.scroll_to_instant("queue-scroll", 0., 0.));
+    d.settle();
+    d.scroll_away("queue-scroll", &first);
+    d.reveal("queue-scroll", &first, Key::Enter, Mods::NONE);
+    let asked = d.rt.state.queue.asked;
+    d.press(Key::Enter, Mods::NONE);
+    assert!(d.rt.state.queue.asked > asked);
+    d.answered();
+    super::related::fill(&mut d.rt.state, vec![song; 40]);
+    d.rt.click("queue-tab-related");
+    d.settle();
+    d.scroll_away("related-scroll", "related-0");
+    let space = Key::Text(" ".into());
+    d.reveal("related-scroll", "related-0", space.clone(), Mods::NONE);
+    let asked = d.rt.state.queue.asked;
+    d.press(space, Mods::NONE);
+    assert!(d.rt.state.queue.asked > asked);
 }
 
 #[test]

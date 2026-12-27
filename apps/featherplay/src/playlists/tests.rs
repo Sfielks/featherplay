@@ -625,6 +625,14 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.settle_all();
     assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
     assert!(rt.presented(&first).unwrap().0[1] >= top);
+    rt.wheel(x, y, -1500.);
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.presented(&first).is_none());
+    crate::probe::press(&mut rt, Key::Enter);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
+    assert!(rt.presented(&first).unwrap().0[1] >= top);
 
     // It is as high as its rows, up to its most.
     let panel = |rt: &rune::Runtime<State>| rt.presented("actions-panel").unwrap().0;

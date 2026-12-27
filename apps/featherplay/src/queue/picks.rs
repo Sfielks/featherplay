@@ -13,6 +13,7 @@ use featherplay_core::{tr, trn};
 use rune::{El, Key, KeyEvent, Mods, Tx, el, row};
 
 use super::panel::HEAD;
+use super::song::Song;
 use crate::State;
 use crate::messages::{self, Message};
 use crate::ui::parts::button::{On, Spot, round};
@@ -338,53 +339,77 @@ pub(super) fn drop(s: &mut State, at: usize, source: &Arc<Source>) -> bool {
     sent
 }
 
-/// What a row of the coming songs does with a key, or the head for the picked.
+/// The same commands work on one row and on the selection in the header.
+/// Only row commands first have to bring their song into view.
 pub(super) fn key(
     s: &mut State,
-    id: Option<EntryId>,
+    row: Option<(usize, EntryId)>,
     source: &Arc<Source>,
     event: &KeyEvent,
     tx: &mut Tx,
 ) -> bool {
-    let shift = event.mods == Mods::SHIFT;
+    enum Command {
+        Edit(Act),
+        Extend(usize, EntryId),
+        All,
+    }
+    if s.player.is_none() || s.following() {
+        return false;
+    }
     let up = event.key == Key::Up;
     let step = up || event.key == Key::Down;
-    let Some(player) = s.player.as_ref().filter(|_| !s.following()) else {
-        return false;
-    };
-    if step && event.mods == Mods::ALT {
-        let what = if up { Act::Up } else { Act::Down };
-        act_there(s, id, what, source, tx);
-    } else if step && shift {
-        let ids = player.upcoming.ids();
-        let Some((id, i)) = id.and_then(|id| Some((id, player.upcoming.row(id)?))) else {
-            return id.is_some();
-        };
-        let to = if up { i.saturating_sub(1) } else { i + 1 };
-        if to < ids.len() {
-            if s.queue.picks.count() == 0 {
-                s.queue.picks.pivot = Some(id);
-            }
-            pick(s, to, false, true);
-            s.wheel.stop();
-            tx.scroll_into_view(format!("queue-slot-{to}"));
-            tx.focus(format!("{ROW_KEY}{to}"), true);
-        }
+    let command = if step && event.mods == Mods::ALT {
+        Command::Edit(if up { Act::Up } else { Act::Down })
+    } else if step
+        && event.mods == Mods::SHIFT
+        && let Some((i, id)) = row
+    {
+        Command::Extend(if up { i.saturating_sub(1) } else { i + 1 }, id)
     } else if matches!(event.key, Key::Delete | Key::Backspace) && event.mods.is_empty() {
-        if !tx.key_repeat() {
-            act_there(s, id, Act::Remove, source, tx);
+        if tx.key_repeat() {
+            return true;
         }
+        Command::Edit(Act::Remove)
     } else if crate::shell::primary(event) && event.is_command('a') {
-        s.queue.picks.chosen = player.upcoming.ids().iter().copied().collect();
-        s.queue.picks.pivot = None;
+        Command::All
     } else if event.key == Key::Escape && event.mods.is_empty() && s.queue.picks.count() > 0 {
-        // Before anything else that has picks.
-        if id.is_none() {
+        if row.is_none() {
             back_to_row(s, tx);
         }
         s.queue.picks.clear();
+        return true;
     } else {
         return false;
+    };
+    let source = source.clone();
+    let run = move |s: &mut State, tx: &mut Tx| {
+        let Some(player) = &s.player else { return };
+        match command {
+            Command::Edit(act) => {
+                act_there(s, row.map(|(_, id)| id), act, &source, tx);
+            }
+            Command::Extend(to, id) => {
+                if to >= player.upcoming.len() {
+                    return;
+                }
+                if s.queue.picks.count() == 0 {
+                    s.queue.picks.pivot = Some(id);
+                }
+                pick(s, to, false, true);
+                s.wheel.stop();
+                tx.scroll_into_view(super::panel::upcoming_slot(to));
+                tx.focus(format!("{ROW_KEY}{to}"), true);
+            }
+            Command::All => {
+                s.queue.picks.chosen = player.upcoming.ids().iter().copied().collect();
+                s.queue.picks.pivot = None;
+            }
+        }
+    };
+    if let Some((i, id)) = row {
+        Song::Upcoming(i, id).key(tx, run);
+    } else {
+        run(s, tx);
     }
     true
 }

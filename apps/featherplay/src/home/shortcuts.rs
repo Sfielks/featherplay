@@ -2347,6 +2347,48 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn the_drawer_reveals_an_unmounted_pin_before_opening_it() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        s.settings.sidebar_short = true;
+        change_all(&mut s, (1..=60).map(album).collect(), Command::Pin, None);
+        let mut rt = crate::browse::tests::still(s, (720., 600.));
+        rt.click("sidebar");
+        rt.frame(0.5);
+        rt.settle_all();
+        let first = sidebar_key(&rt.state, SHORT, 0);
+        rt.update(|_, tx| tx.focus(&first, true));
+        rt.frame(0.);
+        let (x, y) = rt.find(&first).unwrap();
+        for (key, mods) in [
+            (Key::Down, rune::Mods::ALT),
+            (Key::ContextMenu, rune::Mods::NONE),
+        ] {
+            rt.wheel(x, y, -1500.);
+            rt.frame(0.);
+            rt.settle_all();
+            assert!(rt.presented(&first).is_none());
+            crate::browse::tests::type_key(&mut rt, key, mods);
+            rt.settle_all();
+            assert_eq!(sidebar_key(&rt.state, SHORT, 0), first);
+            assert!(rt.state.home.shortcuts.sidebar_menu.is_none());
+            assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
+        }
+        rt.wheel(x, y, -1500.);
+        rt.frame(0.);
+        rt.settle_all();
+        assert!(rt.presented(&first).is_none());
+        crate::probe::press(&mut rt, Key::Enter);
+        rt.settle_all();
+        assert_eq!(rt.state.page, Page::Home);
+        assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
+        assert!(rt.presented(&first).is_some());
+        crate::probe::press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.page, Page::List);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn a_short_window_keeps_recent_visits_below_the_pins() {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("home", true).unwrap();

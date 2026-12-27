@@ -522,9 +522,16 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                     },
                     move |s: &State, row| match nth(row) {
                         Some(i) => {
-                            let row = gliding_item(s, slot, i, &drawn, "sidebar-item");
+                            let row = gliding_item(
+                                s,
+                                slot,
+                                i,
+                                &drawn,
+                                "sidebar-item",
+                                drawer.then_some(&scope),
+                            );
                             if drawer {
-                                menu::virtual_row(row, &scope)
+                                menu::virtual_row(row, &scope, None)
                             } else {
                                 row
                             }
@@ -560,7 +567,14 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
             if i == pins && pins > 0 {
                 rows = rows.child(el().h(GAP));
             }
-            rows = rows.child(gliding_item(s, SHORT, i, &drawn, &sidebar_key(s, slot, i)));
+            rows = rows.child(gliding_item(
+                s,
+                SHORT,
+                i,
+                &drawn,
+                &sidebar_key(s, slot, i),
+                None,
+            ));
         }
         list = list.child(with_line(rows));
         if sc.sidebar_rows[slot].is_empty() && !sc.loading {
@@ -616,16 +630,30 @@ fn now(s: &State, place: &Place) -> Now {
 }
 
 /// A row on the way to its place in the list.
-fn gliding_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str) -> El {
+fn gliding_item(
+    s: &State,
+    list: usize,
+    i: usize,
+    drawn: &SidebarRows,
+    key: &str,
+    drawer: Option<&str>,
+) -> El {
     let sc = &s.home.shortcuts;
-    let item = sidebar_item(s, list, i, drawn, key);
+    let item = sidebar_item(s, list, i, drawn, key, drawer);
     let Some((entry, _)) = sc.sidebar_entry(list, i) else {
         return item;
     };
     sc.glide.on(&entry.id, item)
 }
 
-fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str) -> El {
+fn sidebar_item(
+    s: &State,
+    list: usize,
+    i: usize,
+    drawn: &SidebarRows,
+    key: &str,
+    drawer: Option<&str>,
+) -> El {
     let Some((entry, pin)) = s.home.shortcuts.sidebar_entry(list, i) else {
         return el();
     };
@@ -689,11 +717,21 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str
             }
         });
     if same_login(s, &source) {
-        item = drops::on_row(s, item, list, entry, menu);
+        item = drops::on_row(s, item, list, entry, menu.clone());
     }
-    if pin {
+    if pin || drawer.is_some() {
+        let drawer = drawer.map(str::to_owned);
         // The pins take another order with Alt and the arrows.
         item = item.on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+            if let Some(scope) = &drawer
+                && menu::menu_key(event)
+            {
+                if !tx.key_repeat() {
+                    let menu = menu.clone();
+                    menu::focused(tx, scope, None, move |s, tx, at| menu(s, at, tx));
+                }
+                return true;
+            }
             let Some((i, entry, true)) = sidebar_row(s, &place) else {
                 return false;
             };
@@ -705,13 +743,21 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &SidebarRows, key: &str
             };
             // Keys that are held go on with the pin that they began on.
             let (entry, key) = (entry.clone(), row_key(list, entry));
-            let sc = &mut s.home.shortcuts;
-            let can = to <= sc.sidebar_pins[list];
-            let mine = !tx.key_repeat() || sc.sidebar_moves.as_ref() == Some(&key);
-            sc.sidebar_moves = mine.then(|| key.clone());
-            if mine && can && same_login(s, &source) {
-                drops::pin_to(s, entry, list, to);
-                tx.focus(key, true);
+            let source = source.clone();
+            let reorder = move |s: &mut State, tx: &mut Tx| {
+                let sc = &mut s.home.shortcuts;
+                let can = to <= sc.sidebar_pins[list];
+                let mine = !tx.key_repeat() || sc.sidebar_moves.as_ref() == Some(&key);
+                sc.sidebar_moves = mine.then(|| key.clone());
+                if mine && can && same_login(s, &source) {
+                    drops::pin_to(s, entry, list, to);
+                    tx.focus(key, true);
+                }
+            };
+            if let Some(scope) = &drawer {
+                menu::focused(tx, scope, None, move |s, tx, _| reorder(s, tx));
+            } else {
+                reorder(s, tx);
             }
             true
         });

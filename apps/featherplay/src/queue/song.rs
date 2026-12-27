@@ -12,7 +12,7 @@ use featherplay_core::text::plain;
 use featherplay_core::trn;
 use rune::{Align, Color, El, Key, Mods, Tx, col, el, row};
 
-use super::panel::{CURRENT, ROW};
+use super::panel::{self, CURRENT, ROW};
 use super::picks::Act;
 use super::{Edit, picks, related, room, travel};
 use crate::State;
@@ -45,6 +45,32 @@ pub(crate) enum Song {
 }
 
 impl Song {
+    fn slot(self) -> (&'static str, String) {
+        match self {
+            Self::Previous(i, _) => (travel::UP_NEXT, panel::previous_slot(i)),
+            Self::Upcoming(i, _) => (travel::UP_NEXT, panel::upcoming_slot(i)),
+            Self::Related(i, r) => (travel::RELATED, panel::related_slot(i, r)),
+            Self::Current(_) => unreachable!("the current song is outside the virtual rows"),
+        }
+    }
+
+    pub(super) fn in_list(self, row: El) -> El {
+        let (scope, slot) = self.slot();
+        crate::ui::parts::menu::virtual_row(row, scope, Some(slot))
+    }
+
+    pub(super) fn key(self, tx: &mut Tx, act: impl FnOnce(&mut State, &mut Tx) + 'static) {
+        let (scope, slot) = self.slot();
+        crate::ui::parts::menu::focused(tx, scope, Some(slot), move |s, tx, _| {
+            if let Self::Upcoming(i, id) = self
+                && s.player.as_ref().and_then(|p| p.upcoming.ids().get(i)) != Some(&id)
+            {
+                return;
+            }
+            act(s, tx);
+        });
+    }
+
     fn space(self, s: &mut State, source: &Arc<Source>, shift: bool, tx: &mut Tx) {
         match self.row(s).filter(|_| !s.following()) {
             Some(i) => picks::pick(s, i, true, shift),
@@ -249,8 +275,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
                 play = play.border(1., edge);
             }
         }
-        // Rune dispatches Menu and Shift+F10 through on_secondary_press, and
-        // Enter is the press.
+        // Enter goes through on_press.
         let source = source.clone();
         let (i, count) = entry.place(s);
         play = play
@@ -267,41 +292,23 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
                         return true;
                     }
                     let shift = event.mods.shift;
-                    if super::panel::card(s) {
-                        let scope = if matches!(entry, Song::Related(..)) {
-                            travel::RELATED
-                        } else {
-                            travel::UP_NEXT
-                        };
-                        let source = source.clone();
-                        let Some(name) = tx.focused().map(str::to_owned) else {
-                            return true;
-                        };
-                        crate::ui::parts::menu::when_visible(
-                            tx,
-                            scope.into(),
-                            name,
-                            false,
-                            move |s, tx| {
-                                if let Some(s) = s.cast::<State>() {
-                                    entry.space(s, &source, shift, tx);
-                                }
-                            },
-                        );
-                    } else {
-                        entry.space(s, &source, shift, tx);
-                    }
+                    let source = source.clone();
+                    entry.key(tx, move |s, tx| entry.space(s, &source, shift, tx));
                     return true;
                 }
-                if let Song::Upcoming(_, id) = entry
-                    && picks::key(s, Some(id), &source, event, tx)
+                if let Song::Upcoming(i, id) = entry
+                    && picks::key(s, Some((i, id)), &source, event, tx)
                 {
                     return true;
                 }
-                if event.key == Key::Down && event.mods == Mods::ALT {
+                if event.key == Key::Down && event.mods == Mods::ALT || parts::menu::menu_key(event)
+                {
                     if !tx.key_repeat() && s.queue.dragging.is_none() {
-                        entry.menu(s, &source);
-                        crate::menus::anchor(s, tx);
+                        let source = source.clone();
+                        entry.key(tx, move |s, tx| {
+                            entry.menu(s, &source);
+                            crate::menus::anchor(s, tx);
+                        });
                     }
                     return true;
                 }

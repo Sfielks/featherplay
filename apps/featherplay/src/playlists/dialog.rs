@@ -363,6 +363,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                             menu::virtual_row(
                                 destination_row(s, revision, i),
                                 "playlist-destinations",
+                                None,
                             )
                         },
                     )

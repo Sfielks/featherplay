@@ -96,7 +96,7 @@ pub(crate) fn card(s: &State) -> bool {
 
 pub(crate) fn in_list(s: &State, list: &str, row: El) -> El {
     if card(s) {
-        crate::ui::parts::menu::virtual_row(row, list)
+        crate::ui::parts::menu::virtual_row(row, list, None)
     } else {
         row
     }
@@ -149,8 +149,8 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
             .virtual_rows(
                 coming,
                 ROW,
-                |_: &State, i| format!("queue-slot-{i}").into(),
-                move |s: &State, i| in_list(s, travel::UP_NEXT, upcoming(s, i, &source)),
+                |_: &State, i| upcoming_slot(i).into(),
+                move |s: &State, i| upcoming(s, i, &source),
             )
             // Queue rows also mount their menus and drag targets. Keep
             // about a fifth of a viewport ready on either side while moving.
@@ -300,12 +300,12 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
         .virtual_rows(
             tracks.len(),
             ROW,
-            move |_: &State, i| format!("related-slot-{revision}-{i}").into(),
+            move |_: &State, i| related_slot(i, revision).into(),
             move |s: &State, i| {
                 let entry = Song::Related(i, revision);
-                entry.track(s).map_or_else(el, |track| {
-                    in_list(s, travel::RELATED, song(s, entry, track, &source))
-                })
+                entry
+                    .track(s)
+                    .map_or_else(el, |track| entry.in_list(song(s, entry, track, &source)))
             },
         )
         .virtual_rows_version((revision, card(s)));
@@ -551,12 +551,12 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
                 .virtual_rows(
                     count,
                     ROW,
-                    |_: &State, i| format!("previous-slot-{i}").into(),
+                    |_: &State, i| previous_slot(i).into(),
                     move |s: &State, i| {
                         let entry = Song::Previous(i, revision);
-                        entry.track(s).map_or_else(el, |track| {
-                            in_list(s, travel::UP_NEXT, song(s, entry, track, &source))
-                        })
+                        entry
+                            .track(s)
+                            .map_or_else(el, |track| entry.in_list(song(s, entry, track, &source)))
                     },
                 )
                 .virtual_rows_version((revision, card(s))),
@@ -625,6 +625,18 @@ pub(super) fn why(queue: &QueueInfo, i: usize) -> Why {
     }
 }
 
+pub(super) fn upcoming_slot(i: usize) -> String {
+    format!("queue-slot-{i}")
+}
+
+pub(super) fn previous_slot(i: usize) -> String {
+    format!("previous-slot-{i}")
+}
+
+pub(super) fn related_slot(i: usize, revision: u64) -> String {
+    format!("related-slot-{revision}-{i}")
+}
+
 fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     let Some(player) = &s.player else { return el() };
     let Some(track) = player.upcoming.get(i) else {
@@ -669,11 +681,12 @@ fn upcoming(s: &State, i: usize, source: &Arc<Source>) -> El {
     } else {
         making.ride(i, slot(row))
     };
-    col()
+    let row = col()
         .w_full()
         .paint_order(i16::from(making.landing(i)))
         .child(slot)
-        .children(making.gone(s, i))
+        .children(making.gone(s, i));
+    Song::Upcoming(i, id).in_list(row)
 }
 
 /// The rows under the name of a part of the list.

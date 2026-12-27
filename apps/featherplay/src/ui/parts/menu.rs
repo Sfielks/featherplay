@@ -66,17 +66,28 @@ pub(crate) fn scrolling(mut panel: El) -> El {
     panel.child(guarded(list).on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx)))
 }
 
-/// A row acts once it has been drawn in view: focus can move and rebuild the
-/// view before the scroll it requested has been drawn. Rune looks up what was
-/// drawn by the place in the tree, which is another element's when the page
-/// changed earlier in this turn. The list then isn't drawn where it is laid
-/// out, and the layout decides.
 pub(crate) fn when_visible(
     tx: &mut rune::Tx,
     scope: String,
     name: String,
     opening: bool,
     press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx) + 'static,
+) {
+    guard(tx, scope, name, None, opening, move |s, tx, _| press(s, tx));
+}
+
+/// A row acts once it has been drawn in view: focus can move and rebuild the
+/// view before the scroll it requested has been drawn. Rune looks up what was
+/// drawn by the place in the tree, which is another element's when the page
+/// changed earlier in this turn. The list then isn't drawn where it is laid
+/// out, and the layout decides.
+fn guard(
+    tx: &mut rune::Tx,
+    scope: String,
+    name: String,
+    slot: Option<String>,
+    opening: bool,
+    press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx, Option<[f32; 4]>) + 'static,
 ) {
     type Rect = [f32; 4];
     // The list and the row as laid out, and the list as drawn.
@@ -113,9 +124,14 @@ pub(crate) fn when_visible(
             _ => false,
         };
         if visible {
-            press(s, tx);
+            press(s, tx, places.1);
         } else {
-            tx.scroll_center_in_instant(scope, name);
+            // A virtual row can be gone while its button still has the focus.
+            // Only the slot belongs to the list's index of unmounted rows.
+            tx.scroll_center_in_instant(&scope, slot.as_ref().unwrap_or(&name));
+            if slot.is_some() {
+                tx.focus_when_shown_in(scope, name, true);
+            }
             tx.live_only();
         }
     });
@@ -133,7 +149,7 @@ pub(crate) fn guarded(mut list: El) -> El {
             return;
         };
         commands.push((name.clone(), press.clone()));
-        item.handlers.on_press = Some(checked(&key, Some((name, opening.clone())), press));
+        item.handlers.on_press = Some(checked(&key, Some((name, opening.clone())), None, press));
         let row = std::mem::replace(item, el()).a11y_actions(&[Action::Focus, Action::Click]);
         let list = key.clone();
         let initial = opening.clone();
@@ -184,11 +200,42 @@ pub(crate) fn guarded(mut list: El) -> El {
 
 /// Virtual rows are built after the list. Rune gives each its final key
 /// when it mounts it, so use the key that received the press.
-pub(crate) fn virtual_row(mut row: El, scope: &str) -> El {
+pub(crate) fn virtual_row(mut row: El, scope: &str, slot: Option<String>) -> El {
     buttons(&mut row, &mut |item, press| {
-        item.handlers.on_press = Some(checked(scope, None, press));
+        item.handlers.on_press = Some(checked(scope, None, slot.clone(), press));
     });
     row
+}
+
+/// Rune's secondary press needs a mounted target. Handle the same keys in
+/// preview so that a virtual row can come back before opening its menu.
+pub(crate) fn menu_key(event: &rune::KeyEvent) -> bool {
+    matches!(event.mods, rune::Mods::NONE | rune::Mods::SHIFT)
+        && (event.key == rune::Key::ContextMenu
+            || event.mods.shift && event.key == rune::Key::Function(10))
+}
+
+/// A keyboard command on the focused row. The menu opens just below it.
+pub(crate) fn focused(
+    tx: &mut rune::Tx,
+    scope: &str,
+    slot: Option<String>,
+    press: impl FnOnce(&mut State, &mut rune::Tx, rune::PointerPress) + 'static,
+) {
+    if let Some(name) = tx.focused().map(str::to_owned) {
+        guard(
+            tx,
+            scope.to_owned(),
+            name,
+            slot,
+            false,
+            move |s, tx, rect| {
+                if let (Some(s), Some([x, y, _, h])) = (s.cast::<State>(), rect) {
+                    press(s, tx, rune::PointerPress { x, y: y + h });
+                }
+            },
+        );
+    }
 }
 
 /// Include nested buttons, such as the pictures in the lyrics menu.
@@ -204,6 +251,7 @@ fn buttons(item: &mut El, visit: &mut impl FnMut(&mut El, rune::el::PressFn)) {
 fn checked(
     scope: &str,
     fixed: Option<(String, Rc<Cell<bool>>)>,
+    slot: Option<String>,
     press: rune::el::PressFn,
 ) -> rune::el::PressFn {
     let scope = scope.to_owned();
@@ -211,6 +259,7 @@ fn checked(
         if !tx.by_keys() {
             return press(s, tx);
         }
+        let press = press.clone();
         let (name, first) = match &fixed {
             Some((name, opening)) => (name.clone(), opening.get()),
             None => match tx.focused() {
@@ -218,10 +267,14 @@ fn checked(
                 None => return,
             },
         };
-        let press = press.clone();
-        when_visible(tx, scope.clone(), name, first, move |s, tx| {
-            press(s.into_inner(), tx)
-        });
+        guard(
+            tx,
+            scope.clone(),
+            name,
+            slot.clone(),
+            first,
+            move |s, tx, _| press(s.into_inner(), tx),
+        );
     })
 }
 
