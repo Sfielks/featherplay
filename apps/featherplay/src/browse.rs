@@ -383,10 +383,11 @@ impl Browse {
     }
 }
 
-/// Store the route only. Even a reused page gets a new generation and source
-/// handle, so going Back cannot revive a stale handler or row selection.
+/// Even a reused page gets a new generation and source handle, so going
+/// Back cannot revive a stale handler or row selection.
 pub(crate) struct Visit {
     pub page: Page,
+    visit: u64,
     route: Option<Request>,
     explore: Option<crate::home::Tab>,
     pub(crate) stats: Option<crate::stats::Position>,
@@ -407,6 +408,7 @@ impl Visit {
     pub fn capture(s: &State) -> Self {
         Self {
             page: s.page,
+            visit: s.browse.visit,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
             stats: (s.page == Page::Stats).then(|| s.stats.position()),
@@ -438,7 +440,7 @@ impl Visit {
             .flight
             .take()
             .and_then(|flight| flight.restore(&self, bar_top));
-        b.ahead.revisiting = true;
+        b.ahead.revisiting = matches!(self.page, Page::List | Page::Search).then_some(self.visit);
         b.came = self.shelf;
         match self.route {
             Some(Request::List(detail)) => b.detail = Some(detail),
@@ -462,7 +464,7 @@ pub(crate) fn reset(s: &mut State) {
 pub(crate) fn enter(s: &mut State, page: Page) {
     let b = &mut s.browse;
     b.covers.visit();
-    b.search_tabs.clear();
+    b.leave_search(&s.transport.catalog);
     b.kept.clear();
     b.order = Order::default();
     if let Some(left) = b
@@ -720,6 +722,7 @@ fn select_filter(s: &mut State, filter: SearchFilter) {
         return;
     }
     let previous = std::mem::replace(current, filter);
+    b.ahead.filter = Some(filter);
     b.shelf.coming.turn(view::search_side(previous, filter));
     if let Some(source) = b.writes(&s.transport.catalog) {
         if b.error.is_none() && (b.content.top.is_some() || !b.content.groups.is_empty()) {
@@ -1036,11 +1039,19 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         b.finish_visit();
     }
     let request = b.request(page);
+    let search = match &request {
+        Some(Request::Search(_, filter)) if reuse => b.take_search(*filter),
+        _ => None,
+    };
     let (shown, read) = b.ahead.enter(request.as_ref().filter(|_| reuse));
     let Some(request) = request else {
         return;
     };
-    b.asked = Some(b.ahead.asked().unwrap_or_else(Instant::now));
+    let (asked, shown) = match search {
+        Some((at, data)) => (at, Some(data)),
+        None => (b.ahead.asked().unwrap_or_else(Instant::now), shown),
+    };
+    b.asked = Some(asked);
     let generation = b.generation;
     // The playlist editor uses Arc identity to scope row selections to this read.
     let source = Arc::new((*origin).clone());
@@ -1050,7 +1061,9 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
-        note_page(s);
+        if page == Page::List {
+            note_page(s);
+        }
         return;
     }
     if matches!(request, Request::Library(Tab::All)) {

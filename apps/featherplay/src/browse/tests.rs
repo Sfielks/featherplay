@@ -1343,6 +1343,55 @@ fn the_top_result_opens_by_name() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn back_keeps_the_search_answer_and_its_top_result() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let results = [480., 1280.].map(|width| {
+        [SearchFilter::All, SearchFilter::Albums].map(|filter| {
+            let mut s = crate::probe::start("search", true).unwrap();
+            select_filter(&mut s, filter);
+            crate::probe::wait(&mut s, perf_ready).unwrap();
+            // A second fixture read would undo this order.
+            turned(&mut s);
+            let ids = |s: &State| {
+                let mut ids = Vec::new();
+                for group in &s.browse.content.groups {
+                    if let Rows::Cards(items) = &group.rows {
+                        ids.extend(items.iter().map(|item| data::card_id(item).to_owned()));
+                    }
+                }
+                ids
+            };
+            let before = ids(&s);
+            assert!(!before.is_empty());
+            let mut rt = still(s, (width, 600.));
+            rt.frame(0.1);
+            let y = rt.presented("search-albums").unwrap().0[1];
+            assert!(rt.find("search-open").is_some());
+            rt.click("search-open");
+            rt.frame(0.);
+            assert_eq!(rt.state.page, Page::List);
+            let mut requested = false;
+            rt.update(|s, _| {
+                s.back();
+                requested = s.browse.loading();
+            });
+            wait_for(&mut rt, "search", |rt| !rt.state.browse.loading());
+            for _ in 0..6 {
+                rt.frame(0.1);
+            }
+            (
+                requested,
+                rt.find("search-open").is_some(),
+                ids(&rt.state) == before,
+                rt.presented("search-albums").unwrap().0[1] == y,
+            )
+        })
+    });
+    assert_eq!(results, [[(false, true, true, true); 2]; 2]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     let mut s = crate::probe::start("search", true).unwrap();
     let first = s.browse.generation;

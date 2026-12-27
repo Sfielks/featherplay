@@ -10,6 +10,13 @@ use super::*;
 const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"pageRest"));
 const AHEAD: Duration = Duration::from_secs(60);
 pub(super) const RECENT: Duration = Duration::from_secs(5 * 60);
+const KEPT: usize = 6;
+
+struct Search {
+    visit: u64,
+    asked: Instant,
+    tabs: Vec<(SearchFilter, Content)>,
+}
 
 #[derive(Default)]
 pub(super) struct Pages {
@@ -18,7 +25,9 @@ pub(super) struct Pages {
     shown: Vec<(Detail, Instant, Content)>,
     // The route may already have changed by the time the view is retired.
     current: Option<(Detail, Instant)>,
-    pub(super) revisiting: bool,
+    pub(super) revisiting: Option<u64>,
+    searches: Vec<Search>,
+    pub(super) filter: Option<SearchFilter>,
 }
 
 pub(super) struct Read {
@@ -89,6 +98,50 @@ impl Browse {
         self.ahead = Pages::default();
     }
 
+    // The route may already name another query. Keep the answer by visit,
+    // even when the same words were searched for twice.
+    pub(super) fn leave_search(&mut self, catalog: &Catalog) {
+        let mut tabs = std::mem::take(&mut self.search_tabs);
+        let Some(filter) = self.ahead.filter.take() else {
+            return;
+        };
+        let Some(asked) = self.asked else { return };
+        if self.writes(catalog).is_none() || asked.elapsed() >= RECENT {
+            return;
+        }
+        if !self.loading() && self.error.is_none() && !self.content.partial {
+            tabs.push((filter, std::mem::take(&mut self.content)));
+        }
+        if !tabs.is_empty() {
+            let searches = &mut self.ahead.searches;
+            if searches.len() == KEPT {
+                searches.remove(0);
+            }
+            searches.push(Search {
+                visit: self.visit,
+                asked,
+                tabs,
+            });
+        }
+    }
+
+    pub(super) fn take_search(&mut self, filter: SearchFilter) -> Option<(Instant, Content)> {
+        self.ahead.filter = Some(filter);
+        let visit = self.ahead.revisiting?;
+        let searches = &mut self.ahead.searches;
+        let index = searches.iter().position(|search| search.visit == visit)?;
+        let search = searches.remove(index);
+        if search.asked.elapsed() >= RECENT {
+            return None;
+        }
+        self.search_tabs = search.tabs;
+        let index = self
+            .search_tabs
+            .iter()
+            .position(|(tab, _)| *tab == filter)?;
+        Some((search.asked, self.search_tabs.swap_remove(index).1))
+    }
+
     pub(super) fn leave_detail(&mut self) {
         if let Some((key, at)) = self.ahead.current.take()
             && self.task.is_none()
@@ -98,7 +151,7 @@ impl Browse {
             && !self.content.partial
             && at.elapsed() < RECENT
         {
-            if self.ahead.shown.len() == 6 {
+            if self.ahead.shown.len() == KEPT {
                 self.ahead.shown.remove(0);
             }
             self.ahead
@@ -116,8 +169,10 @@ impl Pages {
 
     pub(super) fn enter(&mut self, request: Option<&Request>) -> (Option<Content>, Option<Read>) {
         self.hover = None;
-        let revisit = std::mem::take(&mut self.revisiting);
+        let revisit = self.revisiting.take().is_some();
         self.shown.retain(|(_, at, _)| at.elapsed() < RECENT);
+        self.searches
+            .retain(|search| search.asked.elapsed() < RECENT);
         let key = match request {
             Some(Request::List(detail)) if detail.eligible() => Some(detail),
             _ => None,

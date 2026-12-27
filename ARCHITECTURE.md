@@ -112,7 +112,11 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/parts/quiet.rs` draws the sleeve and the words, and a small one for a page that
   stands while its next part or its renewal did not come.
   `browse.rs` handles the
-  library, lists and search results. `browse/view/library.rs` is the Library's page, one
+  library, lists and search results. For Back and Forward, `browse/ahead.rs` keeps
+  completed answers for up to six recent searches, for five minutes. Each visit has
+  its own answers for All and the filters. All supplies the top result. A new search
+  for the same words gets its own answer.
+  `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from
   `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
   to it and is read again behind that; what is in sight keeps its place. Beside it,
