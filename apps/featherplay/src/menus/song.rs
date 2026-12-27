@@ -40,13 +40,22 @@ fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
 fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     let item =
         |key: &str, label: &'static str, icon, pick| Some(action(s, key, &s.tr(label), icon, pick));
+    let copy_name = item(
+        "menu-copy-name",
+        /* tr */ "Copy name and artist",
+        Icon::Copy,
+        Pick::CopyName,
+    );
     if track.id.0.starts_with(NAMED) {
-        return vec![item(
-            "song-search",
-            "Search for this song",
-            Icon::Search,
-            Pick::Search,
-        )];
+        return vec![
+            item(
+                "song-search",
+                "Search for this song",
+                Icon::Search,
+                Pick::Search,
+            ),
+            copy_name,
+        ];
     }
 
     let mut items = Vec::new();
@@ -215,6 +224,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
             Pick::Save,
         ));
     }
+    items.push(copy_name);
     items.push(item("menu-copy", "Copy link", Icon::Link, Pick::Copy));
     items
 }

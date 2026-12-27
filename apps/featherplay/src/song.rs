@@ -15,6 +15,7 @@ use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
 use crate::ui::motion::{self, Motion};
 use crate::ui::parts::button::{self, On, Spot, round};
+use crate::ui::parts::pop::Aimed as _;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::{self, Theme, tokens};
 use crate::{State, art, browse, chrome, lyrics, menus};
@@ -656,14 +657,38 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
         );
     };
     let name = track.display_title();
+    let label = plain(&name);
+    let copy = s.tr("Copy name and artist");
     let mut block = col().w(wide).items_start().child(
-        text(plain(&name).as_ref())
-            .key("now-title")
-            .font(heading(big.0, big.1))
-            .color(inks.name)
-            .w(wide)
-            .max_lines(rows)
-            .help_when_truncated(plain(&name).as_ref()),
+        parts::target(&s.look, Say::new("now-title", &label), false)
+            .radius(4.)
+            .hover_group_pointer()
+            .help(s.theme.tooltip(&copy))
+            .description(&copy)
+            .child(
+                text(label.as_ref())
+                    .font(heading(big.0, big.1))
+                    .color(inks.name)
+                    .max_w(wide)
+                    .max_lines(rows)
+                    .help_when_truncated(label.as_ref()),
+            )
+            .child(
+                col()
+                    .absolute(0., 0.)
+                    .h_full()
+                    .w_full()
+                    .justify_end()
+                    .child(el().h(1.).w_full().group_fill(inks.name)),
+            )
+            .on_aimed_press(
+                |s| s.current().map(|t| t.id.clone()),
+                |s, tx| {
+                    if let Some(track) = s.current() {
+                        menus::copy_name(track, tx);
+                    }
+                },
+            ),
     );
     let artist = artists(track);
     if !artist.is_empty() {

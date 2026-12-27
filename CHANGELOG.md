@@ -79,6 +79,8 @@ Notable changes to featherplay, newest first. The format follows
   turn up, open **More** on the song's page to choose a match or try again.
 - **Exit full screen** at the top left brings the song back into the window.
   Click the arrow there to close the page.
+- Click the title on **Now playing** or choose **Copy name and artist** in the
+  song menu to copy `Artist - Title` ([#54](https://github.com/candygoogy/featherplay/issues/54)).
 - In **Word by word**, the words already sung stand out more clearly from the
   rest of the line on both light and dark covers.
 - **Pause** and **Play** on the page you started from now control the current song.

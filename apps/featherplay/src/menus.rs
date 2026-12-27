@@ -699,6 +699,24 @@ fn copy_link(s: &mut State, tx: &mut Tx, link: &Link) {
     }
 }
 
+pub(crate) fn copy_name(track: &Track, tx: &mut Tx) {
+    let line = |text: &str| crate::search::query::single_line(&featherplay_core::text::plain(text));
+    let artist = line(&crate::controls::artists(track));
+    let title = line(&track.display_title());
+    let name = if artist.is_empty() {
+        title
+    } else {
+        format!("{artist} - {title}")
+    };
+    tx.copy_then(name, |s: &mut State, result, _| {
+        s.copied(
+            result.is_ok(),
+            /* tr */ "Copied",
+            /* tr */ "Couldn't copy the song name.",
+        );
+    });
+}
+
 pub(crate) fn menu_step(event: &rune::KeyEvent, at: Option<usize>, count: usize) -> Option<usize> {
     use rune::Mods;
     if count == 0 {
@@ -893,6 +911,7 @@ enum Pick {
     Speakers,
     Room,
     Search,
+    CopyName,
     Copy,
 }
 
@@ -942,6 +961,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
         return;
     }
     match pick {
+        Pick::CopyName => copy_name(&t, tx),
         Pick::Copy => copy_link(s, tx, &Link::Track(t.id)),
         Pick::Upcoming(edit) => {
             if upcoming.is_some_and(|row| row.position(s).is_some()) {

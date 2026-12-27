@@ -3,6 +3,31 @@ use crate::probe::press;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
 #[test]
+fn the_title_and_song_menu_copy_the_same_name_and_artists() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("still-now-playing", true).unwrap();
+    let track = state.player.as_mut().unwrap().current.as_mut().unwrap();
+    track.title = "Quiet\r\nnight".into();
+    let mut second = track.artists[0].clone();
+    second.name = "𝙈ia\u{2028}Rose".into();
+    track.artists.push(second);
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
+    for key in ["now-title", "menu-copy-name"] {
+        if key == "menu-copy-name" {
+            crate::lyrics::open_song_menu(&mut rt);
+        }
+        rt.click(key);
+        let write = rt.take_copy_request().expect("song name");
+        assert_eq!(&*write, "Josh Woodward, Mia Rose - Quiet night");
+        assert!(rt.complete_copy(write.id().unwrap(), Ok(())));
+        rt.frame(0.02);
+        assert!(!visible(&rt.state));
+        assert_eq!(rt.state.said().as_deref(), Some("Copied"));
+        rt.state.dismiss_notice();
+    }
+}
+
+#[test]
 fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     use featherplay_core::model::LibraryToggle;
     let mut s = crate::probe::start("still-home", true).unwrap();

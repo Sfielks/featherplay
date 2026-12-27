@@ -2836,6 +2836,14 @@ msgstr ""
 msgid "Couldn't copy the link."
 msgstr ""
 
+#: src/menus/song.rs:45 src/song.rs:668
+msgid "Copy name and artist"
+msgstr ""
+
+#: src/menus.rs:715
+msgid "Couldn't copy the song name."
+msgstr ""
+
 #: src/home/shortcuts/sidebar.rs:1065 src/playlists/dialog.rs:998
 msgid "This playlist has no radio"
 msgstr ""
