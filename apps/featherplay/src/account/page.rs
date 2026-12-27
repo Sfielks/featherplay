@@ -632,12 +632,14 @@ impl Draw<'_> {
                     Act::Refresh,
                 ));
             }
-            acts = acts.child(self.pill(
-                "account-default",
-                "Use default account",
-                false,
-                Act::Default,
-            ));
+            if !of.expired {
+                acts = acts.child(self.pill(
+                    "account-default",
+                    "Use default account",
+                    false,
+                    Act::Default,
+                ));
+            }
         }
         let later = s.tr(
             /* tr */ "You can change it later, from your name in the sidebar.",

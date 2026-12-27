@@ -136,7 +136,7 @@ impl Account {
     fn default_choice(&self) -> Option<Identity> {
         // Escape and the button must wait for the suggested channel. Only
         // a completed, empty lookup should fall back to the base identity.
-        if !self.ask || self.step != Step::Manage || self.loading.is_some() {
+        if !self.ask || self.expired || self.step != Step::Manage || self.loading.is_some() {
             return None;
         }
         Some(
@@ -170,6 +170,10 @@ impl Account {
 
     fn listed(&mut self, mut list: Vec<AccountIdentity>, current: &Identity) -> bool {
         self.loading = None;
+        // A retry only clears a known expiry when the lookup succeeds.
+        if self.ask {
+            self.expired = false;
+        }
         // The switcher's suggestion can be a brand channel even though the
         // current requests have no brand header. Keep it selectable.
         if self.ask && list.len() > 1 {
@@ -509,9 +513,6 @@ fn read(s: &mut State, after: std::time::Duration) {
     };
     let identity = api.identity().clone();
     let ask = s.account.ask;
-    if ask {
-        s.account.expired = false;
-    }
     s.account.transition(Step::Manage);
     let revision = s.account.revision;
     let post = s.post();
@@ -565,8 +566,9 @@ fn lookup_failed(s: &mut State, error: ApiError) {
             s.tell(crate::menus::sign_in(s, Message::new(title).failed()))
         }
         _ => {
-            if pending(s) {
-                s.account.expired = matches!(error, ApiError::AuthExpired);
+            if pending(s) && error == ApiError::AuthExpired {
+                s.account.expired = true;
+                s.account.identities.clear();
             }
             s.account.message = Some(title);
         }

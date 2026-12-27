@@ -55,6 +55,7 @@ An unclear answer leaves your sign-in in place. If Google asks for consent, choo
 **Open in browser** to review your choices on YouTube Music.
 If the session ends while **Choose an account** is loading, choose **Sign in**
 to see the sign-in methods or **Try again** to refresh the account list.
+Until the lookup succeeds, pressing `Esc` won't select the default account.
 Opening the methods keeps your library and saved session in place.
 
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in

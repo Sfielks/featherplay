@@ -55,6 +55,19 @@ fn expired_identity_lookup_offers_retry_and_sign_in_in_the_picker() {
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     assert!(rt.find("account-refresh").is_some());
+    rt.key(rune::Key::Escape.into());
+    rt.key_up(rune::Key::Escape.into());
+    rt.frame(0.1);
+    assert!(
+        !std::iter::from_fn(|| sent.try_recv().ok())
+            .any(|a| matches!(a, Action::Account(AccountAction::SwitchIdentity(_))))
+    );
+    assert!(rt.find("account-default").is_none());
+    super::lookup_failed(
+        &mut rt.state,
+        featherplay_ytm::ApiError::Network("offline".into()),
+    );
+    assert!(rt.state.account.default_choice().is_none());
     assert!(
         rt.elements()
             .iter()
@@ -237,6 +250,10 @@ fn failed_read_waits_for_retry_or_explicit_default() {
     account.gate(&UiEvent::Account { signed_in: true });
     assert!(!account.listed(Vec::new(), &Identity::default()));
     assert!(account.message.is_some() && account.ask);
+    assert_eq!(account.default_choice(), Some(Identity::default()));
+    account.expired = true;
+    assert!(account.default_choice().is_none());
+    assert!(!account.listed(Vec::new(), &Identity::default()));
     assert_eq!(account.default_choice(), Some(Identity::default()));
     account.transition(Step::Switching(Identity::default()));
     assert_eq!(
