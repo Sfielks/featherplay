@@ -707,6 +707,17 @@ fn the_page_after_homes_last_one_is_the_end() {
 fn a_playlist_this_identity_cannot_see_is_not_found() {
     let raw = fixture("playlist_unavailable");
     let id = PlaylistId("PLx".into());
+    assert_eq!(convert::playlist_head(&raw, &id), Err(ApiError::NotFound));
+    let missing = r#"{"responseContext":{},"microformat":{"microformatDataRenderer":{}}}"#;
+    assert_eq!(
+        convert::playlist_head(missing, &id),
+        Err(ApiError::NotFound)
+    );
+    let signed_out = r#"{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"#;
+    assert_eq!(
+        convert::playlist_head(signed_out, &id),
+        Err(ApiError::AuthExpired)
+    );
     assert_eq!(
         convert::playlist_summary(&raw, &id),
         Err(ApiError::NotFound)
@@ -1662,6 +1673,18 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
     let (own, rest) =
         convert::playlist_first(&fixture("playlist_collaborative"), &id).expect("own");
     assert!(own.editable && rest.is_none());
+    assert!(own.summary.owned);
+    let raw = fixture("playlist_collaborative");
+    assert_eq!(convert::playlist_head(&raw, &id).unwrap(), own.summary);
+    assert!(matches!(
+        convert::playlist_head(&raw, &PlaylistId("other".into())),
+        Err(ApiError::Parse(_))
+    ));
+    assert!(
+        !convert::playlist_head(&fixture("playlist"), &id)
+            .unwrap()
+            .owned
+    );
     assert_eq!(own.privacy, Some(featherplay_ytm::PlaylistPrivacy::Public));
     let (other, _) = convert::playlist_first(
         &fixture("playlist_collaborative"),
@@ -1669,6 +1692,7 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
     )
     .unwrap();
     assert_eq!(other.privacy, None);
+    assert!(!other.summary.owned);
     let entries: Vec<Option<&str>> = own
         .entries
         .iter()

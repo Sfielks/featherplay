@@ -198,6 +198,16 @@ impl Source {
         }
     }
 
+    /// One fresh header for a confirmed playlist edit.
+    pub async fn playlist_head(&self, id: &PlaylistId) -> Result<PlaylistSummary, ApiError> {
+        match self {
+            Source::Unreachable => Err(unreachable()),
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Live(api) => api.playlist_head(id).await,
+            Source::Fixtures(f) => f.playlist_head(id),
+        }
+    }
+
     pub async fn playlist(&self, id: &PlaylistId) -> Result<Playlist, ApiError> {
         match self {
             Source::Unreachable => Err(unreachable()),
@@ -448,7 +458,7 @@ impl Source {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.add_to_playlist(id, tracks).await,
-            Source::Fixtures(f) => Ok(f.add(id, tracks)),
+            Source::Fixtures(f) => f.add(id, tracks),
         }
     }
 

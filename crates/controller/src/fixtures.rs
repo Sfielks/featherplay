@@ -82,10 +82,12 @@ pub struct Fixtures {
     lengthen: Option<fn(&mut Vec<Track>)>,
     /// What the list of liked videos answers (`answer_liked_videos`).
     videos: Mutex<Result<Vec<Track>, ApiError>>,
+    head: Mutex<Option<Result<PlaylistSummary, ApiError>>>,
 }
 
 #[derive(Default)]
 struct Additions {
+    failure: Option<ApiError>,
     count: usize,
     there: Vec<(String, PlaylistRemove)>,
 }
@@ -147,17 +149,26 @@ impl Fixtures {
             added: Mutex::default(),
             lengthen: None,
             videos: Mutex::new(Ok(Vec::new())),
+            head: Mutex::default(),
         })
+    }
+
+    /// An error for just the next add, so a retry can reach the service.
+    pub fn fail_next_add(&self, error: ApiError) {
+        self.added.lock_or_recover().failure = Some(error);
     }
 
     /// Every song gets an entry that no other one has had. As the service does, it takes none
     /// of them when one was added already.
-    pub(crate) fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Added {
+    pub(crate) fn add(&self, id: &PlaylistId, tracks: &[TrackId]) -> Result<Added, ApiError> {
         let list = convert::bare_playlist_id(&id.0);
         let mut added = self.added.lock_or_recover();
+        if let Some(e) = added.failure.take() {
+            return Err(e);
+        }
         let mut there = added.there.iter().filter(|(of, _)| of == list);
         if there.any(|(_, entry)| tracks.contains(&entry.track)) {
-            return Added::There;
+            return Ok(Added::There);
         }
         let entries: Vec<_> = tracks
             .iter()
@@ -171,7 +182,7 @@ impl Fixtures {
             .collect();
         let there = entries.iter().map(|e| (list.to_owned(), e.clone()));
         added.there.extend(there);
-        Added::Entries(entries)
+        Ok(Added::Entries(entries))
     }
 
     /// The playlists that have `track`, of what was added.
@@ -276,6 +287,26 @@ impl Fixtures {
         let pages: Vec<Value> = serde_json::from_str(&self.raw(name)?)
             .map_err(|e| ApiError::Parse(format!("fixture {name}: {e}")))?;
         Ok(pages.iter().map(Value::to_string).collect())
+    }
+
+    /// The service may already have a different name from the one in Library.
+    pub fn answer_playlist_head(&self, answer: Result<PlaylistSummary, ApiError>) {
+        *self.head.lock_or_recover() = Some(answer);
+    }
+
+    pub(crate) fn playlist_head(&self, id: &PlaylistId) -> Result<PlaylistSummary, ApiError> {
+        *self
+            .reads
+            .lock_or_recover()
+            .entry("playlist_head".into())
+            .or_default() += 1;
+        if let Some(answer) = self.head.lock_or_recover().clone() {
+            return answer;
+        }
+        self.library_playlists()?
+            .into_iter()
+            .find(|row| convert::bare_playlist_id(&row.id.0) == convert::bare_playlist_id(&id.0))
+            .ok_or(ApiError::NotFound)
     }
 
     /// The recorded playlist, standing for one of the account's own, then the searched ones,

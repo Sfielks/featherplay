@@ -827,7 +827,7 @@ impl YtMusic {
             ids.iter().map(|t| VideoID::from_raw(t.0.as_str())),
             doubles,
         );
-        let raw = self.send_edit(&query).await?;
+        let raw = self.send_once(&query).await?;
         self.write_result(convert::added(&raw)).await
     }
 
@@ -895,18 +895,25 @@ impl YtMusic {
     /// Sends a `browse/edit_playlist` write once, as the other writes are (no
     /// refresh-and-again, `raw_account`): the answer as it came, once the service took it.
     async fn edit_playlist(&self, query: &impl PostQuery, what: &str) -> Result<String, ApiError> {
-        let raw = self.send_edit(query).await?;
+        let raw = self.send_once(query).await?;
         self.write_result(convert::edit_outcome(&raw, what)).await?;
         Ok(raw)
     }
 
-    async fn send_edit(&self, query: &impl PostQuery) -> Result<String, ApiError> {
+    async fn send_once(&self, query: &impl PostQuery) -> Result<String, ApiError> {
         self.account()?
             .0
             .raw_json_query::<Post>(&Post::of(query))
             .await
             .map_err(map_error)
             .and_then(sized)
+    }
+
+    /// The current name and ownership at confirmation. One signed-in request,
+    /// without following continuations or retrying a refused read.
+    pub async fn playlist_head(&self, id: &PlaylistId) -> Result<PlaylistSummary, ApiError> {
+        let raw = self.send_once(&playlist_query(id)).await?;
+        convert::playlist_head(&raw, id)
     }
 
     /// Renames one of the account's own playlists. One write.

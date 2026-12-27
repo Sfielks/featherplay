@@ -40,7 +40,8 @@ pub use lyrics::{lyrics, lyrics_browse_id, timed_lyrics};
 pub use playlists::{
     PageRows, PlaylistPaging, PlaylistRest, added, edit_outcome, grid_continuation, library_albums,
     library_playlists, library_podcasts, library_songs, library_subscriptions, playlist_first,
-    playlist_saved, playlist_summary, playlist_tracks, playlists_with, shelf_continuation,
+    playlist_head, playlist_saved, playlist_summary, playlist_tracks, playlists_with,
+    shelf_continuation,
 };
 pub(crate) use playlists::{
     first_page, library_albums_page, library_playlists_page, library_podcasts_page,

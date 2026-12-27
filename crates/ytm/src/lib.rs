@@ -105,8 +105,8 @@ pub struct PlaylistSummary {
     #[serde(default)]
     pub avatar: Option<String>,
     pub thumbnail: Option<String>,
-    /// The account's own playlist (it can rename and delete it), as the library lists it.
-    /// `false` for a saved one of someone else's, and wherever else a playlist appears.
+    /// The library lists it as ours or its own header offers to delete this ID.
+    /// Elsewhere, including for a playlist we only collaborate on, this is false.
     #[serde(default)]
     pub owned: bool,
 }

@@ -971,15 +971,44 @@ fn episode_list_header(
     })
 }
 
+/// A fresh check before changing a playlist. An editable header also appears
+/// for collaborators. Only a Delete command for this very ID proves ownership.
+pub fn playlist_head(raw: &str, id: &PlaylistId) -> Result<PlaylistSummary, ApiError> {
+    let v = json(raw)?;
+    check_error(&v)?;
+    if super::signed_out_of(&v) {
+        return Err(ApiError::AuthExpired);
+    }
+    if no_contents(&v) {
+        return Err(ApiError::NotFound);
+    }
+    let id = PlaylistId(bare_playlist_id(&id.0).to_owned());
+    let unknown = || ApiError::Parse("unrecognised playlist header".into());
+    let item = v.pointer(PLAYLIST_HEADER_ITEM).ok_or_else(unknown)?;
+    let row = raw_playlist_header(&v, id).ok_or_else(unknown)?;
+    if row.owned || (!editable(&v) && find_first(item, "deletePlaylistEndpoint").is_none()) {
+        Ok(row)
+    } else {
+        Err(unknown())
+    }
+}
+
 /// The header ytmapi-rs reads (plain, or inside the editable header of an
 /// owned playlist), with the author optional. `None` without a title.
 fn raw_playlist_header(v: &Value, id: PlaylistId) -> Option<PlaylistSummary> {
     let item = v.pointer(PLAYLIST_HEADER_ITEM)?;
-    let h = item.get("musicResponsiveHeaderRenderer").or_else(|| {
-        item.pointer(
-            "/musicEditablePlaylistDetailHeaderRenderer/header/musicResponsiveHeaderRenderer",
-        )
-    })?;
+    let (h, owned) = if let Some(header) = item.get("musicResponsiveHeaderRenderer") {
+        (header, false)
+    } else {
+        let edit = item.get("musicEditablePlaylistDetailHeaderRenderer")?;
+        let command = find_first(edit, "deletePlaylistEndpoint");
+        let matches = |value: &Value| value.as_str() == Some(id.0.as_str());
+        let ours = command
+            .and_then(|cmd| cmd.get("playlistId"))
+            .is_some_and(matches)
+            && edit.get("playlistId").is_none_or(matches);
+        (edit.pointer("/header/musicResponsiveHeaderRenderer")?, ours)
+    };
     let title = text(h.get("title")).and_then(non_empty)?;
     let author = text(h.get("straplineTextOne"))
         .or_else(|| {
@@ -1004,7 +1033,7 @@ fn raw_playlist_header(v: &Value, id: PlaylistId) -> Option<PlaylistSummary> {
         views: None,
         avatar: None,
         thumbnail: best_raw(h.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")),
-        owned: false,
+        owned,
     })
 }
 
@@ -1547,6 +1576,29 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn only_the_delete_command_for_this_playlist_counts(
+            suffix in "[a-zA-Z0-9_-]{1,24}", title in "[A-Z][a-z ]{0,30}[a-z]",
+        ) {
+            let id = format!("PL{suffix}");
+            let key = crate::PlaylistId(format!("VL{id}"));
+            let command = json!({"deletePlaylistEndpoint": {"playlistId": id}});
+            let header = json!({"musicResponsiveHeaderRenderer": {"title": {"simpleText":title}}});
+            let mut item = json!({"header": header, "playlistId": id});
+            for own in [false, true] {
+                if own {
+                    item["actions"] = command.clone();
+                }
+                let mut page = json!({"musicEditablePlaylistDetailHeaderRenderer": item});
+                for key in super::PLAYLIST_HEADER_ITEM.rsplit('/').filter(|key| !key.is_empty()) {
+                    page = if key == "0" { json!([page]) } else { json!({ (key): page }) };
+                }
+                page["elsewhere"] = command.clone();
+                let result = super::playlist_head(&page.to_string(), &key);
+                prop_assert_eq!(result.map(|row| (row.owned, row.title)).ok(), own.then(|| (true, title.clone())));
+            }
+        }
+
         #[test]
         fn a_missing_or_unknown_rating_is_not_an_explicit_neutral(
             status in prop_oneof![
