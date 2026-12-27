@@ -796,8 +796,17 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.set_viewport((1280., 800.), 1.);
     rt.frame(0.);
     open(&mut rt, first);
-    rt.update(|_, tx| tx.focus("sidebar-delete", true));
+    rt.set_viewport((1045., 400.), 1.);
     rt.frame(0.);
+    rt.settle_all();
+    assert!(visible(&rt, "sidebar-play"));
+    assert!(rt.presented("sidebar-delete").unwrap().0[1] > y + h);
+    // End and Enter arrive before the first frame showing Delete.
+    rt.key(Key::End.into());
+    rt.key_up(Key::End.into());
+    crate::probe::press(&mut rt, Key::Enter);
+    rt.frame(0.);
+    assert!(!dialog_open(&rt.state) && visible(&rt, "sidebar-delete"));
     crate::probe::press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
     crate::probe::press(&mut rt, Key::Escape);
@@ -868,6 +877,10 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     ] {
         assert!(rt.find(key).is_none(), "{key}");
     }
+    // Enter still works immediately on the opening selection.
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-play"));
+    crate::probe::press(&mut rt, Key::Enter);
+    assert!(rt.find("sidebar-menu").is_none());
 }
 
 #[cfg(feature = "probe")]

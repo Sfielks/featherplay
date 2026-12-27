@@ -393,8 +393,10 @@ Under `apps/featherplay/src/`, start with these modules.
   time only while one menu goes and another comes. `frosted/table.rs` says for every surface
   how much of the page comes through, and holds the test that small text can be read on it.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
-  glass. A menu or list is in place from the start, so a quick press, a key or a screen reader
-  can reach every entry. Its background grows from the button or row that opened it.
+  glass. A menu or list is in place from the start. Its background grows from the button
+  or row that opened it. In a scrolling menu, Enter can take the opening selection at
+  once. After focus moves, Enter or Space first reveals a row that was outside the
+  visible area on the last frame. A screen reader can still activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
   and fades in. On the way out a picture stays until the blur has faded. One live value
   moves the surface and its blur together, so a view is needed only at either end.

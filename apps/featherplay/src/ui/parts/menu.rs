@@ -3,7 +3,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use rune::{FocusGroupAxis, Live, ScrollSource, a11y::Action};
+use rune::{FocusGroupAxis, ScrollSource, a11y::Action};
 
 use super::*;
 use crate::ui::parts::choice::Turn;
@@ -52,38 +52,54 @@ fn reveal(scope: &str, tx: &mut rune::Tx) {
 pub(crate) fn scrolling(mut panel: El) -> El {
     let rows = std::mem::take(&mut panel.children);
     let key = format!("{}-rows", panel.key_ref().unwrap());
-    let viewport = Live::new([0.; 4]);
+    let opening = Rc::new(Cell::new(false));
     let mut commands = Vec::new();
     let guard = |mut row: El| {
         let Some(press) = row.handlers.on_press.take() else {
             return row;
         };
-        let bounds = Live::new([0.; 4]);
-        let clip = viewport.clone();
+        let initial = opening.clone();
         let scope = key.clone();
         let name = row.key_ref().unwrap().to_owned();
         commands.push((name.clone(), press.clone()));
-        let mut row = row
-            .drawn_rect_into(&bounds)
-            .a11y_actions(&[Action::Focus, Action::Click]);
-        // Check at activation, including Space released after a scroll. Neither
-        // measurement drives a view or needs a frame of its own.
+        let mut row = row.a11y_actions(&[Action::Focus, Action::Click]);
         row.handlers.on_press = Some(Rc::new(move |s, tx| {
-            if tx.by_keys() {
-                let [_, y, _, h] = bounds.get();
-                let [_, top, _, high] = clip.get();
-                // Nothing is drawn yet just after opening, when the focused row is in view.
-                let drawn = high > 0.;
-                if drawn && (h == 0. || y < top - 0.5 || y + h > top + high + 0.5) {
-                    tx.scroll_center_in_instant(&*scope, &*name);
-                    tx.live_only();
-                    return;
-                }
+            if !tx.by_keys() {
+                return press(s, tx);
             }
-            press(s, tx);
+            // Read both from the same presented frame. Focus can move and
+            // rebuild the view before the scroll it requested has been drawn.
+            let clip = Rc::new(Cell::new(None));
+            let viewport = clip.clone();
+            tx.read_presented(&*scope, move |_: &mut State, rect, tx| {
+                viewport.set(rect);
+                tx.live_only();
+            });
+            let (scope, name, press) = (scope.clone(), name.clone(), press.clone());
+            let first = initial.get();
+            tx.read_presented_erased(name.clone(), move |s, row, tx| {
+                let visible = match (clip.get(), row) {
+                    (Some(([_, top, _, high], _)), Some(([_, y, _, h], _))) => {
+                        h > 0. && y >= top - 0.5 && y + h <= top + high + 0.5
+                    }
+                    (None, _) => first,
+                    _ => false,
+                };
+                if visible {
+                    press(s.into_inner(), tx);
+                } else {
+                    tx.scroll_center_in_instant(scope, name);
+                    tx.live_only();
+                }
+            });
+            tx.live_only();
         }));
         let list = key.clone();
+        let initial = opening.clone();
         row.chain_on_focus_change(move |_: &mut State, focused, tx| {
+            if !focused {
+                initial.set(false);
+            }
             // Under a pointer the row must stay where it was pressed.
             if focused && tx.focus_visible() {
                 reveal(&list, tx);
@@ -92,10 +108,7 @@ pub(crate) fn scrolling(mut panel: El) -> El {
             }
         })
     };
-    let mut list = col()
-        .key(&key)
-        .drawn_rect_into(&viewport)
-        .children(rows.into_iter().map(guard));
+    let mut list = col().key(&key).children(rows.into_iter().map(guard));
     // Rune sends no focus change when a screen reader asks again for the
     // focused row after a scroll. Handle that request and keep named clicks.
     let scope = key.clone();
@@ -118,13 +131,17 @@ pub(crate) fn scrolling(mut panel: El) -> El {
     let panel = panel.anchored_in("page-body");
     // at_chosen owns the scroll listener while a menu is open.
     panel.child(
-        list.on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx))
-            .w_full()
-            .shrink()
-            .min_h(0.)
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            }),
+        list.on_mount(move |_: &mut State, tx| {
+            opening.set(true);
+            tx.live_only();
+        })
+        .on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx))
+        .w_full()
+        .shrink()
+        .min_h(0.)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        }),
     )
 }
 
