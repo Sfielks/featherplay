@@ -77,10 +77,9 @@ fn script(text: &str) -> Script {
     }
 }
 
-/// Work on indices, before offsets can clamp different stamps to zero.
-/// Only two lines sharing a stamp can form a pair.
-pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) -> Option<Companion> {
-    separate_by(lines, read, |_, _| false)
+/// Only pair lines that share a source timestamp.
+pub fn separate(lines: &mut Vec<Line>) -> Option<Companion> {
+    separate_by(lines, |line| (line.start, &line.text), |_, _| false)
 }
 
 /// Only LRC carries the written precision needed to check rounding.
@@ -139,8 +138,7 @@ pub(crate) fn separate_by<T>(
         pairs.extend(group.iter().map(|&i| (i, None)));
     }
     let companion = companion(&rows, &mut pairs)?;
-    // Move the original objects (including word timings) in the exact same
-    // order as their companion. No reconstruction from flattened strings.
+    // Keep the original objects in the same order as their companion.
     let mut originals: Vec<_> = lines.drain(..).map(Some).collect();
     lines.extend(pairs.into_iter().filter_map(|(i, _)| originals[i].take()));
     complete.then_some(companion)

@@ -234,10 +234,14 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
   The page and side panel both use `lyrics::effects`. The side panel includes that
   result in its memo key so a change of contrast or renderer updates the current line.
-  `lyrics/lookup.rs` asks for the words. Before sorting, `crates/lyrics/src/parallel.rs`
-  checks for Japanese or Korean readings in Latin letters. Four different pairs must
+  `lyrics/lookup.rs` asks for the words. For LRCLIB's line-timed LRC and YouTube Music's
+  timed lines, `crates/lyrics/src/parallel.rs` checks for Japanese or Korean readings
+  in Latin letters. Four different pairs must
   share their respective timestamps before any offset. LRC allows a thousandth rounded
   to a hundredth when the two stamps use those precisions. Plain lyrics stay intact.
+  Lyrictified, Unison and LRCLIB's word-timed Lyricsfile keep all their lines.
+  Playback times can coincide after an offset or an early first word. Readings from
+  a line-timed source still carry over when the whole sequence of sung lines matches.
   Each reading must fit the whole line. Japanese needs two matched kana sounds in
   runs or at fixed edges. Korean requires every syllable to match. A reading stays
   with its sheet by line number and takes precedence over remote romanization.

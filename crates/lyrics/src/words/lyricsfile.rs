@@ -8,7 +8,6 @@ use std::iter::Peekable;
 use std::time::Duration;
 
 use super::{MAX_SECONDS, Raw, WordLine, collapse, finish, has_words, sung};
-use crate::parallel::{self, Companion};
 
 fn scalar(value: &str) -> Option<Cow<'_, str>> {
     let value = value.trim();
@@ -49,11 +48,6 @@ fn timed<'a>(
 /// Word-timed lines in LRCLIB's optional lyricsfile field. The line's text
 /// supplies the word breaks, so syllables stay joined even in scripts without spaces.
 pub fn parse_lyricsfile(file: &str) -> Option<Vec<WordLine>> {
-    read_lyricsfile(file).map(|(lines, _)| lines)
-}
-
-/// Read the optional second edition before the two clocks are sorted together.
-pub fn read_lyricsfile(file: &str) -> Option<(Vec<WordLine>, Option<Companion>)> {
     if file.len() > super::MAX_LYRICSFILE {
         return None;
     }
@@ -107,12 +101,11 @@ pub fn read_lyricsfile(file: &str) -> Option<(Vec<WordLine>, Option<Companion>)>
         });
     }
     let mut lines = sung(lines)?;
-    let companion = parallel::separate(&mut lines, |line| (line.start, &line.text));
     if !has_words(&lines) {
         return None;
     }
     lines.sort_by_key(|line| line.start);
-    Some((lines, companion))
+    Some(lines)
 }
 
 #[cfg(test)]
@@ -151,13 +144,11 @@ plain: |-
                 ms + 500
             ));
         }
-        let (lines, companion) = read_lyricsfile(&file).unwrap();
-        assert_eq!(lines.len(), 6);
-        assert_eq!(lines[2].parts[1].start, Duration::from_millis(6500));
-        assert_eq!(
-            companion.unwrap().rows[2].as_deref(),
-            Some("Aoi kozutsumi desu 3")
-        );
+        let lines = parse_lyricsfile(&file).unwrap();
+        assert_eq!(lines.len(), 12);
+        assert_eq!(lines[4].parts[1].start, Duration::from_millis(6500));
+        assert_eq!(lines[5].text, "Aoi kozutsumi desu 3");
+        assert!(lines[5].parts.is_empty());
     }
 
     #[test]

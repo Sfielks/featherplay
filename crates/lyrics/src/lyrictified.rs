@@ -224,7 +224,7 @@ const NO_WORDS: [&str; 2] = ["纯音乐请欣赏", "此歌曲为没有填词的�
 
 /// A file's lines, by its format. Lines without word timing (a plain `.lrc`) have no `parts`.
 /// `None` if there's nothing timed to show, or a line says that the song has no words.
-pub(crate) fn parse_lyrics(format: &str, body: &str) -> Option<Vec<WordLine>> {
+pub fn parse_lyrics(format: &str, body: &str) -> Option<Vec<WordLine>> {
     let lines = match format {
         "ttml" => words::parse_ttml_lines(body),
         // Plain LRC is enhanced LRC with no word stamps.

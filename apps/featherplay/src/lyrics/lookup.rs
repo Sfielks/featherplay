@@ -88,12 +88,9 @@ impl Sheet {
         }
     }
 
-    fn timed(mut lines: Vec<WordLine>, credit: String) -> Self {
-        let companion = parallel::separate(&mut lines, |l| (l.start, &l.text));
-        Self::word_lines(lines, credit, companion)
-    }
-
-    fn word_lines(lines: Vec<WordLine>, credit: String, companion: Option<Companion>) -> Self {
+    // Word sources give us playback times. An offset or an early first
+    // word can put two distinct lines at the same time. Keep both.
+    fn timed(lines: Vec<WordLine>, credit: String) -> Self {
         let timed = featherplay_lyrics::words::has_words(&lines);
         let (lines, words) = lines
             .into_iter()
@@ -109,7 +106,6 @@ impl Sheet {
             .unzip();
         Self {
             lines,
-            companion,
             words: if timed { words } else { Vec::new() },
             credit,
             ..Self::default()
@@ -138,14 +134,11 @@ impl Sheet {
         let mut sheet = match text {
             Text::Synced(lines) => {
                 if words
-                    && let Some((parts, own)) =
-                        file.and_then(featherplay_lyrics::words::read_lyricsfile)
+                    && let Some(parts) = file.and_then(featherplay_lyrics::words::parse_lyricsfile)
                     && !loses_script(&lines, parts.iter().map(|l| l.text.as_str()))
                 {
-                    let mut timed = Self::word_lines(parts, credit, own);
-                    if timed.companion.is_none() {
-                        timed.companion = companion.and_then(|c| c.for_lines(&lines, &timed.lines));
-                    }
+                    let mut timed = Self::timed(parts, credit);
+                    timed.companion = companion.and_then(|c| c.for_lines(&lines, &timed.lines));
                     timed
                 } else {
                     Self {
@@ -385,7 +378,7 @@ async fn own_lines(
     library: Option<&LrcLib>,
     failed: bool,
 ) -> Sheet {
-    let companion = parallel::separate(&mut lines, |l| (l.start, &l.text));
+    let companion = parallel::separate(&mut lines);
     let artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
     let copied = LrcLib::copied_times(
         library.filter(|_| !failed),
@@ -956,6 +949,23 @@ mod tests {
                 text: format!("Sung line number {i}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn coincident_word_starts_do_not_turn_a_reply_into_a_reading() {
+        let pairs = "[0:01]かばん\n[0:01]Kaban\n[0:02]たまご\n[0:02]Tamago\n\
+                     [0:03]さくら\n[0:03]Sakura\n[0:04]ひかり\n[0:04]Hikari";
+        // An offset clamps both starts to zero, or the first word is early.
+        for (offset, word) in [(250, 240), (0, 100)] {
+            let file = format!(
+                "[offset:{offset}]\n[0:00.100]<0:00.100>今なら\n[0:00.240]<0:00.{word}>Sayonara\n{pairs}"
+            );
+            let lines = lyrictified::parse_lyrics("elrc", &file).unwrap();
+            assert_eq!(lines[0].start, lines[1].start);
+            let sheet = Sheet::timed(lines, String::new());
+            assert_eq!((sheet.lines.len(), sheet.words.len()), (10, 10));
+            assert!(sheet.companion.is_none());
+        }
     }
 
     /// A record picked before its word timing was kept is asked about, once: not when words
