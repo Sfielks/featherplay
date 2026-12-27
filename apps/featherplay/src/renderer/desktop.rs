@@ -21,14 +21,14 @@ use rune_window::{
     window::WindowId,
 };
 
-#[cfg(windows)]
-use super::covered;
 use super::{
     State,
     loss::Loss,
     switch::{self, Switch},
     tray::{self, Tray},
 };
+#[cfg(windows)]
+use super::{covered, early};
 
 struct Desktop {
     windows: Windows,
@@ -38,6 +38,8 @@ struct Desktop {
     tray: Tray,
     #[cfg(windows)]
     start_tray: bool,
+    #[cfg(windows)]
+    pending: Option<early::Pending>,
     #[cfg(target_os = "linux")]
     warm: switch::WaylandWarm,
     menu_turn: Arc<AtomicBool>,
@@ -107,6 +109,12 @@ impl ApplicationHandler<WakeEvent> for Desktop {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(windows)]
+        if matches!(event, WindowEvent::RedrawRequested)
+            && early::prepare(&mut self.pending, &mut self.windows, id)
+        {
+            return;
+        }
         #[cfg(target_os = "linux")]
         let mut event = event;
         #[cfg(target_os = "linux")]
@@ -138,7 +146,8 @@ impl ApplicationHandler<WakeEvent> for Desktop {
             .flatten();
         #[cfg(windows)]
         let jump = matches!(event, WindowEvent::Resized(size)
-            if covered::jumps(&mut self.windows, id, size));
+            if early::finish(&mut self.pending, &mut self.windows, id, size)
+                || covered::jumps(&mut self.windows, id, size));
         self.windows.window_event(events, id, event);
         #[cfg(windows)]
         if let Some(had) = had {
@@ -306,6 +315,8 @@ fn open(app: App<State>, events: &EventLoop<WakeEvent>) -> Desktop {
         tray: Tray::default(),
         #[cfg(windows)]
         start_tray,
+        #[cfg(windows)]
+        pending: None,
         #[cfg(target_os = "linux")]
         warm: Default::default(),
         menu_turn,

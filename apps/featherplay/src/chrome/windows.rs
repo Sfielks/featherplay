@@ -131,7 +131,11 @@ pub(crate) fn installer(s: &State) -> impl Fn(&rune::WindowHandle) + 'static {
                 bound,
                 move || read.try_borrow().map(|bar| bar.clone()).unwrap_or_default(),
                 move |caption| report.send(move |s| s.chrome.caption = Some(caption)),
-            )
+            )?;
+            if let Err(e) = window::prepare_jumps(h) {
+                featherplay_controller::log!("resize: {e}");
+            }
+            Ok::<_, String>(())
         });
         match result.flatten() {
             Ok(()) => frame.set(Frame::Installed(on)),

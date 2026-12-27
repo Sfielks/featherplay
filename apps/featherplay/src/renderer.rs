@@ -9,6 +9,8 @@ use crate::{State, preferences};
 pub(crate) mod covered;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod desktop;
+#[cfg(all(windows, not(feature = "probe")))]
+mod early;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
 mod loss;
 #[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
