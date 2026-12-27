@@ -102,7 +102,8 @@ Notable changes to featherplay, newest first. The format follows
   choose a corner under **Settings > General > Mini player opens at** on desktops
   that allow it.
 - On Windows, if the graphics card drops out while you're listening, the processor
-  takes over and featherplay switches back when the card returns.
+  takes over. After 30 seconds featherplay tries once to switch back, up to three
+  such tries per run.
 - Linux uses Inter for the body text. On Windows 10, bold text uses Segoe UI's own bold.
 - On Wayland, a touchpad scrolls as far as in other apps.
 - Windows no longer needs a separate Visual C++ Redistributable for featherplay.
