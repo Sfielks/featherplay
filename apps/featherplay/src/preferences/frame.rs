@@ -214,7 +214,7 @@ fn picks(s: &State) -> El {
         ));
     }
     let still = s.wheel.reduced.get() || s.preferences.by_keys;
-    let list = list.child(rows);
+    let list = list.child(menu::guarded(rows));
     motion::pop(crate::frosted::Surface::Menu.apply(s, list), still)
 }
 

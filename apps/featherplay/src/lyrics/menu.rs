@@ -521,7 +521,7 @@ fn panel(s: &State, above: bool) -> El {
         .modal(true, |s: &mut State| s.post().send(close))
         .modal_wheel_outside(true)
         .anchored_fit(from, side, Align::Start, 8.)
-        .child(
+        .child(menu::guarded(
             col()
                 .key("lyrics-settings-rows")
                 .padding(4.)
@@ -532,7 +532,7 @@ fn panel(s: &State, above: bool) -> El {
                     stick_bottom: false,
                 })
                 .children(rows),
-        );
+        ));
     motion::pop(
         crate::frosted::Surface::Menu.apply(s, base),
         s.wheel.reduced.get(),

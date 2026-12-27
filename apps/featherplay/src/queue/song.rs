@@ -45,6 +45,13 @@ pub(crate) enum Song {
 }
 
 impl Song {
+    fn space(self, s: &mut State, source: &Arc<Source>, shift: bool, tx: &mut Tx) {
+        match self.row(s).filter(|_| !s.following()) {
+            Some(i) => picks::pick(s, i, true, shift),
+            None => self.press(s, source, tx),
+        }
+    }
+
     pub(super) fn track(self, s: &State) -> Option<&Track> {
         match self {
             Self::Current(r) if r == s.queue.revision => s.current(),
@@ -258,9 +265,30 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
                     if tx.key_repeat() {
                         return true;
                     }
-                    match entry.row(s).filter(|_| !s.following()) {
-                        Some(i) => picks::pick(s, i, true, event.mods.shift),
-                        None => entry.press(s, &source, tx),
+                    let shift = event.mods.shift;
+                    if super::panel::card(s) {
+                        let scope = if matches!(entry, Song::Related(..)) {
+                            travel::RELATED
+                        } else {
+                            travel::UP_NEXT
+                        };
+                        let source = source.clone();
+                        let Some(name) = tx.focused().map(str::to_owned) else {
+                            return true;
+                        };
+                        crate::ui::parts::menu::when_visible(
+                            tx,
+                            scope.into(),
+                            name,
+                            false,
+                            move |s, tx| {
+                                if let Some(s) = s.cast::<State>() {
+                                    entry.space(s, &source, shift, tx);
+                                }
+                            },
+                        );
+                    } else {
+                        entry.space(s, &source, shift, tx);
                     }
                     return true;
                 }

@@ -127,6 +127,23 @@ fn a_copy_does_not_take_over_the_pick_of_the_one_that_was_removed() {
     assert!(d.picked().is_empty(), "the copy is picked now");
 }
 
+#[test]
+fn space_reveals_a_song_scrolled_out_of_the_card_before_picking_it() {
+    let mut d = Desk::new();
+    d.rt.set_viewport((720., 419.), 1.);
+    d.settle();
+    d.focus(0);
+    let [x, y, w, h] = d.rt.presented("queue-scroll").unwrap().0;
+    d.rt.wheel(x + w * 0.5, y + h * 0.5, -120.);
+    d.settle();
+    let row = || d.rt.presented("upcoming-0").unwrap().0;
+    assert!(row()[1] < y, "{:?} in {y} + {h}", row());
+    assert_eq!(d.rt.presented_focus_key(), Some("upcoming-0"));
+    d.press(Key::Text(" ".into()), Mods::NONE);
+    assert!(d.picked().is_empty());
+    assert!(d.rt.presented("upcoming-0").unwrap().0[1] >= y);
+}
+
 /// Every key a row has, and the focus and the picks that go with their songs
 /// when the list changes.
 #[test]

@@ -67,7 +67,7 @@ pub(crate) fn question(
     panel(s, key, title, window)
         .shrink()
         .min_h(0.)
-        .child(says)
+        .child(super::menu::guarded(says))
         .child(answers.shrink_by(0.))
 }
 

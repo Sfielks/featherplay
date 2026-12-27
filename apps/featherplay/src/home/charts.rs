@@ -153,7 +153,7 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
         .anchored_fit(ANCHOR, Side::Bottom, Align::Start, 4.)
         .focus_return(ANCHOR)
         .hit()
-        .child(list);
+        .child(crate::ui::parts::menu::guarded(list));
     let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     crate::ui::motion::pop(panel, s.wheel.reduced.get())
 }

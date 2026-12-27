@@ -1,7 +1,7 @@
 //! The playlist tools, destination picker and confirmation forms share one
 //! overlay. A destructive action always names the list that was confirmed.
 use crate::ui::parts::{
-    self, Glyph, Say, dialog as frame_parts,
+    self, Glyph, Say, dialog as frame_parts, menu,
     pop::{Aimed, Entry, meant},
     slots,
 };
@@ -359,7 +359,12 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                         page.rows.len(),
                         ROW,
                         move |_: &State, i| format!("destination-{revision}-{i}").into(),
-                        move |s: &State, i| destination_row(s, revision, i),
+                        move |s: &State, i| {
+                            menu::virtual_row(
+                                destination_row(s, revision, i),
+                                "playlist-destinations",
+                            )
+                        },
                     )
                     // A row that is kept learns of its mark by this.
                     .virtual_rows_version((revision << 20) + s.playlists.marks.seen()),
@@ -368,7 +373,7 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         Some(Err(_)) => list = list.child(retry(s)),
         None => list = list.child(words(/* tr */ "Loading")),
     }
-    let list = col().w_full().shrink().min_h(0.).child(list);
+    let list = col().w_full().shrink().min_h(0.).child(menu::guarded(list));
     let list = list.key("playlist-picks");
     let list = motion::fits(list, (high + foot).min(MOST), s.wheel.reduced.get());
     let track = menus::picked_track(s);

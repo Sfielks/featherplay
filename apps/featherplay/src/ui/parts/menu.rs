@@ -52,51 +52,71 @@ fn reveal(scope: &str, tx: &mut rune::Tx) {
 pub(crate) fn scrolling(mut panel: El) -> El {
     let rows = std::mem::take(&mut panel.children);
     let key = format!("{}-rows", panel.key_ref().unwrap());
+    // The title bar takes presses above the page, including over a drawer.
+    let panel = panel.anchored_in("page-body");
+    let list = col()
+        .key(&key)
+        .children(rows)
+        .w_full()
+        .shrink()
+        .min_h(0.)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    panel.child(guarded(list).on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx)))
+}
+
+/// Read both from the same presented frame. Focus can move and rebuild the
+/// view before the scroll it requested has been drawn.
+pub(crate) fn when_visible(
+    tx: &mut rune::Tx,
+    scope: String,
+    name: String,
+    opening: bool,
+    press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx) + 'static,
+) {
+    let clip = Rc::new(Cell::new(None));
+    let viewport = clip.clone();
+    tx.read_presented(&*scope, move |_: &mut State, rect, tx| {
+        viewport.set(rect);
+        tx.live_only();
+    });
+    tx.read_presented_erased(name.clone(), move |s, row, tx| {
+        let visible = match (clip.get(), row) {
+            (Some(([_, top, _, high], _)), Some(([_, y, _, h], _))) => {
+                // A row taller than the viewport can only fill it.
+                let shown = (y + h).min(top + high) - y.max(top);
+                shown > 0. && shown + 0.5 >= h.min(high)
+            }
+            (None, _) => opening,
+            _ => false,
+        };
+        if visible {
+            press(s, tx);
+        } else {
+            tx.scroll_center_in_instant(scope, name);
+            tx.live_only();
+        }
+    });
+    tx.live_only();
+}
+
+/// A scrolling list in a popup or sheet. Let the opening selection answer
+/// immediately, then reveal a row scrolled out of sight before taking it.
+pub(crate) fn guarded(mut list: El) -> El {
+    let key = list.key_ref().unwrap().to_owned();
     let opening = Rc::new(Cell::new(false));
     let mut commands = Vec::new();
-    let guard = |mut row: El| {
-        let Some(press) = row.handlers.on_press.take() else {
-            return row;
+    buttons(&mut list, &mut |item, press| {
+        let Some(name) = item.key_ref().map(str::to_owned) else {
+            return;
         };
-        let initial = opening.clone();
-        let scope = key.clone();
-        let name = row.key_ref().unwrap().to_owned();
         commands.push((name.clone(), press.clone()));
-        let mut row = row.a11y_actions(&[Action::Focus, Action::Click]);
-        row.handlers.on_press = Some(Rc::new(move |s, tx| {
-            if !tx.by_keys() {
-                return press(s, tx);
-            }
-            // Read both from the same presented frame. Focus can move and
-            // rebuild the view before the scroll it requested has been drawn.
-            let clip = Rc::new(Cell::new(None));
-            let viewport = clip.clone();
-            tx.read_presented(&*scope, move |_: &mut State, rect, tx| {
-                viewport.set(rect);
-                tx.live_only();
-            });
-            let (scope, name, press) = (scope.clone(), name.clone(), press.clone());
-            let first = initial.get();
-            tx.read_presented_erased(name.clone(), move |s, row, tx| {
-                let visible = match (clip.get(), row) {
-                    (Some(([_, top, _, high], _)), Some(([_, y, _, h], _))) => {
-                        h > 0. && y >= top - 0.5 && y + h <= top + high + 0.5
-                    }
-                    (None, _) => first,
-                    _ => false,
-                };
-                if visible {
-                    press(s.into_inner(), tx);
-                } else {
-                    tx.scroll_center_in_instant(scope, name);
-                    tx.live_only();
-                }
-            });
-            tx.live_only();
-        }));
+        item.handlers.on_press = Some(checked(&key, Some((name, opening.clone())), press));
+        let row = std::mem::replace(item, el()).a11y_actions(&[Action::Focus, Action::Click]);
         let list = key.clone();
         let initial = opening.clone();
-        row.chain_on_focus_change(move |_: &mut State, focused, tx| {
+        *item = row.chain_on_focus_change(move |_: &mut State, focused, tx| {
             if !focused {
                 initial.set(false);
             }
@@ -106,9 +126,11 @@ pub(crate) fn scrolling(mut panel: El) -> El {
             } else {
                 tx.live_only();
             }
-        })
-    };
-    let mut list = col().key(&key).children(rows.into_iter().map(guard));
+        });
+    });
+    if commands.is_empty() {
+        return list;
+    }
     // Rune sends no focus change when a screen reader asks again for the
     // focused row after a scroll. Handle that request and keep named clicks.
     let scope = key.clone();
@@ -127,22 +149,59 @@ pub(crate) fn scrolling(mut panel: El) -> El {
         }
         true
     }));
-    // The title bar takes presses above the page, including over a drawer.
-    let panel = panel.anchored_in("page-body");
-    // at_chosen owns the scroll listener while a menu is open.
-    panel.child(
-        list.on_mount(move |_: &mut State, tx| {
-            opening.set(true);
+    let mount = list.handlers.on_mount.take();
+    list.handlers.on_mount = Some(Rc::new(move |s, tx| {
+        opening.set(true);
+        if let Some(mount) = &mount {
+            mount(s, tx);
+        } else {
             tx.live_only();
-        })
-        .on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx))
-        .w_full()
-        .shrink()
-        .min_h(0.)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        }),
-    )
+        }
+    }));
+    list
+}
+
+/// Virtual rows are built after the list. Rune gives each its final key
+/// when it mounts it, so use the key that received the press.
+pub(crate) fn virtual_row(mut row: El, scope: &str) -> El {
+    buttons(&mut row, &mut |item, press| {
+        item.handlers.on_press = Some(checked(scope, None, press));
+    });
+    row
+}
+
+/// Include nested buttons, such as the pictures in the lyrics menu.
+fn buttons(item: &mut El, visit: &mut impl FnMut(&mut El, rune::el::PressFn)) {
+    for child in &mut item.children {
+        buttons(child, visit);
+    }
+    if let Some(press) = item.handlers.on_press.clone() {
+        visit(item, press);
+    }
+}
+
+fn checked(
+    scope: &str,
+    fixed: Option<(String, Rc<Cell<bool>>)>,
+    press: rune::el::PressFn,
+) -> rune::el::PressFn {
+    let scope = scope.to_owned();
+    Rc::new(move |s, tx| {
+        if !tx.by_keys() {
+            return press(s, tx);
+        }
+        let (name, first) = match &fixed {
+            Some((name, opening)) => (name.clone(), opening.get()),
+            None => match tx.focused() {
+                Some(name) => (name.to_owned(), false),
+                None => return,
+            },
+        };
+        let press = press.clone();
+        when_visible(tx, scope.clone(), name, first, move |s, tx| {
+            press(s.into_inner(), tx)
+        });
+    })
 }
 
 /// Whether somebody went elsewhere in the list that is open. Until then its chosen entry

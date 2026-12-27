@@ -616,6 +616,28 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
         assert_eq!(rt.presented_focus_key(), Some(focus));
     }
 
+    // The fixed first option can scroll away while it still has focus.
+    let (x, y) = rt.find("playlist-destinations").unwrap();
+    rt.wheel(x, y, -800.);
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.scroll_offset_f64("playlist-destinations").unwrap().1 > 52.);
+    crate::probe::press(&mut rt, Key::Enter);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some("destination-new"));
+    assert_eq!(rt.scroll_offset_f64("playlist-destinations").unwrap().1, 0.);
+
+    crate::probe::press(&mut rt, Key::Down);
+    rt.wheel(x, y, -110.);
+    rt.frame(0.);
+    rt.settle_all();
+    let top = rt.presented("playlist-destinations").unwrap().0[1];
+    assert!(rt.presented(&first).unwrap().0[1] < top);
+    crate::probe::press(&mut rt, Key::Enter);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
+    assert!(rt.presented(&first).unwrap().0[1] >= top);
+
     // It is as high as its rows, up to its most.
     let panel = |rt: &rune::Runtime<State>| rt.presented("actions-panel").unwrap().0;
     let [_, _, _, most] = panel(&rt);

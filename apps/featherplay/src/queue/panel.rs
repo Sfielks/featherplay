@@ -90,6 +90,18 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, room: Room) -> El {
         .children(travel::back(s, room.end))
 }
 
+pub(crate) fn card(s: &State) -> bool {
+    s.queue_sheet_open() || s.page.is_stage()
+}
+
+pub(crate) fn in_list(s: &State, list: &str, row: El) -> El {
+    if card(s) {
+        crate::ui::parts::menu::virtual_row(row, list)
+    } else {
+        row
+    }
+}
+
 fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
     let look = &s.look;
     let coming = s.player.as_ref().map_or(0, |p| p.upcoming.len());
@@ -138,12 +150,12 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
                 coming,
                 ROW,
                 |_: &State, i| format!("queue-slot-{i}").into(),
-                move |s: &State, i| upcoming(s, i, &source),
+                move |s: &State, i| in_list(s, travel::UP_NEXT, upcoming(s, i, &source)),
             )
             // Queue rows also mount their menus and drag targets. Keep
             // about a fifth of a viewport ready on either side while moving.
             .virtual_overscan(0.18, 0.02)
-            .virtual_rows_version((coming, s.queue.revision, s.settings.autoplay));
+            .virtual_rows_version((coming, s.queue.revision, s.settings.autoplay, card(s)));
         list = list.child(prepare::List::Upcoming.watch(rows));
         // A list that ends says what comes then.
         let player = s.player.as_deref();
@@ -155,6 +167,9 @@ fn up_next(s: &State, source: Arc<Source>, room: Room) -> El {
         list = list.children(more.map(|more| s.queue.making.after(coming, more)));
     }
     let end = el().w_full().h(room.end).a11y_hidden();
+    if card(s) {
+        list = crate::ui::parts::menu::guarded(list);
+    }
     let rail = room.height - top - room.end;
     let below = col()
         .w_full()
@@ -288,12 +303,12 @@ fn recommendations(s: &State, source: Arc<Source>, room: Room) -> El {
             move |_: &State, i| format!("related-slot-{revision}-{i}").into(),
             move |s: &State, i| {
                 let entry = Song::Related(i, revision);
-                entry
-                    .track(s)
-                    .map_or_else(el, |track| song(s, entry, track, &source))
+                entry.track(s).map_or_else(el, |track| {
+                    in_list(s, travel::RELATED, song(s, entry, track, &source))
+                })
             },
         )
-        .virtual_rows_version(revision);
+        .virtual_rows_version((revision, card(s)));
     content
         .child(
             scroll(travel::RELATED)
@@ -539,12 +554,12 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
                     |_: &State, i| format!("previous-slot-{i}").into(),
                     move |s: &State, i| {
                         let entry = Song::Previous(i, revision);
-                        entry
-                            .track(s)
-                            .map_or_else(el, |track| song(s, entry, track, &source))
+                        entry.track(s).map_or_else(el, |track| {
+                            in_list(s, travel::UP_NEXT, song(s, entry, track, &source))
+                        })
                     },
                 )
-                .virtual_rows_version(revision),
+                .virtual_rows_version((revision, card(s))),
         )
         .child(
             row()

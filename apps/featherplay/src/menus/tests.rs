@@ -868,6 +868,35 @@ fn rest(rt: &mut Runtime<State>) {
     }
 }
 
+#[test]
+fn a_playlist_command_scrolled_away_takes_two_presses() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-playlist", true).unwrap();
+    let mut rt = crate::browse::tests::still(s, (1045., 419.));
+    rt.update(|_, tx| tx.focus("playlist-tools", true));
+    rest(&mut rt);
+    press(&mut rt, Key::Enter);
+    rest(&mut rt);
+    press(&mut rt, Key::End);
+    rest(&mut rt);
+    let last = "playlist-create";
+    assert_eq!(rt.presented_focus_key(), Some(last));
+    let [x, top, w, high] = rt.presented("playlist-actions").unwrap().0;
+    for key in [Key::Enter, Key::Text(" ".into())] {
+        rt.wheel(x + w * 0.5, top + high * 0.5, 800.);
+        rest(&mut rt);
+        assert!(rt.presented(last).unwrap().0[1] >= top + high);
+        press(&mut rt, key);
+        rest(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some(last));
+        let [_, y, _, h] = rt.presented(last).unwrap().0;
+        assert!(y >= top && y + h <= top + high + 0.5);
+    }
+    press(&mut rt, Key::Enter);
+    rest(&mut rt);
+    assert!(rt.presented("playlist-sheet").is_some());
+}
+
 /// A menu that lay over its button gave the second press of a double click to a row.
 #[test]
 fn a_menu_stands_beside_the_button_it_came_from() {

@@ -501,7 +501,13 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                 Some(gap) if row > gap => Some(row - 1),
                 _ => Some(row),
             };
-            let order = (slot, sc.sidebar_order, gap, count);
+            let drawer = s.sidebar.open;
+            let scope = if room.is_some() {
+                format!("sidebar-list-{slot}")
+            } else {
+                "sidebar-pages".into()
+            };
+            let order = (slot, sc.sidebar_order, gap, count, drawer, room.is_some());
             let rows = col()
                 .key("sidebar-rows")
                 .role("list")
@@ -515,7 +521,14 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                         nth(row).map_or("sidebar-gap".into(), |i| sidebar_key(s, slot, i).into())
                     },
                     move |s: &State, row| match nth(row) {
-                        Some(i) => gliding_item(s, slot, i, &drawn, "sidebar-item"),
+                        Some(i) => {
+                            let row = gliding_item(s, slot, i, &drawn, "sidebar-item");
+                            if drawer {
+                                menu::virtual_row(row, &scope)
+                            } else {
+                                row
+                            }
+                        }
                         None => el().h(GAP).a11y_hidden(),
                     },
                 )
@@ -561,6 +574,9 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
     if let Some(menu) = context_menu(s) {
         let menu = crate::frosted::Surface::Menu.apply(s, menu);
         group = group.portal("home-popup", ui::motion::pop(menu, s.wheel.reduced.get()));
+    }
+    if room.is_some() && s.sidebar.open {
+        list = menu::guarded(list);
     }
     group.child(list)
 }

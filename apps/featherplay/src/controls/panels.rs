@@ -281,7 +281,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
         }
         base = base.role("dialog").child(menu::head(look, &label, back));
     }
-    let base = base.child(
+    let base = base.child(menu::guarded(
         // As tall as its rows, and shorter where the window is.
         col()
             .key("bar-popup-content")
@@ -292,7 +292,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
                 stick_bottom: false,
             })
             .children(rows),
-    );
+    ));
     let from = if open.from == "more" {
         Some([
             bar_x + p.more(),

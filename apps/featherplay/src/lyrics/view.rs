@@ -172,7 +172,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         active,
         sung,
         size.to_bits(),
-        (height.to_bits(), reduced),
+        (height.to_bits(), reduced, crate::queue::card(s)),
         (
             act(s) as u8,
             l.tapped,
@@ -192,7 +192,8 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         motion::track(s, cx, crate::wheel::listen(list, LIST), active)
     };
     let rows = rune::memo(BODY, version, || {
-        lyric_rows(s, size, active, height, reduced, effects)
+        let rows = lyric_rows(s, size, active, height, reduced, effects);
+        crate::queue::in_list(s, LIST, rows)
     });
     page = page.child(list.w_full().child(rows));
     let resume = l.follow.paused() && !lines.is_empty();
@@ -313,10 +314,13 @@ fn status(s: &State) -> El {
         );
     }
     // As where nothing comes next.
-    scroll("lyrics-empty")
-        .px(INSET)
-        .pt(18.)
-        .child(list::empty(look, &message, &s.tr(why), actions))
+    let list = scroll("lyrics-empty").px(INSET).pt(18.).child(list::empty(
+        look,
+        &message,
+        &s.tr(why),
+        actions,
+    ));
+    crate::queue::in_list(s, "lyrics-empty", list)
 }
 
 pub(super) fn status_text(s: &State) -> &'static str {

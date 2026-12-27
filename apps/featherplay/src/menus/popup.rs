@@ -204,7 +204,7 @@ pub(super) fn panel(
         .padding(8.)
         .child(heading)
         .child(divider(s))
-        .child(list)
+        .child(crate::ui::parts::menu::guarded(list))
         .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
     let back = if let Some(Anchor::Button { back, .. }) = anchor {
         // A coming song can be in another row by now.

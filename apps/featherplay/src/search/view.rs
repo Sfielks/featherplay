@@ -443,6 +443,19 @@ fn row_key(s: &State, index: usize) -> String {
     format!("suggestion-{}-{index}", s.search.revision)
 }
 
+/// Enter comes from the field, even when it takes a row of the list.
+pub(super) fn submit_choice(s: &mut State, index: usize, tx: &mut Tx) {
+    if list_height(&s.search) <= s.search.surface.height.get() {
+        return pick(s, index, tx);
+    }
+    let list = format!("suggestions-{}", s.search.revision);
+    crate::ui::parts::menu::when_visible(tx, list, row_key(s, index), false, move |s, tx| {
+        if let Some(s) = s.cast::<State>() {
+            pick(s, index, tx);
+        }
+    });
+}
+
 fn option(s: &State, index: usize, label: &str, height: f32) -> El {
     let t = &s.theme;
     let revision = s.search.revision;
@@ -762,7 +775,11 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         .clip_corners(corners);
     let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
     let panel = crate::frosted::late(s, panel);
-    let rows = col().w_full().h_full().padding(8.).child(items);
+    let rows = col()
+        .w_full()
+        .h_full()
+        .padding(8.)
+        .child(crate::ui::parts::menu::guarded(items));
     let panel = panel.child(rows);
     if reduced {
         return Some(panel);
@@ -815,6 +832,53 @@ fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
     rt.key_up(Key::Enter.into());
     rt.frame(0.);
     assert_eq!(crate::browse::query(&rt.state), Some("first"));
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn enter_reveals_a_suggestion_scrolled_away_from_the_field() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    assert!(super::bind(&mut s));
+    let mut rt = crate::browse::tests::still(s, (1045., 419.));
+    rt.click("search");
+    rt.key(Key::Text("song".into()).into());
+    rt.frame(0.);
+    rt.update(|s, _| {
+        s.search.cancel();
+        let queries = (0..10)
+            .map(|i| featherplay_ytm::QuerySuggestion {
+                text: format!("song {i}"),
+                typed: 4,
+                history: false,
+            })
+            .collect();
+        s.search.show(
+            featherplay_ytm::SearchSuggestions {
+                queries,
+                results: vec![],
+            },
+            vec![],
+            true,
+        );
+    });
+    rt.frame(0.);
+    crate::probe::press(&mut rt, Key::Down);
+    let list = format!("suggestions-{}", rt.state.search.revision);
+    let [x, y, w, h] = rt.presented(&list).unwrap().0;
+    let first = row_key(&rt.state, 0);
+    rt.wheel(x + w * 0.5, y + h * 0.5, -800.);
+    for _ in 0..30 {
+        rt.frame(0.02);
+    }
+    let row = rt.presented(&first).unwrap().0;
+    assert!(row[1] + row[3] <= y, "first {row:?} in {y} + {h}");
+    assert_eq!(rt.state.search.selected, Some(0));
+    crate::probe::press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("search"));
+    assert!(rt.presented(&first).unwrap().0[1] >= y);
+    crate::probe::press(&mut rt, Key::Enter);
+    assert_eq!(crate::browse::query(&rt.state), Some("song 0"));
 }
 
 #[cfg(all(test, feature = "probe"))]

@@ -651,7 +651,8 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         let inside = el().size(w, long - FOOT).shrink_by(0.).children(asks);
         let list = crate::ui::scroll("playlist-questions");
         let list = list.scroll_fade(rune::ScrollFade::strength(24.));
-        vec![list.absolute(0., 0.).size(w, h - FOOT - 12.).child(inside)]
+        let list = list.absolute(0., 0.).size(w, h - FOOT - 12.).child(inside);
+        vec![crate::ui::parts::menu::guarded(list)]
     } else {
         asks.collect()
     };

@@ -449,7 +449,7 @@ fn submit(s: &mut State, tx: &mut Tx) {
         return;
     }
     if let Some(index) = s.search.selected {
-        pick(s, index, tx);
+        view::submit_choice(s, index, tx);
     } else {
         let query = s.search.edit.text.trim().to_owned();
         if !query.is_empty() {

@@ -27,7 +27,7 @@ mod tabs;
 mod travel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use panel::ROW;
-pub(crate) use panel::{Room, own, view};
+pub(crate) use panel::{Room, card, in_list, own, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
 pub(crate) use song::Song;
 pub(crate) use travel::{ends, parts, scrolled};

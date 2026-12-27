@@ -890,7 +890,12 @@ fn navigation(
         );
     }
     base = if tight {
-        base.child(top.child(lists))
+        let links = top.child(lists);
+        base.child(if s.sidebar.open {
+            ui::parts::menu::guarded(links)
+        } else {
+            links
+        })
     } else {
         let slot = col()
             .w_full()
@@ -1005,6 +1010,19 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
             let [_, y, _, h] = rt.presented(key).unwrap().0;
             let clear = top + high - y - h;
             assert!(clear >= 24., "{key} at {width} has {clear} points below it");
+        }
+        if width == 480. {
+            rt.update(|_, tx| tx.focus("history", true));
+            rt.frame(0.);
+            rt.settle_all();
+            let [x, y, w, h] = rt.presented("sidebar-pages").unwrap().0;
+            rt.wheel(x + w * 0.5, y + h * 0.5, -900.);
+            rt.frame(0.);
+            rt.settle_all();
+            assert!(rt.presented("history").unwrap().0[1] + HIGH < y);
+            crate::probe::press(&mut rt, rune::Key::Enter);
+            assert_eq!(rt.presented_focus_key(), Some("history"));
+            assert!(rt.presented("history").unwrap().0[1] >= y);
         }
     }
 }

@@ -708,9 +708,13 @@ fn a_list_opens_with_its_chosen_entry_in_view() {
         rt.update(move |s, _| plug(s, 24));
         steps(&mut rt, false);
         assert_eq!(at(&rt), was, "{what}");
+        let (_, y, end) = row(&rt);
+        let [_, top, _, h] = rt.presented(list).unwrap().0;
+        assert!(y < top || end > top + h, "{what}");
         rt.key(Key::Enter.into());
         rt.key_up(Key::Enter.into());
         rt.frame(TICK);
+        steps(&mut rt, true);
         let chosen = rt.state.settings.output_device.as_deref();
         assert_eq!(chosen, Some("Studio 16"), "{what}");
     }

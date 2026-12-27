@@ -692,7 +692,7 @@ fn action_panel(s: &State, width: f32, heading: &str, name: El, contents: El) ->
             // Rune starts on the first enabled action and skips disabled
             // rating or pin commands as the active account changes.
             dismiss = dismiss.tab_index(-1);
-            contents
+            crate::ui::parts::menu::guarded(contents)
                 .focus_group()
                 .focus_group_axis(FocusGroupAxis::Vertical)
                 .focus_group_wrap(true)

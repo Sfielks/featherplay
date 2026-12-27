@@ -529,7 +529,8 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         .h(rect[3])
         .padding(PAD);
     let inside = if high < aside.high() {
-        inside.child(entries(crate::ui::scroll(SCROLL).w_full()))
+        let list = entries(crate::ui::scroll(SCROLL).w_full());
+        inside.child(crate::ui::parts::menu::guarded(list))
     } else {
         entries(inside)
     };

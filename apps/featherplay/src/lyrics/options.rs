@@ -330,7 +330,7 @@ pub(super) fn chooser(s: &State) -> El {
         let none = s.tr("None of these: no lyrics for this song");
         pill("lyrics-none", &none).on_press(|s: &mut State| pick(s, Some(LyricsPick::None)))
     };
-    dialog.child(list).child(
+    dialog.child(crate::ui::parts::menu::guarded(list)).child(
         row()
             .gap(8.)
             .flex_wrap()
