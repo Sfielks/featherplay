@@ -32,7 +32,9 @@ pub(super) const PAGES: [Page; 12] = [
 ];
 
 /// Moved by `scene` on its own clock, and gone when that stops.
-const STAGE: [&str; 7] = [
+const STAGE: [&str; 8] = [
+    // It leaves with the library under the song's light, from a layer of its own.
+    "page-header",
     "now-field",
     "now-flight",
     "bar-page",
