@@ -215,6 +215,32 @@ fn the_space_beside_a_short_title_opens_the_song_but_its_links_and_neighbours_do
 }
 
 #[test]
+fn short_final_artist_keeps_a_link() {
+    use featherplay_core::model::{ArtistId, ArtistRef};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1568.);
+    for last in ["I", "J", "V", "i"] {
+        let mut player = rt.state.player.clone().unwrap();
+        player.current.as_mut().unwrap().artists = ["Jay", last]
+            .into_iter()
+            .map(|name| ArtistRef {
+                name: name.into(),
+                id: Some(ArtistId(name.into())),
+            })
+            .collect();
+        report(&mut rt, UiEvent::Player(player));
+        rt.frame(0.5);
+        for area in ["home", "bar"] {
+            assert!(rt.find(&format!("{area}-artist")).is_some(), "{area}: Jay");
+            assert!(
+                rt.find(&format!("{area}-artist-1")).is_some(),
+                "{area}: {last}"
+            );
+        }
+    }
+}
+
+#[test]
 fn short_credits_show_every_letter() {
     use featherplay_core::model::ArtistRef;
     let _scope = HeadlessScopeGuard::enter();

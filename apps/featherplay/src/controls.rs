@@ -321,18 +321,7 @@ pub(crate) fn artist_width(track: &Track, joined: &str, style: rune::TextStyle) 
     if track.artists.len() < 2 {
         return whole;
     }
-    let comma = width(", ");
-    let names = track
-        .artists
-        .iter()
-        .map(|a| a.name.trim())
-        .filter(|s| !s.is_empty());
-    let parts = names
-        .enumerate()
-        .map(|(i, name)| {
-            width(&featherplay_core::text::plain(name)) + if i == 0 { 0. } else { comma }
-        })
-        .sum::<f32>();
+    let parts = artist_parts_width(&track.artists, width);
     // Keep the existing spacing when the last name already fits.
     if parts > whole + 0.5 {
         parts.ceil()
@@ -341,8 +330,21 @@ pub(crate) fn artist_width(track: &Track, joined: &str, style: rune::TextStyle) 
     }
 }
 
-/// Only the names we draw get targets. Keep the comma with the next name,
-/// and room for an ellipsis if there are still more names after this one.
+fn artist_parts_width(artists: &[ArtistRef], width: impl Fn(&str) -> f32) -> f32 {
+    let comma = width(", ");
+    let names = artists
+        .iter()
+        .map(|a| a.name.trim())
+        .filter(|s| !s.is_empty());
+    names
+        .enumerate()
+        .map(|(i, name)| {
+            width(&featherplay_core::text::plain(name)) + if i == 0 { 0. } else { comma }
+        })
+        .sum()
+}
+
+/// Only the names we draw get targets. Keep the comma with the next name.
 pub(crate) fn artist_line(
     track: &Track,
     style: rune::TextStyle,
@@ -365,12 +367,14 @@ pub(crate) fn artist_line(
         if next {
             left -= width(", ");
         }
-        let more = names.peek().is_some();
         let wide = width(&name);
-        // The room was measured as one text. Name by name comes out a hair wider,
-        // and that must not cut the last one.
-        let reserve = if more { width("…") } else { -0.5 };
-        let short = (wide + reserve > left).then(|| {
+        // A comma and a short final name can be narrower than the ellipsis.
+        // Allow the same rounding difference as artist_width.
+        let cut = wide > left + 0.5
+            || (names.peek().is_some()
+                && wide + width("…") > left
+                && artist_parts_width(&track.artists[i..], width) > left + 0.5);
+        let short = cut.then(|| {
             let end = format!("{name}…");
             crate::song::cut(&end, style, left).unwrap_or(end)
         });
