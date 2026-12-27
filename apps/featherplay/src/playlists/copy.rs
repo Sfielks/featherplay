@@ -492,12 +492,6 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
         }
         return;
     };
-    let Some(title) = creation_title(s, &id, &job.new.name) else {
-        return;
-    };
-    if title != job.new.name {
-        Arc::make_mut(&mut job).new.name = title;
-    }
     if matches!(
         end,
         Err(Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound))
@@ -509,16 +503,25 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
         }));
         return;
     }
-    // The create reply stands even if a later append stopped. Resuming only
-    // updates the existing playlist and never offers to undo its creation.
-    let item = makes.then(|| created(s, &id, &job.new.name, end.as_ref().ok().copied()));
     let ids = wish
         .songs
         .iter()
         .filter(|i| i.added())
         .filter_map(Item::track)
         .map(|t| t.id.clone());
-    s.playlists.marks.came(&id, ids);
+    let Some(item) = confirmed(
+        s,
+        &id,
+        &job.new.name,
+        makes,
+        end.as_ref().ok().copied(),
+        ids,
+    ) else {
+        return;
+    };
+    if item.title != job.new.name {
+        Arc::make_mut(&mut job).new.name.clone_from(&item.title);
+    }
     let undo = {
         let (job, id) = (job.clone(), id.clone());
         move |s: &mut State| take_back(s, &job, id.clone())
@@ -569,7 +572,6 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
             return;
         }
     };
-    let item = item.unwrap_or_else(|| updated(s, &id, &job.new.name));
     let notice = if job.picks || !makes {
         notice
     } else if wish.unseen() {

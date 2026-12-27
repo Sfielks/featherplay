@@ -153,8 +153,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    5,000 songs. Choose at least one song to create a playlist from an import.
    Check the result for missing songs. If featherplay can't read the new
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
-   for you to resume in the same account. Once the songs are checked, the new playlist
-   appears in the sidebar. Only the message confirming creation offers **Undo**.
+   for you to resume in the same account. Once the service confirms creation, the
+   playlist appears in the sidebar and **Add to playlist**, even if adding songs stops.
+   Only the message confirming creation offers **Undo**.
    It deletes the whole playlist. Adding more songs later offers **Open**.
 
 If you delete that playlist in featherplay, an unfinished import keeps your choices.

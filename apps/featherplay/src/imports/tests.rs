@@ -16,6 +16,45 @@ use crate::playlists::copy::Book;
 type Shared = Arc<Mutex<Book>>;
 
 #[test]
+fn a_resumed_import_appears_in_both_playlist_lists() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(
+        mine(Book {
+            loses: Some(2),
+            ..Default::default()
+        }),
+        folder.path(),
+    );
+    rt.update(|s, tx| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists);
+        preview(s, "done", tx).unwrap();
+    });
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(rt.state.imports.wish().unwrap().pending());
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    // A cached list can still lack it when the person resumes the job.
+    rt.update(|s, _| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists);
+        *s.playlists = Default::default();
+        s.playlists.pretend = Some(book.clone());
+    });
+    press(&mut rt, "import-rest");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    let wish = rt.state.imports.wish().unwrap();
+    assert_eq!(book.lock().unwrap().writes, 2);
+    assert!(wish.writing.as_ref().unwrap().measured.is_some());
+    let id = &wish.playlist().unwrap().0;
+    let rows = rt.state.home.destinations().unwrap();
+    assert!(rt.state.home.sidebar_playlist(id).is_some());
+    assert!(rows.complete && rows.rows.iter().any(|row| row.id.0 == *id));
+    assert!(!crate::playlists::made(&rt.state, id));
+    assert!(rt.find_by_role("button", "Undo").is_err());
+}
+
+#[test]
 fn adding_to_an_import_does_not_reconfirm_removed_songs() {
     use crate::playlists::marks;
     let _scope = HeadlessScopeGuard::enter();
@@ -867,7 +906,7 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     makes(&mut rt);
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(stands(&rt.state), Some(Stand::Unseen));
-    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
     assert!(rt.find("notice-open").is_none());
     // The person looks too, in vain, and leaves the page.
     rt.click("import-check");
@@ -886,6 +925,7 @@ fn a_playlist_that_was_not_read_is_looked_at_again() {
     let (mut rt, book) = library(mine(there), folder.path());
     until(&mut rt, |s| s.imports.jobs.iter().any(Job::finished));
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    assert!(!crate::playlists::made(&rt.state, "PLcopy1"));
     assert_eq!(book.lock().unwrap().writes, 0);
     rt.update(|s, _| s.navigate(Page::Home));
     assert!(rt.state.imports.jobs.is_empty());

@@ -702,13 +702,12 @@ fn new_playlist(s: &mut State, source: Arc<Source>, title: String, privacy: Play
     };
     request(s, source, work, move |s, result| match result {
         Ok(Some(id)) => {
-            let Some(title) = creation_title(s, &id, &title) else {
+            let Some(list) = confirmed(s, &id, &title, true, Some(0), []) else {
                 return;
             };
-            let item = created(s, &id, &title, Some(0));
-            let message = Message::of(title, tr!("Playlist created")).done();
+            let message = Message::of(list.title.as_str(), tr!("Playlist created")).done();
             let now = s.playlists.revision == revision;
-            announce(s, item, message, now);
+            announce(s, list, message, now);
         }
         Ok(None) => {
             let line = s.tr("The music service didn't answer. Look in your library.");

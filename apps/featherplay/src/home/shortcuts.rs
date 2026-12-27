@@ -733,8 +733,10 @@ impl Shortcuts {
                 self.playlist_owners.retain(|id, _| !ids.contains(id));
             }
         } else {
-            if made {
+            if matches!(item, HomeItem::Playlist(p) if p.owned) {
                 self.playlist_owners.insert(entry.id.clone(), true);
+            }
+            if made {
                 // Above the other recent rows, in the short sidebar too.
                 note(&mut self.recent, entry.clone());
             }

@@ -451,8 +451,10 @@ Under `apps/featherplay/src/`, start with these modules.
   but leaves its file row unconfirmed. Only choosing that row again makes it
   eligible for **Add the rest**. If the read fails, `write::look` can repeat it
   without writing to the account.
-  Only the operation that created a playlist can offer to undo it. Later additions
-  refresh the existing playlist. A confirmed rename or its undo saves the new
+  `playlists::confirmed` puts acknowledged playlists into the sidebar and picker,
+  even after an interrupted write. Later checks and additions can restore a missing
+  row without registering a new creation. Only the operation that created a playlist
+  can offer to undo it. A confirmed rename or its undo saves the new
   name in the import linked to that account and playlist ID.
   After a successful local deletion, `imports::deleted` drops any operation
   for that playlist, clears its ID and delivery states and saves the answers.

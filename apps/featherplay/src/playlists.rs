@@ -392,37 +392,6 @@ pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
     }
 }
 
-/// An import made this one, or read again that it has these songs, which can be said or not.
-pub(crate) fn imported(
-    s: &mut State,
-    id: PlaylistId,
-    songs: impl Iterator<Item = TrackId>,
-    name: &str,
-    new_count: Option<usize>,
-    message: Option<Message>,
-) {
-    if s.browse.saves.gone(&id.0) {
-        return;
-    }
-    s.playlists.marks.came(&id, songs);
-    let item = match new_count {
-        Some(count) => created(s, &id, name, Some(count)),
-        None => updated(s, &id, name),
-    };
-    if let Some(message) = message {
-        announce(s, item, message, false);
-    }
-}
-
-fn updated(s: &mut State, id: &PlaylistId, name: &str) -> featherplay_ytm::HomeItem {
-    // announce refreshes Library. The playlist itself can also be open.
-    s.browse.forget_playlist(id);
-    if browse::Visit::shows_playlist(s, id) {
-        browse::refresh_playlist(s);
-    }
-    featherplay_ytm::HomeItem::Playlist(dialog::named(&id.0, name))
-}
-
 /// The playlist of an import goes again.
 pub(crate) fn unimport(
     s: &mut State,
@@ -687,34 +656,44 @@ fn refresh(s: &mut State, id: &PlaylistId) {
     }
 }
 
-/// A library read can expose the playlist for editing before its create reply arrives.
-fn creation_title(s: &State, id: &PlaylistId, requested: &str) -> Option<String> {
-    let saves = &s.browse.saves;
-    (!saves.gone(&id.0)).then(|| saves.local_title(&id.0).unwrap_or(requested).to_owned())
-}
-
-/// A successful create is a library write even if the list takes a while to
-/// catch up. Bound both the ownership hints and the rows kept for late reads.
-fn created(
+/// A create reply or a successful check of a linked playlist can be ahead
+/// of Library. Restore a missing row without treating a resume as a creation.
+pub(crate) fn confirmed(
     s: &mut State,
     id: &PlaylistId,
     title: &str,
+    makes: bool,
     count: Option<usize>,
-) -> featherplay_ytm::HomeItem {
-    const RECENT: usize = 256;
-    let recent = &mut s.playlists.created;
-    recent.retain(|other| !same(other, id));
-    recent.push_front(id.clone());
-    if recent.len() > RECENT
-        && let Some(old) = recent.pop_back()
-    {
-        s.browse.saves.forget_creation(&old);
+    songs: impl IntoIterator<Item = TrackId>,
+) -> Option<PlaylistSummary> {
+    let key = bare_playlist_id(&id.0);
+    if key.trim().is_empty() || s.browse.saves.gone(key) {
+        return None;
     }
+    let title = s.browse.saves.local_title(key).unwrap_or(title);
     let list = PlaylistSummary {
         owned: true,
         count: count.and_then(|n| u32::try_from(n).ok()),
         ..dialog::named(&id.0, title)
     };
+    s.playlists.marks.came(id, songs);
+    if makes {
+        const RECENT: usize = 256;
+        let recent = &mut s.playlists.created;
+        recent.retain(|other| !same(other, id));
+        recent.push_front(id.clone());
+        if recent.len() > RECENT
+            && let Some(old) = recent.pop_back()
+        {
+            s.browse.saves.forget_creation(&old);
+        }
+        crate::home::filled(s, id, &list.title);
+    } else {
+        s.browse.forget_playlist(id);
+        if browse::Visit::shows_playlist(s, id) {
+            browse::refresh_playlist(s);
+        }
+    }
     // Keep an open picker's existing rows under the same keys and pointer.
     if let Some(Dialog {
         mode: Mode::Add(_),
@@ -725,18 +704,21 @@ fn created(
     {
         page.rows.push(list.clone());
     }
-    let item = featherplay_ytm::HomeItem::Playlist(list);
-    crate::home::filled(s, id, title);
-    crate::home::opened(s, &item);
-    browse::changed(s, &item, None, true);
-    item
+    if makes || s.home.sidebar_playlist(key).is_none() {
+        let item = featherplay_ytm::HomeItem::Playlist(list.clone());
+        if makes {
+            crate::home::opened(s, &item);
+        }
+        browse::changed(s, &item, None, true);
+    }
+    Some(list)
 }
 
-fn announce(s: &mut State, item: featherplay_ytm::HomeItem, message: Message, open_now: bool) {
+pub(crate) fn announce(s: &mut State, list: PlaylistSummary, message: Message, open_now: bool) {
     let origin = s.source();
     let open = move |s: &mut State| {
         if menus::current(s, &origin) && !crate::account::pending(s) {
-            s.open_item(item.clone());
+            s.open_item(featherplay_ytm::HomeItem::Playlist(list.clone()));
         }
     };
     if open_now && !menus::visible(s) && !s.asking() && !crate::account::pending(s) {
@@ -824,15 +806,21 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                 result,
             } => match result {
                 Ok(id) => {
-                    let Some(title) = creation_title(s, id, title) else {
+                    let Some(list) = confirmed(
+                        s,
+                        id,
+                        title,
+                        true,
+                        Some(tracks.len()),
+                        tracks.iter().cloned(),
+                    ) else {
                         return;
                     };
-                    s.playlists.marks.came(id, tracks.iter().cloned());
                     let songs = s.player.as_ref().map(|p| p.upcoming.clone());
-                    let message = Message::of(title.as_str(), tr!("Saved as a playlist")).done();
+                    let message =
+                        Message::of(list.title.as_str(), tr!("Saved as a playlist")).done();
                     let message = message.songs(s, songs.iter().flat_map(|songs| songs.iter()));
-                    let item = created(s, id, &title, Some(tracks.len()));
-                    announce(s, item, message, false);
+                    announce(s, list, message, false);
                 }
                 Err(e) => s.tell(menus::failed(s, title, tr!("Couldn't save the queue."), e)),
             },

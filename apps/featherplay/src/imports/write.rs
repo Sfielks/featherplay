@@ -653,21 +653,28 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
         };
         let mut wish = match account.claim().await {
             Ok(wish) => wish,
-            Err(stop) => return Ok((None, Err(stop))),
+            Err(stop) => return Ok((None, Err(stop), false)),
         };
+        let mut known = makes;
         let result = async {
             if does == Does::Adds {
-                write::write(&account, &mut wish, |n| say(n, false)).await?;
+                write::write(&account, &mut wish, |n| {
+                    // Progress starts after the create or the read on resume.
+                    known = true;
+                    say(n, false);
+                })
+                .await?;
                 say(wish.sent(), true);
             }
             write::check(&account, &mut wish).await
         }
         .await;
-        Ok((Some(wish), result.map_err(Stop::Write)))
+        known |= matches!(result, Ok(_) | Err(Halt::Visibility(_)));
+        Ok((Some(wish), result.map_err(Stop::Write), known))
     };
     menus::request(s, source, work, move |s, end| {
-        if let Ok((progress, end)) = end {
-            ended(s, number, makes, progress, end);
+        if let Ok((progress, end, known)) = end {
+            ended(s, number, makes, progress, end, known);
         }
     });
 }
@@ -678,6 +685,7 @@ fn ended(
     makes: bool,
     progress: Option<Wish>,
     end: Result<usize, Stop>,
+    known: bool,
 ) {
     let Some(writes) = s.imports.writes.take_if(|w| w.number == number) else {
         return;
@@ -688,8 +696,6 @@ fn ended(
         return;
     };
     let wish = &mut job.lists[list];
-    let first_read = matches!(does, Does::Looks { .. })
-        && wish.writing.as_ref().is_some_and(|w| w.measured.is_none());
     // Earlier confirmations survive removal elsewhere. Only a new confirmation
     // proves membership for the picker on this read.
     let mut confirmed = Vec::new();
@@ -713,11 +719,37 @@ fn ended(
         wish.unmade();
     }
     let unseen = wish.unseen();
+    let target = wish.playlist().cloned();
+    let whole = wish.lacks() == Some(0);
+    let missing = matches!(
+        end,
+        Err(Stop::Write(
+            Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound)
+        ))
+    );
+    let gone = missing && (matches!(does, Does::Looks { .. }) || !unseen);
+    if gone && !quiet {
+        wish.unmade();
+    }
+    // A create can succeed even when a later append or the count fails.
+    let playlist = target.as_ref().and_then(|target| {
+        if missing || !known {
+            return None;
+        }
+        crate::playlists::confirmed(
+            s,
+            target,
+            &name,
+            makes,
+            end.as_ref().ok().copied(),
+            confirmed,
+        )
+    });
     match end {
         Err(_) if quiet => {}
         Err(Stop::Another) => s.mention(s.tr("This import belongs to another account")),
         Err(Stop::Failed(e) | Stop::Write(Halt::Unmade(Unmade::Failed(e)))) => {
-            let what = if wish.playlist().is_none() {
+            let what = if target.is_none() {
                 tr!("Couldn't create the playlist.")
             } else {
                 tr!("Couldn't add the songs.")
@@ -729,12 +761,7 @@ fn ended(
                 Halt::Read(ApiError::ConsentRequired) | Halt::Failed(ApiError::ConsentRequired) => {
                     s.tr(crate::home::CONSENT)
                 }
-                Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound)
-                    if matches!(does, Does::Looks { .. }) || !unseen =>
-                {
-                    wish.unmade();
-                    s.tr("This playlist isn't in your library any more")
-                }
+                _ if gone => s.tr("This playlist isn't in your library any more"),
                 Halt::Unmade(_) => s.tr("The music service didn't answer. Look in your library."),
                 Halt::Unanswered => crate::playlists::copy::unanswered(s),
                 Halt::Visibility(p) => crate::playlists::copy::visibility(s, *p),
@@ -755,15 +782,14 @@ fn ended(
             s.tell(message);
         }
         Ok(has) => {
-            let Some(target) = wish.playlist().cloned() else {
+            let Some(playlist) = playlist else {
                 return;
             };
-            let whole = wish.lacks() == Some(0);
             let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
             let told = if quiet && whole {
                 None
             } else if whole && makes {
-                let list_id = target.clone();
+                let list_id = playlist.id.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
             } else if whole {
@@ -771,8 +797,9 @@ fn ended(
             } else {
                 Some(about(s, line).failed().act(s.tr("Open import"), open))
             };
-            let new = (makes || first_read).then_some(has);
-            crate::playlists::imported(s, target, confirmed.into_iter(), &name, new, told);
+            if let Some(message) = told {
+                crate::playlists::announce(s, playlist, message, false);
+            }
         }
     }
     if unseen {
