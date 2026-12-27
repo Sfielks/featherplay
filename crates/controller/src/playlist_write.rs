@@ -338,6 +338,11 @@ pub async fn write_rest(
             made.open = 0;
             return Err(Halt::Unkept);
         }
+        // The ordered writer may have waited through a change of login. Leave
+        // the checkpoint pending so a later resume checks the playlist first.
+        if !account.may() {
+            return Err(Halt::Failed(ApiError::SignInRequired));
+        }
         match account.append(&made.id, part).await {
             Ok(came) => {
                 made.unseen |= came != part.len();

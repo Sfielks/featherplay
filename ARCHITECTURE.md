@@ -366,7 +366,8 @@ Under `apps/featherplay/src/`, start with these modules.
   pause of `REST` when the service asks for fewer, and waits without giving a song up while
   there is no connection) and keeps every import with its answers in
   `state.rs`. One import searches at a time, and none starts by itself. The writing is the
-  copy's `playlist_write`, with each step on the disk before it is sent (`Account::keep`): an
+  copy's `playlist_write`, with each step on the disk before it is sent (`Account::keep`).
+  After the save the writer checks that the operation and login are still current. An
   answer that is lost stays lost after a restart, and only a person can say that there is no
   playlist. The answer to a create says nothing about its songs: until the playlist was read
   they count as unseen, the import stays, and `write::look` reads it at the next chance. An answer that is listened to has a voice of its own (`controller/aside.rs`)

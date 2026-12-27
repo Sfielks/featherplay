@@ -31,6 +31,8 @@ pub(super) enum Does {
 
 /// The one that is being written.
 pub(super) struct Writes {
+    /// Dropped when this operation is cut off, even if the same account signs back in.
+    _live: Arc<()>,
     pub job: u64,
     list: usize,
     number: u64,
@@ -51,6 +53,7 @@ impl Writes {
     #[cfg(feature = "probe")]
     pub(super) fn shown(job: u64, done: usize, of: usize, checks: bool) -> Self {
         Self {
+            _live: Arc::new(()),
             job,
             list: 0,
             number: 0,
@@ -438,6 +441,7 @@ pub(super) fn cut_off(s: &mut State) {
 
 /// The account, with every step on the disk before it is taken.
 struct Kept {
+    live: std::sync::Weak<()>,
     service: Service,
     post: crate::state::Post,
     number: u64,
@@ -492,7 +496,7 @@ impl Kept {
 
 impl Account for Kept {
     fn may(&self) -> bool {
-        self.service.may()
+        self.live.upgrade().is_some() && self.service.may()
     }
     async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         self.service.named(name).await
@@ -563,7 +567,10 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
         return;
     }
     let number = s.imports.next_number();
+    let live = Arc::new(());
+    let operation = Arc::downgrade(&live);
     s.imports.writes = Some(Writes {
+        _live: live,
         job: id,
         list,
         number,
@@ -585,6 +592,7 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
     }
     changed(s);
     let account = Kept {
+        live: operation,
         service: Service::new(s, &source),
         post: s.post(),
         number,

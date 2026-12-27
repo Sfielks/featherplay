@@ -27,6 +27,7 @@ struct Service {
     fates: Mutex<Vec<Fate>>,
     writes: Mutex<Vec<String>>,
     kept: Mutex<Option<Made>>,
+    revoke_on_save: bool,
 }
 
 impl Service {
@@ -52,7 +53,7 @@ impl Service {
 
 impl Account for Service {
     fn may(&self) -> bool {
-        true
+        !self.revoke_on_save || self.kept.lock().unwrap().is_none()
     }
     async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         let lists = self.lists.lock().unwrap();
@@ -186,6 +187,25 @@ async fn a_playlist_is_found_by_its_songs() {
     assert_eq!((found.id.0.as_str(), found.sent), ("1", 40));
     service.lists.lock().unwrap()[1].1.clear();
     assert_eq!(find(&service, &new).await, Ok(None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_during_the_checkpoint_stops_the_next_write() {
+    let new = new("a b a c".split(' ').map(String::from));
+    let mut service = Service {
+        revoke_on_save: true,
+        ..Service::default()
+    };
+    let mut made = create(&service, &new).await.unwrap();
+    let rest = write_rest(&service, &mut made, &new.songs, |_| ()).await;
+    assert_eq!(rest, Err(Halt::Failed(ApiError::SignInRequired)));
+    assert_eq!(service.writes.lock().unwrap().len(), 1);
+    assert_eq!(made.settled(4), 4);
+    service.revoke_on_save = false;
+    write_rest(&service, &mut made, &new.songs, |_| ())
+        .await
+        .unwrap();
+    assert_eq!(service.lists.lock().unwrap()[0].1, new.songs);
 }
 
 /// Whatever gets lost, there is no second playlist and no song too many.
