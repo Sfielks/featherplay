@@ -263,7 +263,7 @@ pub(crate) fn message(s: &State) -> Option<Message> {
     let (card, action) = problem.card();
     let (primary, close) = (problem.clone(), problem.clone());
     let source = s.source();
-    let mut message = card.failed();
+    let mut message = card.failed().whole();
     if matches!(problem.as_ref(), Problem::Lastfm) {
         let brainz = problem.clone();
         let name = s.tr("Scrobble to ListenBrainz");

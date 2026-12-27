@@ -968,8 +968,7 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.tells(third));
         assert_eq!(there(&rt), ["first", "second", "third"]);
-        rt.pointer_move(1., 1.);
-        rt.frame(0.);
+        rt.frame(0.3);
         rt.click("notice-act");
         wait_for(&mut rt, "Undo", |rt| there(rt).len() < 3);
         assert_eq!(there(&rt), ["first", "second"]);

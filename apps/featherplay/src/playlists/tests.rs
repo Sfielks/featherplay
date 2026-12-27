@@ -798,8 +798,7 @@ fn retrying_an_add_shows_only_the_missing_songs_before_choosing() {
     assert!(blue.contains("Blue") && !blue.contains("Anchor"), "{blue}");
     tap(&mut rt, at);
     assert!(!dialog_open(&rt.state));
-    rt.pointer_move(1., 1.);
-    rt.frame(0.);
+    rt.frame(0.6);
     rt.click("notice-act");
     rt.frame(0.);
     assert!(dialog_open(&rt.state));

@@ -130,8 +130,13 @@ impl Lay {
         let lines = if message.wraps() {
             // The sentence gets three lines. Give the explanation up to two
             // and let a long name use what is left.
-            let event = event.map_or(0., |event| high(event, second, words, 2));
-            let left = 3 - (event / second.line_height).ceil() as usize;
+            let most = if message.whole { usize::MAX } else { 2 };
+            let event = event.map_or(0., |event| high(event, second, words, most));
+            let left = if message.whole {
+                most
+            } else {
+                3 - (event / second.line_height).ceil() as usize
+            };
             [high(&message.thing, style, words, left), event]
         } else {
             [19., if event.is_some() { 18. } else { 0. }]
@@ -408,7 +413,7 @@ impl Face<'_> {
             let button = if self.last {
                 button
             } else {
-                button.on_aimed_press(target, move |s: &mut State, tx| press(s, id, i, tx))
+                button.on_aimed_press(target, move |s: &mut State, _| press(s, id, i))
             };
             all.push((button.absolute(*x, *y), !act.plain));
         }
@@ -454,9 +459,6 @@ impl Face<'_> {
 /// again.
 fn hold(s: &mut State, which: usize, on: bool, tx: &mut rune::Tx) {
     s.messages.held[which] = on;
-    if which == 0 && !on {
-        s.messages.replaced = None;
-    }
     tx.live_only();
     tx.request_poll();
 }

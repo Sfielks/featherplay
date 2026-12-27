@@ -207,6 +207,10 @@ fn until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
 }
 
 fn press(rt: &mut Runtime<State>, key: &str) {
+    if key.starts_with("notice-") {
+        // A button that took another's place waits for a new press.
+        rt.frame(0.6);
+    }
     rt.click(key);
     rt.frame(0.1);
 }

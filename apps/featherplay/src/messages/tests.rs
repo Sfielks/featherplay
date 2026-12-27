@@ -67,47 +67,60 @@ fn clicking_undo_leaves_no_keyboard_ring() {
 #[test]
 fn the_next_undo_cannot_take_a_press_for_the_last_one() {
     let _scope = HeadlessScopeGuard::enter();
-    for same in [true, false] {
-        let mut rt = window((1100., 760.));
-        let done = Rc::new(RefCell::new(Vec::new()));
-        let tell = |s: &mut State, title, id| {
-            let done = done.clone();
-            s.tell(
-                Message::of(title, "Playlist renamed")
-                    .done()
-                    .act("Undo", move |_| done.borrow_mut().push(id)),
-            );
-        };
-        rt.update(|s, _| tell(s, "One", 1));
-        rest(&mut rt);
-        let (x, y) = rt.find("notice-act").unwrap();
-        if same {
+    for still in [true, false] {
+        for way in ["before", "after", "enter", "reader"] {
+            let mut rt = window((1100., 760.));
+            let done = Rc::new(RefCell::new(Vec::new()));
+            let tell = |s: &mut State, title, id| {
+                let done = done.clone();
+                s.tell(
+                    Message::of(title, "Playlist renamed")
+                        .done()
+                        .act("Undo", move |_| done.borrow_mut().push(id)),
+                );
+            };
+            rt.set_system_reduced_motion(still);
+            rt.update(|s, _| tell(s, "One", 1));
+            rest(&mut rt);
+            let (x, y) = rt.find("notice-act").unwrap();
             rt.pointer_move(x, y);
+            rt.update(|_, tx| tx.focus("notice-act", true));
             rt.frame(0.);
+            rt.update(|s, _| tell(s, "Two", 2));
+            // Before the first frame with the new words, or just after it.
+            if way == "before" {
+                rt.pointer_down(x, y);
+            }
+            if way == "enter" {
+                rt.key(Key::Enter.into());
+                rt.key_up(Key::Enter.into());
+            }
+            rt.frame(0.);
+            rt.frame(0.012);
+            match way {
+                "after" => rt.pointer_down(x, y),
+                "enter" => {
+                    rt.key(Key::Enter.into());
+                    rt.key_up(Key::Enter.into());
+                }
+                "reader" => {
+                    let click = rune::a11y::Action::Click;
+                    rt.accessibility_action("notice-act", click, None);
+                }
+                _ => {}
+            }
+            rt.frame(0.066);
+            // Even a long press belongs to the message it began on.
+            rt.frame(TURN);
+            if matches!(way, "before" | "after") {
+                rt.pointer_up(x, y);
+            }
+            rt.frame(0.);
+            assert!(done.borrow().is_empty(), "{way}, still: {still}");
+            // Then the same place works without moving away first.
+            rt.click("notice-act");
+            assert_eq!(done.take(), [2], "{way}, still: {still}");
         }
-        rt.set_system_reduced_motion(same);
-        rt.frame(0.);
-        rt.update(|s, _| tell(s, if same { "One" } else { "Two" }, 2));
-        rt.frame(0.);
-        rt.frame(0.012);
-        assert_eq!(rt.state.messages.stage.before.is_none(), same);
-        // Aiming just before the change with reduced motion, or while the
-        // earlier words are still visible. Release after they are gone.
-        rt.pointer_move(x + 1., y);
-        rt.pointer_down(x + 1., y);
-        rt.frame(0.2);
-        rt.pointer_up(x + 1., y);
-        rt.frame(0.);
-        assert!(
-            done.borrow().is_empty(),
-            "replaced under the pointer, same words: {same}"
-        );
-        rt.pointer_move(1., 1.);
-        rt.frame(0.);
-        rt.set_system_reduced_motion(true);
-        rest(&mut rt);
-        rt.click("notice-act");
-        assert_eq!(done.take(), [2]);
     }
 }
 
@@ -135,6 +148,7 @@ fn a_press_is_for_its_own_message() {
         rt.pointer_up(x, y);
         rt.frame(0.);
         assert_eq!(done.borrow().as_str(), "", "it was pressed for {first}");
+        rt.frame(TURN);
         rt.click("notice-act");
         assert_eq!(done.take(), second);
         rt.update(|s, _| s.dismiss_notice());

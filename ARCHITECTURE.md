@@ -327,10 +327,11 @@ Under `apps/featherplay/src/`, start with these modules.
   and a short one may stand in for it. After those come `preferences/recovery.rs` and
   `preferences/announcement.rs`, which are asked and not told. `messages/moves.rs` moves the
   card without a new view, and `messages/card.rs` measures and draws it. The text
-  takes up to three lines. The label and announcement keep the full sentence.
-  A pointer press on an action must begin and end on the same message, once
-  any prior action has gone. A replacement under a resting pointer ignores the
-  first press there. What has the keyboard's focus is kept above it, as it is
+  takes up to three lines, except in a recovery warning, which is never cut.
+  The label and announcement keep the full sentence. When a message takes the
+  place of one with a button, its own buttons do nothing for 0.6 seconds, by
+  pointer, keyboard or screen reader, so a press meant for the last one is lost
+  and not misused. A press must begin and end on the same message. What has the keyboard's focus is kept above it, as it is
   above the bar (`wheel::clear_of_bar`).
   This also brings a control into view when a screen reader moves focus to it.
   An inline confirmation in Settings reveals its Cancel button when it opens.

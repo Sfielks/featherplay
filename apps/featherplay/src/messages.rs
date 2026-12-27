@@ -25,6 +25,10 @@ use crate::{State, art, preferences};
 
 const LEAVES: WakeKey = WakeKey::new(u64::from_be_bytes(*b"msg-ends"));
 const RESTS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"msg-rest"));
+const TURNS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"msg-turn"));
+/// How long the buttons of a card that took another's place do nothing. A press
+/// that was meant for the last one still comes in this time.
+const TURN: f64 = 0.6;
 /// How long one stays, and how long with something to do.
 const STAYS: [f64; 2] = [4., 9.];
 /// The longest one waits for a pointer to leave its place.
@@ -95,6 +99,8 @@ pub(crate) struct Message {
     edit: Option<u64>,
     /// It comes back after what is only mentioned.
     lasts: bool,
+    /// None of its words are cut.
+    whole: bool,
     topic: Option<Topic>,
 }
 
@@ -121,6 +127,7 @@ impl Message {
             on_close: None,
             edit: None,
             lasts: false,
+            whole: false,
             topic: None,
         }
     }
@@ -302,6 +309,14 @@ impl Message {
         }
     }
 
+    /// A rare warning that has to be read to its end.
+    pub(crate) fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
+        }
+    }
+
     pub(crate) fn topic(self, topic: Topic) -> Self {
         Self {
             topic: Some(topic),
@@ -454,8 +469,8 @@ pub(crate) struct Messages {
     /// Where the pointer was as it pressed a button of the last card. It rests there for
     /// nothing else, and what comes of the press is said at once.
     pressed: Option<[f32; 2]>,
-    /// A new action came under a pointer resting on the previous card.
-    replaced: Option<[f32; 2]>,
+    /// Its buttons took the place of others and wait until then.
+    turns: Option<f64>,
     /// What had the focus before the card, and whether the card has it.
     from: Option<String>,
     inside: bool,
@@ -494,7 +509,7 @@ impl Messages {
         self.stage = Stage::default();
         (self.until, self.said, self.rests) = (None, None, None);
         (self.held, self.inside) = ([false; 2], false);
-        self.replaced = None;
+        self.turns = None;
     }
 
     /// The keyboard is in the card.
@@ -664,29 +679,13 @@ fn on(s: &State, id: Id) -> Option<Rc<Message>> {
     (aim(s) == Some(id)).then(|| now.message.clone())
 }
 
-/// A press must start and end on the same readable message. Even without
-/// motion, two actions with the same words can trade places under the pointer.
+/// What a button of the card would act on. One press has to begin and end on it.
 fn target(s: &State) -> Option<Id> {
-    let m = &s.messages;
-    if m.stage
-        .before
-        .as_ref()
-        .is_some_and(|last| !last.message.acts.is_empty())
-    {
-        return None;
-    }
-    if let Some([x, y]) = m.replaced {
-        let [a, b] = s.wheel.at.get();
-        if (x - a).abs().max((y - b).abs()) <= crate::ui::parts::pop::APART {
-            return None;
-        }
-    }
-    aim(s)
+    s.messages.turns.is_none().then(|| aim(s)).flatten()
 }
 
-fn press(s: &mut State, id: Id, which: usize, tx: &Tx) {
-    if tx.press_point().is_some() && target(s) != Some(id) {
-        s.messages.replaced = None;
+fn press(s: &mut State, id: Id, which: usize) {
+    if target(s) != Some(id) {
         return;
     }
     let Some(message) = on(s, id) else { return };
@@ -825,6 +824,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let was = s.messages.stage.moves();
     ends(s, tx);
     let now = tx.clock();
+    s.messages.turns.take_if(|until| now >= *until);
     let next = wanted(s).and_then(|id| Some((id, message(s, id)?)));
     if let Some((id, message)) = &next
         && s.messages.said != Some(*id)
@@ -848,9 +848,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             dirty = stage.change(message, lay.size, now);
         } else if stage.now.is_some() || !rests(s, tx, &lay) {
             let m = &mut s.messages;
-            // A press already down is tied to the old id by on_aimed_press.
-            m.replaced =
-                (m.stage.open && m.held[0] && !s.rise.button.get()).then(|| s.wheel.at.get());
+            let last = m.stage.now.as_ref();
+            if last.is_some_and(|last| !last.message.acts.is_empty()) {
+                m.turns = Some(now + TURN);
+                tx.wake_at_key(TURNS, now + TURN);
+            }
             m.stage.take(Scene { id, message }, lay.size, now);
             if let Id::Problem(_) = id {
                 preferences::recovery::shown(s);
