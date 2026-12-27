@@ -609,6 +609,24 @@ impl Draw<'_> {
         Some(panel)
     }
 
+    // Keep commands that work during the lookup above the incoming accounts.
+    fn account_heading(&self, title: &str, switch: bool) -> El {
+        row()
+            .flex_wrap()
+            .center_y()
+            .gap(8.)
+            .child(self.title(title).grow(1.))
+            .children(switch.then(|| {
+                self.pill(
+                    "account-switch",
+                    "Switch Google account",
+                    false,
+                    Act::Switch,
+                )
+            }))
+            .child(self.plain("account-out", "Sign out", Act::AskOut))
+    }
+
     fn choose(&self, of: &People, page: &Page<'_>) -> El {
         let s = self.s;
         let line = if of.loading || of.list.is_empty() {
@@ -646,11 +664,11 @@ impl Draw<'_> {
         );
         col()
             .w_full()
-            .child(self.title(&s.tr("Choose an account")))
+            .child(self.account_heading(&s.tr("Choose an account"), false))
             .children((!line.is_empty()).then(|| self.sub(&line)))
             .children(page.message.map(|m| self.trouble(m)))
             .children(self.people(of, true))
-            .child(acts.child(self.plain("account-out", "Sign out", Act::AskOut)))
+            .children((!of.loading).then_some(acts))
             .child(words(&later, Type::SecondLine, s.look.ink2).pt(16.))
     }
 
@@ -661,24 +679,16 @@ impl Draw<'_> {
         } else {
             "Refresh accounts"
         };
-        let mut acts = row().flex_wrap().pt(16.).gap(8.);
-        if !of.loading {
-            acts = acts.child(self.pill("account-refresh", refresh, false, Act::Refresh));
-        }
-        acts = acts
-            .child(self.pill(
-                "account-switch",
-                "Switch Google account",
-                false,
-                Act::Switch,
-            ))
-            .child(self.plain("account-out", "Sign out", Act::AskOut));
         col()
             .w_full()
-            .child(self.title(&s.tr("Account")))
+            .child(self.account_heading(&s.tr("Account"), true))
             .children(page.message.map(|m| self.trouble(m)))
             .children(self.people(of, false))
-            .child(acts)
+            .children((!of.loading).then(|| {
+                row()
+                    .pt(16.)
+                    .child(self.pill("account-refresh", refresh, false, Act::Refresh))
+            }))
     }
 
     fn offline(&self, page: &Page<'_>) -> El {
@@ -960,6 +970,49 @@ pub(crate) fn view(s: &State, page: &Page<'_>, width: f32, gutter: f32) -> El {
         .px(gutter)
         .pb(32.)
         .child(base)
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_picker_grows_below_the_account_commands() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for step in ["choose", "account"] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        super::preview(&mut s, step);
+        s.account.unnamed = true;
+        let draw = |s: &State, _: &mut rune::Cx<State>| {
+            let mut of = super::people(s);
+            of.loading = s.account.unnamed;
+            let choose = s.account.shown.as_deref() == Some("choose");
+            let page = Page {
+                step: if choose {
+                    Step::Choose(of)
+                } else {
+                    Step::Account(of)
+                },
+                message: None,
+                unsaved: false,
+                storage: None,
+                revision: 0,
+            };
+            view(s, &page, 440., 0.)
+        };
+        let mut rt = rune::Runtime::new(s, draw, (440., 600.), rune::Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        let (x, y) = rt.find("account-out").unwrap();
+        rt.pointer_move(x, y);
+        rt.update(|s, _| s.account.unnamed = false);
+        rt.frame(0.);
+        let first = rt.presented("account-pick-maren-holt").unwrap().0;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert!(
+            super::asks_out(&rt.state),
+            "Sign out at {x}, {y}, first account at {first:?}"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
