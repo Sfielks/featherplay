@@ -325,6 +325,7 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
         for key in [
             "song-back",
             "song-lyrics",
+            "song-room",
             "now-tools",
             "player-bar",
             "bar-lyrics",
@@ -415,6 +416,32 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
                 rt.update(|s, _| s.toggle_queue());
                 for _ in 0..4 {
                     rt.step_headless(0.1);
+                }
+            }
+        }
+        if rt.state.page == crate::Page::Lyrics {
+            rt.update(|s, _| {
+                s.settings.language = "pt-BR".into();
+                crate::i18n::Language::new(&s.settings);
+            });
+            for scale in [1., 1.5, 2.] {
+                for w in [480., 420., 360.] {
+                    rt.set_viewport((w, 400.), scale);
+                    rt.step_headless(0.1);
+                    check(&rt, (w, 400.), false, &format!("pt-BR {w} at {scale}"));
+                    let languages = ["lyrics-translation-toggle", "lyrics-romanization-toggle"];
+                    for key in languages {
+                        assert_eq!(rt.find(key).is_some(), w == 480., "{key} in header at {w}");
+                    }
+                    if w < 480. {
+                        rt.click("lyrics-menu");
+                        rt.step_headless(0.1);
+                        for key in languages {
+                            assert!(rt.find(key).is_some(), "missing {key} in More at {w}");
+                        }
+                        rt.click("lyrics-menu");
+                        rt.step_headless(0.1);
+                    }
                 }
             }
         }

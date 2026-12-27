@@ -236,7 +236,8 @@ rest** again to continue with that visibility.
   page and in the side panel. Your choice returns when you turn high contrast off.
 - **Translate** adds a translation under each line. **Romanize** adds Latin letters for
   lyrics in another script. Both are off by default. Turn them on with the buttons on the
-  song's page or in Settings > Lyrics. You can set **Translation language** before you turn
+  song's page or in Settings > Lyrics. In a narrow window, look in **More** if the
+  buttons don't fit beside **Lyrics**. You can set **Translation language** before you turn
   on Translate. With both on, the pronunciation sits just under the sung words and the
   translation comes last. Desktop lyrics shows them under the current line too.
   In the side panel, changes to readings and translations wait for the lines

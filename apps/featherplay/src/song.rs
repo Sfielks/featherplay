@@ -874,10 +874,13 @@ pub(crate) fn still_tools(s: &State) -> bool {
 
 /// The page's buttons in a row, `pad` from its ends, and how long it will be. Those
 /// for the words come with them, and leave as Up next takes their place, in its time.
-fn line_of(s: &State, f: &Frame, row: El, pad: f32, small: bool, under: bool) -> (El, f32) {
+fn line_of(s: &State, f: &Frame, row: El, header: Option<f32>) -> (El, f32) {
+    let under = header.is_none();
+    let pad = if under { 4. } else { 0. };
     let stand = lyrics::Stand {
         under,
-        small,
+        small: !under && f.size.0 < 800.,
+        slots: header.map(|space| (space / BUTTONS) as usize),
         cover: !has_words(s),
         taken: f.card().open() && wanted(s) && under_next(s) == Some(Words::Hidden),
     };
@@ -915,7 +918,7 @@ fn tools(s: &State, f: &Frame) -> El {
     if let Some(edge) = s.look.edge {
         capsule = capsule.border(1., edge);
     }
-    let capsule = line_of(s, f, capsule, 4., false, true).0;
+    let capsule = line_of(s, f, capsule, None).0;
     let offer = (s.settings.lyrics && !has_words(s)).then(|| offer(s)?.1);
     let mut long = 0.;
     let offer = offer.flatten().map(|(name, button)| {
@@ -946,7 +949,7 @@ fn tools(s: &State, f: &Frame) -> El {
 
 /// The cover and even the row of tools travel when the words open. Keep the
 /// switch beside Back, including when the words have the page to themselves.
-fn lyrics_button(s: &State, small: bool) -> (El, f32) {
+fn lyrics_button(s: &State, small: bool, available: f32) -> (El, f32) {
     let name = s.tr("Lyrics");
     let style = tokens::Type::Button.style();
     let glyph = (!small).then_some(Glyph::Microphone);
@@ -963,10 +966,28 @@ fn lyrics_button(s: &State, small: bool) -> (El, f32) {
     };
     let can = reason.as_deref().map_or(parts::Can::Yes, parts::Can::No);
     let say = Say::new("song-lyrics", &name).can(can);
-    let base = button::pill(&s.look, say, on, glyph)
-        .size(width, 36.)
-        .radius(18.)
-        .checked(on);
+    let (base, width) = if width <= available {
+        (
+            button::pill(&s.look, say, on, glyph)
+                .size(width, 36.)
+                .radius(18.)
+                .checked(on),
+            width,
+        )
+    } else {
+        let lit = if on { On::Tone } else { On::Off };
+        (
+            round(
+                &s.look,
+                tool_inks(s),
+                Spot::Tool,
+                say,
+                Glyph::Microphone,
+                lit,
+            ),
+            36.,
+        )
+    };
     let base = if say.live() {
         base.help(&*lyrics::toggle_label(s))
             .help_keys(["Ctrl L"])
@@ -990,7 +1011,12 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
     let back = button("song-back", &s.tr("Back"), "Esc", Glyph::Down, On::Never)
         .absolute(left, 8.)
         .on_press(State::back);
-    let (lyrics, width) = lyrics_button(s, small);
+    // Reserve More, the room and a gap to the caption before measuring Lyrics.
+    let right = f.size.0 - margins.1 - 2.;
+    let room_width = if s.rooms.view.is_some() { 40. } else { 0. };
+    let fixed = if lyrics::immersive(s) { 2. } else { 1. };
+    let available = right - left - 44. - room_width - 4. - fixed * BUTTONS;
+    let (lyrics, width) = lyrics_button(s, small, available);
     let lyrics = lyrics.absolute(left + 44., 8.);
     let end = 44. + width;
     // In a room, its page is one press away.
@@ -1000,7 +1026,7 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
             .absolute(left + end + 4., 8.)
             .on_press(crate::rooms::details)
     });
-    let lead = end + if room.is_some() { 40. } else { 0. };
+    let lead = end + room_width;
     let mut hits = vec![(left, lead)];
     let beside = (!m.below).then(|| {
         let edge = left + lead;
@@ -1008,9 +1034,9 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
             .absolute(-10., 13.)
             .size(1., 18.)
             .fill(s.look.light.rail);
-        let (buttons, long) = line_of(s, f, row(), 0., small, false);
+        let (buttons, long) = line_of(s, f, row(), Some(right - edge - 4.));
         // A room and both language tools can leave no space for a divider.
-        let divided = edge + 20. + long < f.size.0 - margins.1;
+        let divided = edge + 20. + long <= right;
         let from = edge + if divided { 20. } else { 4. };
         hits.push((from, long));
         buttons.absolute(from, 4.).children(divided.then_some(line))

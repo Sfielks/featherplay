@@ -38,6 +38,8 @@ pub(crate) struct Stand {
     /// Under the song's title, not beside Back.
     pub under: bool,
     pub small: bool,
+    /// How many buttons fit beside Back. Under the title they all fit.
+    pub slots: Option<usize>,
     /// The cover has the page to itself.
     pub cover: bool,
     /// Up next has the place of the words.
@@ -59,7 +61,13 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
         .sheet
         .as_ref()
         .is_some_and(|sheet| !sheet.lines.is_empty() || !sheet.plain.is_empty());
-    if words && s.settings.lyrics && !stand.taken {
+    let full = s.settings.lyrics && (!stand.small || super::immersive(s));
+    let roman = l.non_latin && !stand.cover;
+    let languages = words && s.settings.lyrics && !stand.taken;
+    // Keep the language pair together. More and full screen keep their places.
+    let needed = 2 + usize::from(roman) + usize::from(full);
+    let overflow = languages && stand.slots.is_some_and(|slots| slots < needed);
+    if languages && !overflow {
         let on = s.settings.lyrics_translation;
         let name = tr!("Translate to {}", language(s));
         let why =
@@ -67,7 +75,7 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
         let key = "lyrics-translation-toggle";
         let turn = button(key, &name, "T", Glyph::Translate, switch(on));
         own.push(comes(turn.help_row(&*why).on_press(translate)));
-        if l.non_latin && !stand.cover {
+        if roman {
             let on = s.settings.lyrics_romanization;
             let (key, name) = ("lyrics-romanization-toggle", s.tr("Romanize"));
             let turn = button(key, &name, "", Glyph::Roman, switch(on))
@@ -76,7 +84,7 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
         }
     }
     let mut out = Vec::new();
-    if s.settings.lyrics && (!stand.small || super::immersive(s)) {
+    if full {
         let (name, glyph) = if super::immersive(s) {
             (/* tr */ "Exit full screen", Glyph::NotFull)
         } else {
@@ -97,7 +105,10 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
             s.lyrics.menu = !s.lyrics.menu;
         });
     out.push(if open {
-        more.portal("home-popup", panel(s, stand.under))
+        more.portal(
+            "home-popup",
+            panel(s, stand.under, overflow.then_some(roman)),
+        )
     } else {
         more
     });
@@ -319,7 +330,7 @@ pub(crate) fn to_clipboard(text: &str) {
     }
 }
 
-fn panel(s: &State, above: bool) -> El {
+fn panel(s: &State, above: bool, languages: Option<bool>) -> El {
     let look = &s.look;
     let l = &s.lyrics;
     let settings = &s.settings;
@@ -347,6 +358,25 @@ fn panel(s: &State, above: bool) -> El {
             rows.push(item(FULL, /* tr */ "Full screen", "F11", |s, _| {
                 immersive::toggle(s);
             }));
+        }
+        if let Some(roman) = languages {
+            let name = tr!("Translate to {}", language(s));
+            let item = turns(
+                "lyrics-translation-toggle",
+                &name,
+                settings.lyrics_translation,
+            );
+            let why = s.tr(
+                "Send the lyrics to Google Translate and show the translation under each line.",
+            );
+            rows.push(item.help(&*why).description(&*why).on_press(translate));
+            if roman {
+                let on = settings.lyrics_romanization;
+                let item = turns("lyrics-romanization-toggle", &s.tr("Romanize"), on);
+                rows.push(
+                    item.on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on))),
+                );
+            }
         }
         rows.extend([menu::line(look), sizes(s)]);
         for (key, name, on, edit) in [
