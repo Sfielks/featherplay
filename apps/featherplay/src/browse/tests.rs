@@ -1323,6 +1323,26 @@ fn a_page_without_play_takes_focus_at_its_first_control() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_top_result_opens_by_name() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = top_album();
+    rt.update(|_, tx| tx.focus("search-open", true));
+    rt.frame(0.);
+    type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE);
+    assert!(matches!(
+        rt.presented_focus_key(),
+        Some("album-artist" | "search-play")
+    ));
+    rt.click("search-name");
+    rt.frame(0.);
+    assert_eq!(rt.state.page, Page::List);
+    wait_for(&mut rt, "album", |rt| rt.find("browse-play-0").is_some());
+    rt.frame(0.1);
+    assert!(!rt.elements().iter().any(|e| e.focused && e.focus_visible));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     let mut s = crate::probe::start("search", true).unwrap();
     let first = s.browse.generation;

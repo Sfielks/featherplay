@@ -115,7 +115,20 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         [one] => one.id.as_ref().filter(|id| !id.0.is_empty()),
         _ => None,
     };
-    let info = layout.info_by(s, &s.tr("Top result"), &name, &by, maker);
+    let info = layout.info_by(s, &s.tr("Top result"), &name, &by, maker, |title| {
+        // The picture already takes a Tab stop for this result.
+        title
+            .key("search-name")
+            .self_start()
+            .max_w(layout.text_width())
+            .focusable(false)
+            .hit()
+            .hover_group_pointer()
+            .radius(8.)
+            .hover_fill(s.theme.hover)
+            .on_secondary_press(menus::opener::secondary(menu))
+            .on_press(move |s: &mut State| act(s, super::Action::Play))
+    });
     let mut actions = row().center_y().gap(8.).flex_wrap();
     if !s.following() {
         actions = actions.child(

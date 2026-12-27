@@ -96,7 +96,7 @@ impl Layout {
             .key("header-info")
             .min_w(0.)
             .child(actions.mt(if self.stacked { 8. } else { 16. }));
-        let cover = cover.key("header-cover").a11y_hidden();
+        let cover = cover.key("header-cover");
         if self.stacked {
             row()
                 .w_full()
@@ -114,7 +114,14 @@ impl Layout {
     }
 
     pub(super) fn info(self, s: &State, kind: &str, name: &str, by: &str) -> El {
-        self.info_by(s, kind, name, by, s.browse.content.maker.as_ref())
+        self.info_by(
+            s,
+            kind,
+            name,
+            by,
+            s.browse.content.maker.as_ref(),
+            El::w_full,
+        )
     }
 
     /// `maker` has a page, which `by` opens.
@@ -125,6 +132,7 @@ impl Layout {
         name: &str,
         by: &str,
         maker: Option<&ArtistId>,
+        heading: impl FnOnce(El) -> El,
     ) -> El {
         let t = &s.theme;
         let (font, leading) = if self.stacked {
@@ -145,7 +153,6 @@ impl Layout {
             .label(name)
             .max_lines(2)
             .wrap_anywhere()
-            .w_full()
             .help_when_truncated(name);
         let title = if crate::browse::showing_liked(s) {
             s.browse.shelf.coming.fresh(title)
@@ -155,7 +162,7 @@ impl Layout {
         let mut info = col()
             .gap(4.)
             .child(muted(t, kind).w_full().help_when_truncated(kind))
-            .child(title);
+            .child(heading(title));
         if !by.is_empty() {
             let data = &s.browse.content;
             let name = plain(by);
@@ -398,7 +405,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         );
     }
     let cover = crate::browse::flight::head(s, cover, art_side);
-    let mut head = layout.head(cover, info, actions);
+    let mut head = layout.head(cover.a11y_hidden(), info, actions);
     if !layout.stacked && layout.side >= 220. && !data.frequent.is_empty() {
         let mut most = col()
             .w_full()

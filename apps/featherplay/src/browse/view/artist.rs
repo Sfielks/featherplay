@@ -143,7 +143,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         })),
     );
     let cover = crate::browse::flight::head(s, cover, art_side);
-    let mut head = layout.head(cover, info, actions);
+    let mut head = layout.head(cover.a11y_hidden(), info, actions);
     if !layout.stacked
         && let Some(album) = &data.newest
     {
