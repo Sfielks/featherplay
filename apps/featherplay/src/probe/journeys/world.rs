@@ -456,6 +456,8 @@ impl World {
         }
         let mut quiet = 0;
         for _ in 0..REST {
+            // A late list can ask the player to start even after the last gesture.
+            self.desk.take();
             let commits = self.rt.stats.commits;
             let drew = self.frame()?;
             quiet = if drew || self.rt.stats.commits != commits {

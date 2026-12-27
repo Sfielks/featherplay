@@ -236,6 +236,22 @@ fn settings_and_the_music_each_stand_beside_their_own_side() {
 }
 
 #[test]
+fn the_library_rests_after_a_late_play_request_from_home() {
+    let steps = [
+        (Hold, 9),
+        (Click("home"), 1), // Any(61) in the original journey
+        (Skip, 2),
+        (Forward, 24),
+        (Click("forward"), 3),
+        (Next, 1),
+        (Width(800), 0),
+        (Click("home-shortcut-play-3"), 0), // Any(196)
+        (Click("lyrics-immersive"), 2),
+    ];
+    play("still-library", &steps).unwrap();
+}
+
+#[test]
 fn a_new_song_leaves_nothing_behind_at_rest() {
     play("still-home", &[(Next, 8), (Skip, 3)]).unwrap();
     let steps = [(Wheel(108), 3), (Skip, 13), (Click("dismiss-notice"), 4)];
