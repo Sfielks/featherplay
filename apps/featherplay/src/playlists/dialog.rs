@@ -319,6 +319,22 @@ const ROW: f32 = 52.;
 const MOST: f32 = 344.;
 const LAST: f32 = 16.;
 const TICK: f32 = 18.;
+const STRIP: f32 = menus::CHOICE + LAST;
+
+fn list_height(page: Option<&LibraryRead<Vec<PlaylistSummary>>>) -> f32 {
+    let rows = page.map_or(1, |p| p.rows.len().max(1));
+    ROW * (1 + rows) as f32 + LAST
+}
+
+/// Centre on the cache at the press. The reply can arrive before the first frame.
+pub(super) fn opening_height(page: Option<&LibraryRead<Vec<PlaylistSummary>>>) -> f32 {
+    let strip = if page.is_some_and(|p| !p.complete) {
+        STRIP
+    } else {
+        0.
+    };
+    (list_height(page) + strip).min(MOST)
+}
 
 fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
     const COVER: f32 = 56.;
@@ -335,10 +351,9 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
         .fill(s.look.tone)
         .center()
         .child(Glyph::Plus.el(18., s.look.ink2));
-    let rows = d.library.as_ref().map_or(1, |page| page.rows.len().max(1));
+    let high = list_height(d.library.as_ref());
     let retries = d.library.as_ref().is_some_and(|page| !page.complete);
-    let high = ROW * (1 + rows) as f32;
-    let foot = if high + LAST <= MOST { LAST } else { 20. };
+    let foot = if high <= MOST { LAST } else { 20. };
     let words = |line: &'static str| {
         let line = muted(&s.theme, &s.tr(line));
         row().h(ROW).px(12.).center_y().child(line)
@@ -417,8 +432,7 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
     }
     // Give recovery buttons their own strip. Once shown it stays outside the
     // scroll area for this opening, even after a successful retry.
-    const STRIP: f32 = menus::CHOICE + LAST;
-    let high = (high + foot).min(MOST);
+    let high = high.min(MOST);
     if retries {
         d.footer.get_or_init(|| high.min(MOST - STRIP));
     }
@@ -479,10 +493,8 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
     } else {
         panel
     };
-    // Centre it once. Later rows grow down from there, even during the animation.
-    let first = *s.playlists.sheet.picker_height.get_or_init(|| high);
     let x = ((width - frame_parts::wide(width)) * 0.5).round();
-    let y = ((s.wheel.bar_top.get() - HEAD - first) * 0.5)
+    let y = ((s.wheel.bar_top.get() - HEAD - d.opening_height) * 0.5)
         .round()
         .max(crate::chrome::BELOW);
     panel

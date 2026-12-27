@@ -355,8 +355,10 @@ Under `apps/featherplay/src/`, start with these modules.
   Play on was open.
   Nobody can press that one, and opened again it turns round. A new menu takes a press
   at once. The playlist picker and the playlists beside a song menu keep each row
-  in place until closed. A refresh can append rows. A missing or unowned playlist
-  stays disabled in its slot. Recovery buttons have their own space outside the list.
+  in place until closed. The picker centres on the playlists known when it opens,
+  even if a refresh arrives before the first frame. A refresh can append rows.
+  A missing or unowned playlist stays disabled in its slot. Recovery buttons have
+  their own space outside the list.
   Focus follows the playlist ID, and a press checks ownership by ID before writing.
   The rest of the double click that opened or changed the menu never picks an
   entry (`pop::Entry`). For that `pop::watch` at the root

@@ -739,6 +739,8 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
     press(&mut rt, Key::Escape);
     menu(&mut rt, &rows, back);
     all_lists(&mut rt);
+    settle(&mut rt);
+    assert_eq!(middle(&rt, "picker-back"), back);
     // The fresh account library supersedes the nine cached PLown rows.
     crate::browse::tests::wait_for(&mut rt, "fresh playlists", |rt| {
         rt.state.home.sidebar_playlist("PLown0").is_none()

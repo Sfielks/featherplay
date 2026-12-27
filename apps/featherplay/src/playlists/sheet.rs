@@ -76,8 +76,6 @@ pub(crate) struct Sheet {
     back: Option<String>,
     /// The picker's number, and what had the focus when that opened.
     picker: Option<(u64, Option<String>)>,
-    /// The list height the picker opened with, before a refresh added rows.
-    pub(super) picker_height: std::cell::OnceCell<f32>,
     /// It came out of the picker, whose shade is still going.
     shaded: bool,
     /// It gave way to a question over the window, or is on its way back from that.
@@ -104,7 +102,6 @@ fn pressed(tx: &Tx) -> bool {
 
 impl Sheet {
     pub(super) fn prepare(&mut self, mode: &Mode, draft: &str) {
-        self.picker_height.take();
         if !matches!(mode, Mode::Create(_) | Mode::Copy(_) | Mode::Import(_)) {
             self.from = None;
             self.back = None;

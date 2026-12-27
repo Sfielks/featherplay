@@ -150,6 +150,7 @@ struct Dialog {
     /// Only submission from the selection bar or its menu consumes the picks.
     picks: bool,
     refreshing: bool,
+    opening_height: f32,
     footer: std::cell::OnceCell<f32>,
     library: Option<LibraryRead<Vec<PlaylistSummary>>>,
 }
@@ -233,6 +234,12 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
         Mode::Add(_) => true,
         _ => false,
     };
+    let library = if let Mode::Add(songs) = &mode {
+        marks::ask(s, &source, songs);
+        s.home.destinations()
+    } else {
+        None
+    };
     let lists = &mut s.playlists;
     lists.revision = lists.revision.wrapping_add(1);
     lists.sheet.prepare(&mode, draft);
@@ -242,20 +249,10 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
         mode,
         picks,
         refreshing: false,
+        opening_height: dialog::opening_height(library.as_ref()),
         footer: Default::default(),
-        library: None,
+        library,
     });
-    if let Some(Dialog {
-        mode: Mode::Add(songs),
-        ..
-    }) = &s.playlists.dialog
-    {
-        let songs = songs.clone();
-        marks::ask(s, &source, &songs);
-        if let Some(dialog) = &mut s.playlists.dialog {
-            dialog.library = s.home.destinations();
-        }
-    }
     if needs_library && s.signed_in && source.signed_in() {
         read_destinations(s);
     }

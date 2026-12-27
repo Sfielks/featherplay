@@ -413,6 +413,30 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_picker_opens_in_the_same_place_for_fast_and_slow_replies() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (cached, fresh) in [(9, 3), (3, 9), (0, 9)] {
+        let top = |early: bool| {
+            let mut s = crate::probe::start("playlist", true).unwrap();
+            let cards: Vec<_> = (0..cached)
+                .map(|i| featherplay_ytm::HomeItem::Playlist(summary(&format!("PL{i}"), true)))
+                .collect();
+            s.home.playlist_cards(&cards, true);
+            let song = s.browse_visible_song(0).unwrap().clone();
+            let mut rt = browse::tests::still(s, (1100., 760.));
+            rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
+            if !early {
+                rt.frame(0.);
+            }
+            refresh_picker(&mut rt, 0..fresh);
+            rt.presented("actions-panel").unwrap().0[1]
+        };
+        assert_eq!(top(false), top(true), "{cached} to {fresh} playlists");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn the_picker_grows_below_new_playlist_and_scrolls_to_the_last_choices() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (size, reduced) in [
