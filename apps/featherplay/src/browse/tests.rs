@@ -2222,6 +2222,237 @@ fn play_on_an_artists_page_goes_on_after_the_top_songs() {
 }
 
 #[cfg(feature = "probe")]
+fn library_at(kind: &str, list: bool, count: usize, width: f32, top: f32) -> rune::Runtime<State> {
+    let mut s = crate::probe::start("still-library", true).unwrap();
+    page_sample(&mut s, kind);
+    fill_library(&mut s, count);
+    s.settings.library_list_view = list;
+    let mut rt = still(s, (width, 760.));
+    rt.update(|s, tx| tx.scroll_to_instant(crate::scene::list(s), 0., top));
+    rt.frame(0.);
+    rt
+}
+
+#[cfg(feature = "probe")]
+fn wheel_down(ticks: f32) -> rune::WheelEvent {
+    rune::WheelEvent::new(0., -60. * ticks)
+        .notch(true)
+        .ticks(Some(-ticks))
+        .ticks_x(Some(0.))
+        .at(360., 350.)
+}
+
+#[cfg(feature = "probe")]
+fn answer_refresh(s: &mut State, added: usize) {
+    let group = if s.browse.content.all { 2 } else { 0 };
+    let Rows::Cards(items) = &s.browse.content.groups[group].rows else {
+        panic!()
+    };
+    let mut items = items.clone();
+    for i in 0..added {
+        let HomeItem::Playlist(mut list) = items[0].clone() else {
+            panic!()
+        };
+        list.id = PlaylistId(format!("new-{i}"));
+        items.insert(0, HomeItem::Playlist(list));
+    }
+    let data = Content::single(Rows::Cards(items));
+    let reply = if group == 0 {
+        Update::Loaded(data)
+    } else {
+        Update::Shelf(group, data)
+    };
+    receive(s, s.browse.generation, s.source(), reply);
+    receive(s, s.browse.generation, s.source(), Update::End(Ok(())));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_library_refresh_keeps_the_card_from_before_the_resize() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (kind, count, top, card, width, added) in [
+        ("all", 48, 565., "card-album-5", Some(808.), 0),
+        ("playlists", 192, 2900., "card-list-84", None, 0),
+        // The extra row pushes the card past its temporary neighbours.
+        ("playlists", 192, 2900., "card-list-84", Some(1200.), 6),
+    ] {
+        let mut rt = library_at(kind, false, count, 1199., top);
+        let y = rt.presented(card).unwrap().0[1];
+        rt.update(|s, _| drop(s.hold_reply(refresh)));
+        rt.frame(0.25);
+        let change = |rt: &mut rune::Runtime<State>, width| {
+            if let Some(width) = width {
+                rt.set_viewport((width, 760.), 1.);
+            } else {
+                rt.update(|s, _| s.toggle_queue());
+            }
+            rt.frame(0.25);
+        };
+        change(&mut rt, width);
+        // All has room for only four albums here.
+        let visible = if kind == "all" { "card-album-3" } else { card };
+        rt.update(|s, _| answer_refresh(s, added));
+        rt.frame(0.25);
+        assert!((rt.presented(visible).unwrap().0[1] - y).abs() < 0.1);
+        change(&mut rt, width.map(|_| 1199.));
+        let now = rt.presented(card).unwrap().0[1];
+        assert!((now - y).abs() < 0.1, "{card} at {now} instead of {y}");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn the_first_album_stays_whole_when_the_header_changes_height() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (kind, list, card) in [
+        ("albums", true, "card-album-0"),
+        ("albums", false, "card-album-0"),
+        ("all", false, "card-list-0"),
+    ] {
+        let mut rt = library_at(kind, list, 192, 799., 0.);
+        let start = rt.presented(card).unwrap().0[1];
+        for ticks in [2., 1., 0.] {
+            rt.update(|s, tx| tx.scroll_to_instant(crate::scene::list(s), 0., 0.));
+            rt.frame(0.);
+            if ticks > 0. {
+                rt.wheel_event(wheel_down(ticks));
+                rt.frame(0.25);
+            }
+            let y = rt.presented(card).unwrap().0[1];
+            assert!(
+                (y - (start - 60. * ticks)).abs() < 0.1,
+                "{ticks} ticks: {y}"
+            );
+            rt.set_viewport((800., 760.), 1.);
+            rt.frame(0.25);
+            let wide = rt.presented(card).unwrap().0[1];
+            rt.set_viewport((799., 760.), 1.);
+            rt.frame(0.25);
+            let now = rt.presented(card).unwrap().0[1];
+            assert!(
+                wide >= 100. && (now - y).abs() < 0.1,
+                "list {list}: {y} to {wide} to {now}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_library_resize_keeps_the_screen_readers_scroll() {
+    use rune::a11y::Action::{Focus, ScrollDown, ScrollIntoView};
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (list, card) in [(true, "card-album-69"), (false, "card-album-95")] {
+        let mut rt = library_at("albums", list, 192, 1199., 2900.);
+        rt.set_viewport((1199., 761.), 1.);
+        rt.frame(0.25);
+        if list {
+            assert!(rt.accessibility_action(card, ScrollIntoView, None));
+            rt.frame(0.25);
+            assert!(rt.accessibility_action(card, Focus, None));
+        } else {
+            assert!(rt.accessibility_action(&crate::scene::list(&rt.state), ScrollDown, None));
+        }
+        rt.frame(0.25);
+        let y = rt.presented(card).unwrap().0[1];
+        assert!((100.0..610.).contains(&y));
+        rt.set_viewport((1199., 762.), 1.);
+        rt.frame(0.25);
+        let now = rt.presented(card).unwrap().0[1];
+        assert!((now - y).abs() < 0.1, "{card} at {now} instead of {y}");
+        if list {
+            assert_eq!(rt.presented_focus_key(), Some(card));
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_wheel_notch_at_the_end_keeps_the_library_place() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = library_at("playlists", false, 24, 1199., 220.);
+    let key = crate::scene::list(&rt.state);
+    rt.set_viewport((1199., 1920.), 1.);
+    rt.frame(0.25);
+    let end = rt.scroll_offset_f64(&key).unwrap().1;
+    assert!(end < 220.);
+    rt.wheel_event(wheel_down(1.));
+    rt.frame(0.25);
+    assert_eq!(rt.scroll_offset_f64(&key).unwrap().1, end);
+    rt.set_viewport((1199., 760.), 1.);
+    rt.frame(0.25);
+    let top = rt.scroll_offset_f64(&key).unwrap().1;
+    assert!((top - 220.).abs() < 0.1, "returned to {top}");
+
+    rt.set_system_reduced_motion(false);
+    rt.frame(0.);
+    rt.wheel_event(wheel_down(1.));
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    let moving = rt.scroll_offset_f64(&key).unwrap().1;
+    assert!(rt.state.wheel.scrolling() && moving > top && moving < top + 60.);
+    rt.set_viewport((1199., 761.), 1.);
+    rt.frame(0.);
+    let now = rt.scroll_offset_f64(&key).unwrap().1;
+    assert!((now - moving).abs() < 0.1, "glide at {moving}, now {now}");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn the_library_returns_to_the_first_whole_album_after_layout_changes() {
+    use featherplay_store::CardSize::{Compact, Large, Standard};
+    use rune::a11y::Action::{Focus, ScrollDown};
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = library_at("albums", false, 192, 1199., 2900.);
+    let page = crate::scene::list(&rt.state);
+    for (width, height, size, list, queue) in [
+        (1200., 830., Large, false, true),
+        (799., 680., Compact, true, false),
+        (800., 720., Standard, false, true),
+        (640., 940., Large, true, false),
+        (2300., 1280., Compact, false, true),
+    ] {
+        let (card, y) = (0..192)
+            .find_map(|i| {
+                let key = format!("card-album-{i}");
+                let [_, y, _, h] = rt.presented(&key)?.0;
+                (y >= 100. && y + h <= 656.).then_some((key, y))
+            })
+            .unwrap();
+        let change = |rt: &mut rune::Runtime<State>, window, size, lines| {
+            rt.set_viewport(window, 1.);
+            rt.update(|s, _| {
+                s.settings.card_size = size;
+                s.settings.library_list_view = lines;
+                if queue {
+                    s.toggle_queue();
+                }
+            });
+            rt.frame(0.25);
+        };
+        change(&mut rt, (width, height), size, list);
+        if width == 799. {
+            rt.update(|s, _| {
+                drop(s.hold_reply(refresh));
+                answer_refresh(s, 0);
+            });
+            rt.frame(0.25);
+        }
+        change(&mut rt, (1199., 760.), Standard, false);
+        let now = rt.presented(&card).unwrap().0[1];
+        assert!((now - y).abs() < 0.1, "{card} after {width}: {y} to {now}");
+        if width == 1200. {
+            assert!(rt.accessibility_action(&page, ScrollDown, None));
+            rt.frame(0.25);
+        } else if width == 800. {
+            assert!(rt.accessibility_action(&card, Focus, None));
+            rt.frame(0.25);
+            assert_eq!(rt.presented_focus_key(), Some(card.as_str()));
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn the_library_keeps_one_card_through_resizing_and_zoom() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
@@ -2282,16 +2513,8 @@ fn the_first_whole_library_card_stays_put_across_column_changes() {
         (1199., 2900., "card-list-84", "card-list-180"),
         (808., 7866.4, "card-album-68", "card-album-188"),
     ] {
-        let mut s = crate::probe::start("still-library", true).unwrap();
-        if width == 808. {
-            open_albums(&mut s, 192);
-        } else {
-            page_sample(&mut s, "playlists");
-            fill_library(&mut s, 192);
-        }
-        let mut rt = still(s, (width, 760.));
-        rt.update(|s, tx| tx.scroll_to_instant(crate::scene::list(s), 0., top));
-        rt.frame(0.);
+        let kind = if width == 808. { "albums" } else { "playlists" };
+        let mut rt = library_at(kind, false, 192, width, top);
         let y = rt.presented(card).unwrap().0[1];
         assert!(y > 100., "{card} at {y}");
         for resize in [Some(width + 1.), Some(width), None, None] {

@@ -408,9 +408,6 @@ fn turn(s: &mut State, list: Option<&str>, outside: bool, e: WheelEvent, tx: &mu
 }
 
 fn manual_scroll(s: &mut State, key: &str, tx: &mut Tx) {
-    if s.library() == crate::Page::Library && key == crate::scene::list(s) {
-        s.browse.shelf.manual_scroll();
-    }
     crate::preferences::wheel(s, key);
     crate::lyrics::wheel(s, key, tx);
 }

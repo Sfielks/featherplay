@@ -541,6 +541,7 @@ fn select_library(s: &mut State, tab: Tab) {
     let b = &mut s.browse;
     b.keep_lists();
     b.order.first_seen.set([0; 4]);
+    b.shelf.reset_place();
     b.tab = tab;
     b.order.find = Default::default();
     b.order.finding = false;

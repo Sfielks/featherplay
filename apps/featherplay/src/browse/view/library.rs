@@ -64,11 +64,28 @@ pub(crate) struct Room {
     pub right: f32,
 }
 
-/// A whole card and its distance below the top of the viewport.
-#[derive(Clone, Copy)]
-struct Bookmark {
+/// A card or song and its distance below the top of the viewport.
+pub(in crate::browse) struct Bookmark {
     at: At,
+    id: String,
     y: f32,
+}
+
+impl Bookmark {
+    /// A reply can shift the item, even beyond the rows shown in All.
+    /// For a repeated song, take the occurrence nearest its previous slot.
+    fn locate(&self, b: &Browse, blocks: &[Block]) -> Option<At> {
+        let (group, slot) = self.at;
+        let same = |slot| id_at(b, (group, slot)) == Some(self.id.as_str());
+        if same(slot) {
+            return Some(self.at);
+        }
+        let block = blocks.iter().find(|block| block.group == group)?;
+        let found = (0..block.total)
+            .filter(|&i| same(i))
+            .min_by_key(|i| i.abs_diff(slot))?;
+        Some((group, found))
+    }
 }
 
 #[derive(Default)]
@@ -78,9 +95,9 @@ pub(crate) struct Shelf {
     longest: Cell<Option<usize>>,
     /// How far the page is scrolled.
     top: Rc<Cell<f32>>,
-    /// The last grid of this visit and the card kept through its reflows.
-    measured: Cell<Option<(u64, u64, Measure)>>,
-    kept: Rc<Cell<Option<Bookmark>>>,
+    /// The last grid drawn and the offset it landed at, including any clamping.
+    measured: Rc<Cell<Option<(Measure, f32)>>>,
+    kept: Cell<Option<Bookmark>>,
     /// Where it goes with the next frame, so that what is in sight stays.
     to: Cell<Option<f32>>,
     /// What stands over the tools of a playlist.
@@ -96,13 +113,15 @@ pub(crate) struct Shelf {
 }
 
 impl Shelf {
-    /// The wheel, the rail and the keyboard can scroll through app commands.
-    pub(crate) fn manual_scroll(&self) {
+    /// A different kind, filter or sort starts a new list.
+    pub(in crate::browse) fn reset_place(&self) {
+        self.measured.set(None);
         self.kept.set(None);
     }
 
     /// Another page.
     pub(in crate::browse) fn leave(&mut self) {
+        self.reset_place();
         self.picks = Picks::default();
         self.glide = Glide::default();
     }
@@ -334,8 +353,20 @@ fn blocks(s: &State, m: &Measure) -> Vec<Block> {
     found
 }
 
-/// Where a card begins, from the top of the page.
+fn id_at(b: &Browse, (group, slot): At) -> Option<&str> {
+    if b.tab.songs() {
+        let tracks = b.content.groups.get(group)?.rows.tracks()?;
+        Some(&tracks.get(b.order.index(slot)?)?.id.0)
+    } else {
+        Some(card_id(item_at(b, group, slot)?.1))
+    }
+}
+
+/// Where a card or song begins, from the top of the page.
 fn place(s: &State, m: &Measure, blocks: &[Block], (group, slot): (usize, usize)) -> f32 {
+    if s.browse.tab.songs() {
+        return m.body() + SONGS_HEAD + slot as f32 * height::SONG;
+    }
     let head = if s.browse.content.all { HEAD } else { 0. };
     let mut y = m.body();
     for block in blocks {
@@ -464,48 +495,41 @@ pub(in crate::browse) fn makes_room(s: &mut State, old: &Places) {
     }
 }
 
-/// How far to scroll when a card outside the visible rows gets the focus.
-fn reveal(s: &State, at: At) -> Option<f32> {
-    let m = Measure::of(s);
-    let y = place(s, &m, &blocks(s, &m), at);
-    let top = s.browse.shelf.top.get();
-    let (up, low) = letters::window(s, &m);
-    let high = m.card_height();
-    if y < top + up {
-        Some(y - up)
-    } else if y + high > top + low {
-        Some(y + high - low)
-    } else {
-        None
-    }
-}
-
 /// Bring a card into sight with the focus on it.
 pub(super) fn show(s: &State, at: At, tx: &mut Tx) {
     let Some((_, item)) = item_at(&s.browse, at.0, at.1) else {
         return;
     };
-    if let Some(to) = reveal(s, at) {
-        s.browse.shelf.manual_scroll();
+    let m = Measure::of(s);
+    let y = place(s, &m, &blocks(s, &m), at);
+    let top = s.browse.shelf.top.get();
+    let (up, low) = letters::window(s, &m);
+    let high = m.card_height();
+    let to = if y < top + up {
+        Some(y - up)
+    } else if y + high > top + low {
+        Some(y + high - low)
+    } else {
+        None
+    };
+    if let Some(to) = to {
         tx.scroll_to_instant(crate::scene::list(s), 0., to.max(0.));
     }
     tx.focus_when_shown(card_key(item), true);
 }
 
-/// The first card that is whole under the tools, once the page is scrolled.
-fn first_seen(s: &State, m: &Measure) -> Option<Bookmark> {
-    let top = s.browse.shelf.top.get();
-    if top <= m.tools {
+/// A scroll from any source counts only if it moved the page. A reply
+/// can move the same card to another row without changing its identity.
+fn take_bookmark(b: &Browse, now: &[Block]) -> Option<Bookmark> {
+    let shelf = &b.shelf;
+    let mut mark = shelf.kept.take()?;
+    if let Some((_, written)) = shelf.measured.get()
+        && (shelf.top.get() - written).abs() >= 0.1
+    {
         return None;
     }
-    let blocks = blocks(s, m);
-    blocks.iter().find_map(|block| {
-        (0..block.shown).step_by(m.cols).find_map(|slot| {
-            let at = (block.group, slot);
-            let y = place(s, m, &blocks, at) - top;
-            (y >= TOOLS - 1.).then_some(Bookmark { at, y })
-        })
-    })
+    mark.at = mark.locate(b, now)?;
+    Some(mark)
 }
 
 /// Use the same card and distance until the person scrolls. A smaller
@@ -513,27 +537,20 @@ fn first_seen(s: &State, m: &Measure) -> Option<Bookmark> {
 fn reflow(s: &State, m: &Measure, now: &[Block]) -> Option<El> {
     let b = &s.browse;
     let shelf = &b.shelf;
-    let (generation, revision, old) =
-        shelf
-            .measured
-            .replace(Some((b.generation, b.order.revision, *m)))?;
-    // A slot only names a card within the list and order it came from.
-    if generation != b.generation || revision != b.order.revision {
-        shelf.kept.set(None);
+    let (old, _) = shelf.measured.get()?;
+    if old == *m {
         return None;
     }
-    if old != *m && shelf.kept.get().is_none() {
-        shelf.kept.set(first_seen(s, &old));
-    }
-    let mark = shelf.kept.get()?;
+    let mark = take_bookmark(b, now).or_else(|| visible(s, &old).into_iter().next())?;
     let (group, slot) = mark.at;
     let block = now.iter().find(|block| block.group == group)?;
     let (_, item) = item_at(b, group, slot.min(block.shown - 1))?;
     let key = format!("{group}-{}", card_key(item));
     let bottom = m.tall - crate::chrome::HEIGHT - m.class.foot();
     let y = mark.y.min(bottom - m.card_height()).max(TOOLS);
-    // Rune may build the same layout more than once before it draws.
-    // Keep the request mounted and run it once for each layout.
+    shelf.kept.set(Some(mark));
+    // Rune may build a layout more than once before drawing it.
+    // Mount one scroll request for the layout that gets drawn.
     let name = format!("library-place-{}-{}-{}-{bottom}", m.cols, m.down, m.tools);
     Some(
         el().key(name)
@@ -547,38 +564,36 @@ fn reflow(s: &State, m: &Measure, now: &[Block]) -> Option<El> {
     )
 }
 
-/// A song or a card, and where it begins.
-pub(in crate::browse) type Seen = (String, f32);
-
-/// Everything on the shelf from the first that is whole under the tools, or
-/// from the start. Only a scrolled page has something to hold on to.
-fn standing(s: &State, from: f32, low: f32) -> Vec<Seen> {
-    let m = Measure::of(s);
+/// Start with the first whole row under the tools, even while the title
+/// is still partly visible. An unscrolled page stays at the very top.
+fn visible(s: &State, m: &Measure) -> Vec<Bookmark> {
     let b = &s.browse;
-    let mut found = Vec::new();
-    if b.tab.songs() {
-        let tracks = b.content.groups.first().and_then(|g| g.rows.tracks());
-        let start = m.body() + SONGS_HEAD;
-        let first = ((from - start) / height::SONG).ceil().max(0.) as usize;
-        let last = ((low - start) / height::SONG).ceil().max(0.) as usize;
-        for slot in first..last {
-            let track = b.order.index(slot).and_then(|i| tracks?.get(i));
-            let Some(track) = track else { break };
-            found.push((track.id.0.clone(), start + slot as f32 * height::SONG));
-        }
-        return found;
+    let top = b.shelf.next_top();
+    if top <= 0. {
+        return Vec::new();
     }
-    let blocks = blocks(s, &m);
+    let (cols, down) = if b.tab.songs() {
+        (1, height::SONG)
+    } else {
+        (m.cols, m.down)
+    };
+    let mut found = Vec::new();
+    let blocks = blocks(s, m);
     for block in &blocks {
-        for slot in 0..block.shown {
-            let y = place(s, &m, &blocks, (block.group, slot));
-            if y >= low {
+        let start = place(s, m, &blocks, (block.group, 0)) - top;
+        let first = ((TOOLS - 0.01 - start) / down).ceil().max(0.) as usize;
+        for slot in first * cols..block.shown {
+            let y = start + (slot / cols) as f32 * down;
+            if y >= m.tall {
                 return found;
             }
-            if y >= from
-                && let Some((_, item)) = item_at(&s.browse, block.group, slot)
-            {
-                found.push((card_id(item).to_owned(), y));
+            let at = (block.group, slot);
+            if let Some(id) = id_at(b, at) {
+                found.push(Bookmark {
+                    at,
+                    id: id.to_owned(),
+                    y,
+                });
             }
         }
     }
@@ -586,28 +601,34 @@ fn standing(s: &State, from: f32, low: f32) -> Vec<Seen> {
 }
 
 /// What is in sight before an answer changes the list.
-pub(in crate::browse) fn in_sight(s: &State) -> Vec<Seen> {
-    let m = Measure::of(s);
-    let top = s.browse.shelf.next_top();
-    if top <= m.tools {
-        return Vec::new();
-    }
-    standing(s, top + TOOLS - 1., top + m.tall)
+pub(in crate::browse) fn in_sight(s: &State) -> Vec<Bookmark> {
+    visible(s, &Measure::of(s))
 }
 
 /// After it, the first of these that is still there stays where it was.
-pub(in crate::browse) fn hold(s: &State, seen: &[Seen]) {
+pub(in crate::browse) fn hold(s: &State, seen: &[Bookmark]) {
     if seen.is_empty() {
         return;
     }
-    let now = standing(s, 0., f32::INFINITY);
-    let moved = seen.iter().find_map(|(key, old)| {
-        let same = now.iter().filter(|(k, _)| k == key).map(|(_, y)| y - old);
-        same.min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    let m = Measure::of(s);
+    let now = blocks(s, &m);
+    let shelf = &s.browse.shelf;
+    // The bookmarked card may no longer be first across its row.
+    let kept = take_bookmark(&s.browse, &now);
+    let first = kept.as_ref().and_then(|mark| {
+        seen.iter()
+            .find(|item| item.at.0 == mark.at.0 && item.id == mark.id)
     });
-    if let Some(by) = moved.filter(|by| *by != 0.) {
-        let shelf = &s.browse.shelf;
-        shelf.to.set(Some(shelf.next_top() + by));
+    let moved = first.into_iter().chain(seen).find_map(|mark| {
+        let at = mark.locate(&s.browse, &now)?;
+        let block = now.iter().find(|block| block.group == at.0)?;
+        (at.1 < block.shown).then(|| place(s, &m, &now, at) - mark.y)
+    });
+    shelf.kept.set(kept);
+    if let Some(to) = moved.filter(|to| (to - shelf.next_top()).abs() >= 0.1) {
+        shelf.to.set(Some(to));
+        // The reply itself is moving the page. Record where it lands.
+        shelf.measured.set(None);
     }
 }
 
@@ -687,6 +708,7 @@ const SIZES: [(Option<CardSize>, &str); 4] = [
 /// they are.
 fn to_start(s: &mut State, tx: &mut Tx) {
     s.wheel.stop();
+    s.browse.shelf.reset_place();
     s.browse.shelf.to.set(None);
     tx.scroll_to_instant(crate::scene::list(s), 0., start(s));
 }
@@ -771,7 +793,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     }
     let m = Measure::of(s);
     let top = s.browse.shelf.top.clone();
-    let kept = s.browse.shelf.kept.clone();
+    let measured = b.shelf.measured.clone();
     let name = s.tr("Library");
     let title = row().w_full().h(TITLE).items_start().child(
         say(&name, Type::PageTitle, look.ink)
@@ -785,11 +807,8 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .pb(14.)
         .chain_scroll_offset(move |pos| {
             top.set(pos.offset[1]);
-            if matches!(
-                pos.source,
-                rune::ScrollSource::Direct | rune::ScrollSource::Momentum
-            ) {
-                kept.set(None);
+            if measured.get().is_none_or(|(last, _)| last != m) {
+                measured.set(Some((m, pos.offset[1])));
             }
         })
         .child(title)
@@ -1887,10 +1906,6 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
     let base = base
         .on_focus_change(move |s: &mut State, on, tx| {
             if on {
-                // Rune can also move focus itself, for example on End.
-                if s.browse.shelf.kept.get().is_some() && reveal(s, (group, slot)).is_some() {
-                    s.browse.shelf.manual_scroll();
-                }
                 let last = s.browse.shelf.at.replace(((group, slot), focused.clone()));
                 s.browse.shelf.picks.focused(last.map(|(_, id)| id));
             }
