@@ -113,6 +113,8 @@ fn loaded(rt: &Runtime<State>) -> bool {
         && match s.page {
             Page::Library | Page::List | Page::Search => browse::perf_ready(s).unwrap(),
             Page::Home | Page::Explore => home::perf_ready(s).unwrap(),
+            // Counted aside, which takes longer on a busy machine.
+            Page::Stats => !s.stats.waiting(),
             _ => true,
         }
 }
