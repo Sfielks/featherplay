@@ -1446,6 +1446,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             b.settle(&mut data);
             b.content = data;
             if let Some(p) = b.content.as_playlist() {
+                if !p.summary.owned && !p.editable {
+                    b.saves.forget_creation(&p.summary.id);
+                }
                 s.home.playlist_page(p);
             }
             if let Some(Detail::ArtistList(_, artist)) = &b.detail {

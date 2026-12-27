@@ -299,6 +299,18 @@ impl Saves {
         (!save.known(then)).then_some(save.on)
     }
 
+    /// Even a partial live answer can disprove a creation. As in the
+    /// sidebar, the first row for an id wins across overlapping pages.
+    fn ownership(&mut self, rows: &[HomeItem]) {
+        self.changes.retain(|save| {
+            if !save.on || !matches!(&save.item, HomeItem::Playlist(p) if p.owned) {
+                return true;
+            }
+            let first = rows.iter().find(|row| save.is(row.id()));
+            !matches!(first, Some(HomeItem::Playlist(p)) if !p.owned)
+        });
+    }
+
     /// An answer for a list that the sidebar or the picker reads.
     pub(crate) fn mend_kind(
         &mut self,
@@ -313,6 +325,9 @@ impl Saves {
             List::Artists => Tab::Artists,
             _ => Tab::Playlists,
         };
+        if of == Tab::Playlists {
+            self.ownership(items);
+        }
         lay(&self.missing(of, items, then, whole), items);
     }
 }
@@ -326,6 +341,9 @@ impl Browse {
         let Rows::Cards(items) = &mut group.rows else {
             return Vec::new();
         };
+        if of == Tab::Playlists && !data.preview {
+            self.saves.ownership(items);
+        }
         let missing = self.saves.missing(of, items, then, whole);
         lay(&missing, items);
         missing

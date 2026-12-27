@@ -1015,7 +1015,7 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         let mut row = match result {
             Ok(row) => row,
             Err(ApiError::NotFound) => {
-                s.home.forget_playlist(&target.id);
+                forget_creation(s, &target.id);
                 let line = s.tr("This playlist isn't in your library any more");
                 return denied(s, &target.title, line);
             }
@@ -1023,6 +1023,9 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         };
         if row.owned && s.browse.saves.lags(&key, &target.title, &row.title) {
             row.title.clone_from(&target.title);
+        }
+        if !row.owned {
+            forget_creation(s, &target.id);
         }
         if edit {
             s.home.playlist_answers(std::iter::once(&row), false);

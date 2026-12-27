@@ -1435,6 +1435,61 @@ fn add_keeps_known_destinations_while_asking_again() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn an_empty_library_cannot_restore_a_denied_new_playlist() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for answer in [
+        None,
+        Some(Ok(summary("PL1", false))),
+        Some(Err(featherplay_ytm::ApiError::NotFound)),
+    ] {
+        let mut s = crate::probe::start("album", true).unwrap();
+        let song = s.browse_visible_song(0).unwrap().clone();
+        s.event(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+            title: "First".into(),
+            tracks: vec![id("song")],
+            result: Ok(PlaylistId("PL1".into())),
+        }));
+        s.dismiss_notice();
+        let mut rt = browse::tests::still(s, (1100., 760.));
+        let partial = answer.is_none();
+        if let Some(head) = answer {
+            rt.state
+                .transport
+                .catalog
+                .fixtures()
+                .unwrap()
+                .answer_playlist_head(head);
+            rt.update(|s, _| sidebar_edit(s, "PL1", true));
+            rt.frame(0.);
+            rt.click("playlist-delete-confirm");
+            probe_wait(&mut rt, |s| !editing(s, "PL1"));
+            assert!(!made(&rt.state, "PL1"));
+        }
+        rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
+        if partial {
+            rt.update(|s, _| {
+                destinations_read(
+                    s,
+                    s.playlists.revision,
+                    std::time::Instant::now(),
+                    Ok(LibraryRead::partial(vec![summary("PL1", false)])),
+                )
+            });
+        }
+        assert_eq!(owned(&rt.state, "PL1"), None);
+        refresh_picker(&mut rt, 0..0);
+        assert_eq!(owned(&rt.state, "PL1"), None);
+        assert!(
+            !rt.find_by_role("button", "First")
+                .is_ok_and(|b| !b.disabled)
+        );
+        refresh_picker(&mut rt, 1..2);
+        assert!(rt.find_by_role("button", "PL1").is_ok_and(|b| !b.disabled));
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_saved_queue_is_a_destination_before_the_library_lists_it() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("album", true).unwrap();
