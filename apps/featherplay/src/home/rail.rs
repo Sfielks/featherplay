@@ -418,6 +418,7 @@ impl Rail {
         let mut at = 0.;
         let mut goal = 0.;
         let mut moving = false;
+        let mut turn = None;
         if let Some(pos) = s.home.offsets.borrow_mut().get_mut(&self.index) {
             if pos.step != self.step || pos.goal > last || pos.at > last {
                 pos.step = self.step;
@@ -429,13 +430,16 @@ impl Rail {
             at = pos.at;
             goal = pos.goal;
             moving = pos.glide.is_some();
+            if let Some(Travel::Page(sweep)) = &pos.glide {
+                turn = sweep.turning_point();
+            }
             strip = strip.live_offset(&pos.shift);
         }
-        // Rounding up both the span and the furthest offset covers every
-        // partial column, including live wheel moves within the same column.
-        let visible = self.per_page;
-        let start = at.min(goal).floor() as usize;
-        let end = (at.max(goal).ceil() as usize + visible).min(self.columns);
+        // On reversal the shelf coasts past its current position before
+        // heading to the goal. Include partial columns at both extremes.
+        let edge = turn.unwrap_or(at);
+        let start = edge.min(goal).floor() as usize;
+        let end = (edge.max(goal).ceil() as usize + self.per_page).min(self.columns);
         for i in start..end {
             let whole = if self.pages {
                 i as f32 == goal
@@ -725,6 +729,73 @@ mod tests {
             rt.frame(0.5);
             assert_eq!(rt.state.home.offsets.borrow()[&0].at, 0.);
         }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn reversing_keeps_visible_cards_mounted() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut state = crate::probe::start("still-home", true).unwrap();
+        state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        let mut rt = playlist_shelves(state);
+        let click = |rt: &mut rune::Runtime<State>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+        };
+        let edge = |rt: &rune::Runtime<State>, key: &str| {
+            let [x, _, w, _] = rt.presented(key).unwrap().0;
+            x + w
+        };
+        let mounted = |rt: &rune::Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|key| key.starts_with("home-card-0-"))
+                .count()
+        };
+        let left = rt.presented("home-card-0-0").unwrap().0[0];
+        let right = edge(&rt, "home-card-0-3");
+        click(&mut rt, "shelf-next-0");
+        for _ in 0..33 {
+            rt.frame(1. / 240.);
+        }
+        let before = rt.state.home.offsets.borrow()[&0].at;
+        click(&mut rt, "shelf-prev-0");
+        for _ in 0..11 {
+            rt.frame(1. / 240.);
+        }
+        let after = rt.state.home.offsets.borrow()[&0].at;
+        let gap = right - edge(&rt, "home-card-0-5");
+        assert!(
+            gap <= 20. || rt.presented("home-card-0-6").is_some(),
+            "reversed at {before}, now {after}, gap {gap} including the 20pt gutter"
+        );
+        assert_eq!(mounted(&rt), 7);
+
+        // Turn again before landing, then mirror the reversal from column four.
+        click(&mut rt, "shelf-next-0");
+        rt.frame(0.3);
+        assert_eq!(mounted(&rt), 4);
+        click(&mut rt, "shelf-prev-0");
+        for _ in 0..33 {
+            rt.frame(1. / 240.);
+        }
+        click(&mut rt, "shelf-next-0");
+        for _ in 0..11 {
+            rt.frame(1. / 240.);
+        }
+        assert!(edge(&rt, "home-card-0-1") > left);
+        assert_eq!(mounted(&rt), 7);
+
+        // The window can change how many cards fit while the shelf is moving.
+        rt.set_viewport((1568., 1080.), 1.);
+        rt.frame(0.);
+        rt.frame(0.5);
+        assert_eq!(rt.state.home.offsets.borrow()[&0].at, 4.);
+        assert!(rt.presented("home-card-0-4").is_some());
     }
 
     #[cfg(feature = "probe")]

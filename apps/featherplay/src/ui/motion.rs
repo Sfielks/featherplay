@@ -1102,6 +1102,19 @@ impl Sweep {
         (pos, vel)
     }
 
+    /// The furthest position reached before reversing, if the initial
+    /// velocity points away from the destination.
+    pub fn turning_point(&self) -> Option<f32> {
+        let h = self.to - self.from;
+        if self.speed * h >= 0. {
+            return None;
+        }
+        // The non-terminal zero of the velocity in sample().
+        let lead = self.speed * self.duration as f32;
+        let t = lead / (3. * lead - 6. * h);
+        Some(self.sample(self.start + f64::from(t) * self.duration).0)
+    }
+
     pub fn done(&self, now: f64) -> bool {
         now >= self.start + self.duration
     }
