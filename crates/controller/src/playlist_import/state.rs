@@ -648,10 +648,15 @@ impl Job {
     /// Changes nothing on the disk unless every record that should be there is good.
     fn load(id: u64, config: &Path) -> io::Result<Self> {
         let invalid = || io::Error::from(ErrorKind::InvalidData);
-        let mut job: Self = serde_json::from_slice(&fs::read(Self::path(id, config))?)?;
-        if job.version > VERSION {
+        #[derive(Deserialize)]
+        struct Header {
+            version: u64,
+        }
+        let bytes = fs::read(Self::path(id, config))?;
+        if serde_json::from_slice::<Header>(&bytes)?.version > u64::from(VERSION) {
             return Err(ErrorKind::Unsupported.into());
         }
+        let mut job: Self = serde_json::from_slice(&bytes)?;
         if job.version != VERSION || job.id != id || id == u64::MAX || job.saves == u64::MAX {
             return Err(invalid());
         }
@@ -756,18 +761,32 @@ impl Job {
                 return (jobs, bad);
             }
         };
+        let mut bases = HashSet::new();
+        let mut journals = Vec::new();
+        let mut complete = true;
         for file in folder {
             let Ok(file) = file else {
+                complete = false;
                 bad.later += 1;
                 continue;
             };
             let name = file.file_name();
-            let Some(id) = name
-                .to_str()
-                .and_then(|n| n.strip_suffix(".json")?.parse().ok())
-            else {
+            let Some((id, suffix)) = name.to_str().and_then(|n| n.split_once('.')) else {
                 continue;
             };
+            let Ok(id) = id.parse::<u64>() else { continue };
+            if suffix == "json" || suffix.starts_with("json.broken-") {
+                bases.insert(id);
+            }
+            if suffix
+                .strip_suffix(".more")
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+            {
+                journals.push((id, file.path()));
+            }
+            if suffix != "json" {
+                continue;
+            }
             match Self::load(id, config) {
                 Ok(job) => jobs.push(job),
                 // A newer version made it and will find it as it was.
@@ -780,6 +799,15 @@ impl Job {
                     bad.aside += 1;
                 }
                 Err(_) => bad.later += 1,
+            }
+        }
+        // A held or damaged base still owns its journal. An incomplete listing
+        // can't tell us which imports were removed.
+        if complete {
+            for (id, path) in journals {
+                if !bases.contains(&id) {
+                    _ = featherplay_store::remove_file(&path);
+                }
             }
         }
         jobs.sort_unstable_by_key(|job| std::cmp::Reverse(job.id));

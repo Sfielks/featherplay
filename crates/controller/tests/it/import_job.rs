@@ -462,6 +462,43 @@ fn a_held_journal_or_base_keeps_the_last_answer() {
 }
 
 #[test]
+fn startup_removes_only_journals_without_a_base() {
+    let home = crate::test_home("orphan-import");
+    job("one two").whole().write(&home).unwrap();
+    let folder = home.join("imports");
+    let orphan = folder.join("7.1.more");
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&orphan)
+            .unwrap()
+    };
+    Job::remove(7, &home).unwrap();
+    #[cfg(windows)]
+    drop(held);
+    #[cfg(not(windows))]
+    std::fs::write(&orphan, b"").unwrap();
+    assert!(orphan.exists());
+    for name in [
+        "7.a.more",
+        "8.3.more",
+        "8.json.broken-20261227",
+        "9.json",
+        "9.2.more",
+    ] {
+        std::fs::write(folder.join(name), b"bad").unwrap();
+    }
+    assert_eq!(Job::load_all(&home).1, ASIDE);
+    assert!(!orphan.exists());
+    for name in ["7.a.more", "8.3.more", "9.2.more"] {
+        assert!(folder.join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn a_bad_record_never_hides_or_truncates_a_later_one() {
     let home = crate::test_home("bad-import");
     let mut job = job("one two");
@@ -478,6 +515,7 @@ fn a_bad_record_never_hides_or_truncates_a_later_one() {
     let base = home.join("imports/7.json");
     let mut newer = serde_json::to_value(&job).unwrap();
     newer["version"] = 99.into();
+    newer["lists"] = "new format".into();
     std::fs::write(&base, newer.to_string()).unwrap();
     std::fs::write(&path, b"{").unwrap();
     assert_eq!(Job::load_all(&home), (vec![], Missing::default()));
