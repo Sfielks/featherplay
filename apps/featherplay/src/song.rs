@@ -1003,15 +1003,17 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
     let lead = end + if room.is_some() { 40. } else { 0. };
     let mut hits = vec![(left, lead)];
     let beside = (!m.below).then(|| {
-        let from = left + lead + 20.;
+        let edge = left + lead;
         let line = el()
             .absolute(-10., 13.)
             .size(1., 18.)
             .fill(s.look.light.rail);
-        let base = row().absolute(from, 4.).child(line);
-        let (buttons, long) = line_of(s, f, base, 0., small, false);
+        let (buttons, long) = line_of(s, f, row(), 0., small, false);
+        // A room and both language tools can leave no space for a divider.
+        let divided = edge + 20. + long < f.size.0 - margins.1;
+        let from = edge + if divided { 20. } else { 4. };
         hits.push((from, long));
-        buttons
+        buttons.absolute(from, 4.).children(divided.then_some(line))
     });
     if s.page.is_stage() {
         chrome::hits(s, &hits);

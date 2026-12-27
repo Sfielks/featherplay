@@ -4,7 +4,6 @@
 use rune::{Cx, El, Tx, col, el};
 
 use crate::scene::{At, Frame, PANEL};
-use crate::song::measure::card_at;
 use crate::ui::parts::opening::{Parts, Surface, between};
 use crate::ui::size::{Class, FADE};
 use crate::{State, chrome, controls, queue};
@@ -50,7 +49,11 @@ impl Shapes {
             _ => PANEL,
         };
         let foot = bar_y - 8.;
-        let least = if own_bar { class.top() } else { gap };
+        let least = if own_bar || class == Class::Narrow {
+            class.top()
+        } else {
+            gap
+        };
         // The panel and the card beside a page hold the list at one height, so
         // it goes neither up nor down between them.
         let top = if class <= Class::Medium {
@@ -82,7 +85,7 @@ pub(crate) fn next_at(w: f32) -> f32 {
     match Class::of(w) {
         Class::Narrow => controls::outer((w, 0.))[0],
         Class::Medium => w - Class::Medium.bar_gap() - CARD,
-        _ => card_at(w),
+        class => w - class.bar_gap() - PANEL,
     }
 }
 

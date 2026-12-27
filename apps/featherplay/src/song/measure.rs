@@ -30,8 +30,7 @@ pub(crate) struct Room {
 
 /// The window's own row at the top, with the way back and the tools.
 pub(crate) const TOP: f32 = 52.;
-/// The card of Up next, and its distance from the window's right edge.
-const CARD: f32 = 400.;
+/// Space kept between groups and the window's edges.
 const EDGE: f32 = 12.;
 /// Free at both sides of the words at the least, for a halo and a focus ring.
 const SIDE: f32 = 40.;
@@ -69,11 +68,6 @@ fn along(w: f32, points: &[[f32; 2]]) -> f32 {
     let next = next.unwrap_or(points.len() - 1).max(1);
     let ([a, from], [b, to]) = (points[next - 1], points[next]);
     from + (to - from) * ((w - a) / (b - a)).clamp(0., 1.)
-}
-
-/// The left edge of Up next's card, which ends where the bar does.
-pub(crate) fn card_at(w: f32) -> f32 {
-    w - EDGE - CARD
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,24 +148,27 @@ impl Measures {
         } else {
             cover.min(free - info - 12.).max(88.)
         };
+        // In a low window the name can be wider than the cover. Measure
+        // the gap to the lyrics from the wider of the two.
+        let column = cover.max(200.);
         let mut gap = if small { 0. } else { along(w, &GAP).round() };
         // The card stands beside the words where all three fit, else in
         // their place.
-        let card = card && class > Class::Medium;
-        let card_x = card_at(w);
-        let beside = w - 2. * pad >= cover + 48. + word * 20. + 40. + CARD;
+        let card = card && !small;
+        let card_x = crate::stage::next_at(w);
+        let beside = w - 2. * pad >= column + 48. + word * 20. + 40. + crate::scene::PANEL;
         let end = if beside && card {
             card_x - 40.
         } else {
             w - pad
         };
-        let mut wide = (word * 21.5).round().min(w - 2. * pad - cover - gap);
-        if beside && card && pad + cover + gap + wide > end {
+        let mut wide = (word * 21.5).round().min(w - 2. * pad - column - gap);
+        if beside && card && pad + column + gap + wide > end {
             gap = 48.;
-            wide = wide.min(end - pad - cover - gap);
+            wide = wide.min(end - pad - column - gap);
         }
-        let left = ((w - cover - gap - wide * 0.84) / 2.).round();
-        let mut x = left.min(end - cover - gap - wide).max(pad);
+        let left = ((w - column - gap - wide * 0.84) / 2.).round();
+        let mut x = left.min(end - column - gap - wide).max(pad);
         let mut y = (TOP + ((free - cover - info) / 2.).max(4.)).round();
         if look == Look::Both && !small && !low {
             // Cover, name and buttons are one group. It stands in the middle
@@ -182,7 +179,7 @@ impl Measures {
             let middle = (h - foot - group) / 2.;
             y = middle.min(most).max(TOP + 4.).round();
         }
-        let words_x = x + cover + gap;
+        let words_x = x + column + gap;
         let mut hold = (y + cover / 2. + 4.) / (h - foot);
         if low {
             hold = 0.46;
@@ -192,7 +189,7 @@ impl Measures {
             x = ((card_x - cover) / 2.).round();
         }
         let mut words = [words_x, 0., wide, word];
-        let mut title = [x, y + cover + 20., cover.max(200.)];
+        let mut title = [x, y + cover + 20., column];
         if small {
             (x, y) = (20., TOP);
             title = [104., 60., w - 124.];

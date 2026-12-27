@@ -292,7 +292,12 @@ impl Layout {
         });
         // In a small window, and wherever Settings has no list, there is
         // nothing at the left that a drawer would grow from.
-        let small = class == Class::Narrow || ways.is_some_and(|(_, narrow)| narrow);
+        // Keep a full column of content beside a medium sheet. At the
+        // narrow end even the rail would squeeze the actions off Home.
+        let small = class == Class::Narrow
+            || ways.is_some_and(|(_, narrow)| narrow)
+            || class == Class::Medium
+                && width - scene.clear() - RAIL - 2. * class.inset() < class.library();
         // The page keeps its share of the width beside Up next.
         let tight = class == Class::Wide
             && ways.is_none()

@@ -549,6 +549,13 @@ impl Slides {
         let up = place != Place::Bar;
         let docks = !layout.compact && !layout.immersive;
         let next = !layout.immersive && place != Place::Beside && s.queue_visible();
+        // A medium sheet takes input like a narrow one, but the song still
+        // fits beside it. Follow the sheet, not the saved wide-window choice.
+        let card = if layout.class == Class::Medium {
+            up && next
+        } else {
+            docks && s.queue_open_on(true)
+        };
         // The song's own ways are the same in full screen.
         let own = !snap && !s.hidden && !layout.reduced;
         let snap = snap || layout.immersive || s.hidden;
@@ -596,7 +603,7 @@ impl Slides {
                 &mut self.side,
                 docks && s.queue_open_on(false) && place != Place::Beside,
             ),
-            (&mut self.card, docks && s.queue_open_on(true)),
+            (&mut self.card, card),
         ] {
             slide.follow(open, tick, travel);
         }
@@ -976,6 +983,9 @@ impl Frame {
     }
 
     pub(crate) fn clear(&self) -> f32 {
+        if self.layout.class == Class::Medium && (self.next().open() || self.next().moving()) {
+            return self.size.0 - crate::stage::next_at(self.size.0);
+        }
         if self.slides.clear && self.layout.beside < self.size.0 {
             self.push().max(self.layout.beside)
         } else {
@@ -1103,7 +1113,13 @@ impl Frame {
             let left = w - self.layout.beside;
             all = all.live_offset(&self.follow(move |at| [left * (1. - at.whole), 0.]));
         }
-        all.child(song.light).children(head).child(song.room)
+        // A full-width card leaves only its margins. Fade the entire song
+        // together so a line from the old size cannot show through them.
+        let mut room = song.room;
+        if self.layout.class == Class::Narrow && (self.next().open() || self.next().moving()) {
+            room = room.live_opacity(&self.follow(|at| 1. - smooth(at.next[0] * 4.)));
+        }
+        all.child(song.light).children(head).child(room)
     }
 
     /// The one place that orders the layers, and says which of them take input.

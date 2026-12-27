@@ -303,3 +303,113 @@ fn a_song_that_came_without_its_album_still_shows_it() {
         assert_eq!(album(&rt.state), None, "guessed for a video");
     }
 }
+
+/// A sheet hides the song or leaves it whole. Check the boxes Rune draws,
+/// including a two-line title, the room button and the window caption.
+#[cfg(feature = "probe")]
+#[test]
+fn the_song_and_its_controls_stay_clear_of_up_next() {
+    use featherplay_controller::controller::TogetherPhase;
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
+
+    fn check(rt: &Runtime<State>, (w, h): (f32, f32), open: bool, case: &str) {
+        let all = rt.elements();
+        let rect = |key: &str| {
+            all.iter()
+                .find(|e| {
+                    e.key.as_deref() == Some(key) && !e.exiting && e.opacity * e.layer_opacity > 0.
+                })
+                .map(|e| e.rect)
+        };
+        assert_eq!(rect("queue-ground").is_some(), open, "{case}");
+        for key in ["song-back", "now-tools", "player-bar", "bar-lyrics"] {
+            assert!(rect(key).is_some(), "missing {key}, {case}");
+        }
+        let visible = !open || w >= 800.;
+        for key in ["now-cover", "now-title", "now-artist"] {
+            assert_eq!(rect(key).is_some(), visible, "{key}, {case}");
+        }
+        let mut boxes: Vec<(&str, [f32; 4])> = Vec::new();
+        for key in [
+            "song-back",
+            "song-room",
+            "caption",
+            "now-tools",
+            "now-cover",
+            "now-title",
+            "now-artist",
+            "now-from",
+            "now-line",
+            "now-none",
+            "now-choose",
+            "queue-ground",
+            "player-bar",
+        ] {
+            let Some([x, y, width, height]) = rect(key) else {
+                continue;
+            };
+            assert!(
+                x >= 0. && y >= 0. && x + width <= w && y + height <= h,
+                "{key} outside {case}"
+            );
+            for &(other, [a, b, c, d]) in &boxes {
+                assert!(
+                    x + width <= a || a + c <= x || y + height <= b || b + d <= y,
+                    "{key} on {other}, {case}"
+                );
+            }
+            boxes.push((key, [x, y, width, height]));
+        }
+        if rt.state.page == crate::Page::Lyrics && !open {
+            let words = lyrics::page_place(&rt.state).expect("no lyrics");
+            for key in ["now-title", "now-artist", "now-from"] {
+                if let Some([x, y, width, height]) = rect(key) {
+                    assert!(
+                        x + width <= words.x + words.pads[0] || y + height <= words.y,
+                        "{key} under lyrics, {case}"
+                    );
+                }
+            }
+        }
+    }
+
+    let _scope = HeadlessScopeGuard::enter();
+    for page in ["still-now-playing", "still-lyrics"] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        s.settings.nowplaying_side_open = true;
+        if s.page == crate::Page::Lyrics {
+            lyrics::preview_words(&mut s, "scripts");
+        }
+        s.rooms
+            .changed(Some(crate::rooms::preview(true, TogetherPhase::Open)));
+        let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        track.title = "An unusually long song title ".repeat(8);
+        track.artists[0].name = "An unusually long artist name ".repeat(8);
+        let mut rt = crate::probe::reduced(s, (1100., 640.));
+        for open in [true, false] {
+            for scale in [1., 1.5, 2.] {
+                for h in [400., 640., 800.] {
+                    for w in [
+                        1100., 1040., 1039., 900., 800., 799., 760., 640., 560., 480., 420., 360.,
+                        1100.,
+                    ] {
+                        rt.set_viewport((w, h), scale);
+                        rt.step_headless(0.1);
+                        check(
+                            &rt,
+                            (w, h),
+                            open,
+                            &format!("{page} {w}x{h} at {scale}, open {open}"),
+                        );
+                    }
+                }
+            }
+            if open {
+                rt.update(|s, _| s.toggle_queue());
+                for _ in 0..4 {
+                    rt.step_headless(0.1);
+                }
+            }
+        }
+    }
+}
