@@ -616,7 +616,7 @@ fn the_shortcuts_list_has_the_keys_of_other_apps_as_they_are_set() {
     let _scope = HeadlessScopeGuard::enter();
     let own = Hotkeys {
         play_pause: "Ctrl+Alt+Y".into(),
-        next: "Ctrl+Alt+Right".into(),
+        next: "control+alt+ArrowRight".into(),
         previous: "Ctrl+Alt+J".into(),
     };
     let off = "Global hotkeys are off. Turn them on in Settings > Keyboard.";

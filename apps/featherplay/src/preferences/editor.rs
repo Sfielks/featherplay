@@ -611,16 +611,38 @@ pub(crate) fn quick_key(p: &Settings) -> &str {
     }
 }
 
-/// Keys as they are shown, with the arrows drawn.
+/// Use the same key names and modifier order for saved aliases and new recordings.
 fn drawn(keys: &str) -> String {
-    let arrows = keys.split('+').map(|key| match key {
-        "Left" => "←",
-        "Right" => "→",
-        "Up" => "↑",
-        "Down" => "↓",
-        key => key,
-    });
-    arrows.collect::<Vec<_>>().join("+")
+    use featherplay_integrations::HotkeyModifiers as M;
+    let Ok(parsed) = parse_hotkey(keys) else {
+        return keys.to_owned();
+    };
+    let code = parsed.key.to_string();
+    let key = match code.as_str() {
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        "Minus" => "-",
+        "Equal" => "=",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        "Backslash" => "\\",
+        "Backquote" => "`",
+        _ => code
+            .strip_prefix("Key")
+            .or_else(|| code.strip_prefix("Digit"))
+            .unwrap_or(&code),
+    };
+    chord(
+        [M::CONTROL, M::ALT, M::SHIFT, M::META].map(|m| parsed.mods.contains(m)),
+        key,
+    )
 }
 
 /// The keys of one's own that work from other apps now, and what each does. One
@@ -709,23 +731,26 @@ fn typed(
         }
     };
     let m = event.mods;
+    // Command has a flag of its own and comes with the logo key's.
+    Some(chord(
+        [m.ctrl || m.cmd && !m.logo, m.alt, m.shift, m.logo],
+        &key,
+    ))
+}
+
+fn chord(held: [bool; 4], key: &str) -> String {
     let mut all = String::new();
-    for (held, name) in [
-        // Command has a flag of its own and comes with the logo key's.
-        (m.ctrl || m.cmd && !m.logo, "Ctrl+"),
-        (m.alt, "Alt+"),
-        (m.shift, "Shift+"),
-        (m.logo, "Super+"),
-    ] {
+    for (held, name) in held.into_iter().zip(["Ctrl+", "Alt+", "Shift+", "Super+"]) {
         if held {
             all.push_str(name);
         }
     }
-    Some(all + &key)
+    all + key
 }
 
 /// Why the system did not give us these keys.
 fn refused(keys: &str, taken: bool) -> String {
+    let keys = drawn(keys);
     if taken {
         tr!("Another app already uses {}. Pick another key.", keys)
     } else {
@@ -786,7 +811,10 @@ impl Keys {
             }));
         }
         if RESERVED.iter().any(|other| same_hotkey(text, other)) {
-            return Some(tr!("{} belongs to the system. Pick another key.", text));
+            return Some(tr!(
+                "{} belongs to the system. Pick another key.",
+                drawn(text)
+            ));
         }
         [
             Self::PlayPause,
@@ -803,7 +831,7 @@ impl Keys {
         })
         .map(|other| {
             let name = s.tr(other.name());
-            tr!("featherplay already uses {0} for {1}.", text, name)
+            tr!("featherplay already uses {0} for {1}.", drawn(text), name)
         })
     }
 
@@ -853,7 +881,7 @@ impl Keys {
         (self == Self::QuickSearch && key != s.settings.quick_search_key).then(|| {
             tr!(
                 "The saved shortcut couldn't be used, so it's back to {}.",
-                key
+                drawn(key)
             )
         })
     }
@@ -972,6 +1000,17 @@ mod tests {
 
     #[test]
     fn shortcuts_distinguish_modifiers_and_reject_equivalent_bindings() {
+        for (alias, canonical) in [
+            ("control+alt+ArrowRight", "Ctrl+Alt+Right"),
+            ("Shift + Option + KeyJ", "Alt+Shift+J"),
+            ("cmd+digit1", "Super+1"),
+            ("ctrl+Num1", "Ctrl+Numpad1"),
+        ] {
+            assert!(same_hotkey(alias, canonical));
+            assert_eq!(drawn(alias), drawn(canonical));
+            assert_eq!(refused(alias, true), refused(canonical, true));
+        }
+        assert_ne!(drawn("Ctrl+1"), drawn("Ctrl+Numpad1"));
         let keys = default_keys();
         assert!(valid_keys(Some(&keys), Some(Settings::QUICK_SEARCH_KEY)));
         for key in ["K", "Alt+F4", "ctrl+alt+space"] {

@@ -321,7 +321,7 @@ fn keys_that_another_app_has_can_be_corrected() {
         (
             "Global hotkeys",
             "Next",
-            "Another app already uses Ctrl+Alt+Right.",
+            "Another app already uses Ctrl+Alt+→.",
             two,
         ),
         (

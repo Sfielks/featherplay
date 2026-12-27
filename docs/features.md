@@ -305,7 +305,8 @@ All off until you turn them on, except Match song volumes.
   listening, or **Hide in tray** when nothing is playing, to leave featherplay running.
   Clear **Remember my choice** to be asked again next time.
 - Press `Ctrl+/` to see the shortcuts. Under **From any app** it also has the media keys and
-  the global hotkeys that are on, as you set them.
+  the global hotkeys that are on, as you set them. Older spellings such as
+  `control+alt+ArrowRight` appear as `Ctrl+Alt+→` here and in Settings.
 - The underline marks the open tab, for example **Up next**, **Related** or **Lyrics**.
   With a tab focused, `Left` and `Right` open the next tab in that direction.
   On pages such as Stats, the filled button marks the active filter.

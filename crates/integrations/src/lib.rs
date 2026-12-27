@@ -34,6 +34,7 @@ mod tooltip;
 mod websocket;
 
 pub use discord::Discord;
+pub use global_hotkey::hotkey::Modifiers as HotkeyModifiers;
 pub use hotkeys::{Hotkeys, KeyError, QuickKey, parse_hotkey, same_hotkey};
 pub use notify::notify_track;
 pub use tooltip::{tooltip_text, tray_tooltip};
