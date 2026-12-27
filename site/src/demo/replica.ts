@@ -525,12 +525,13 @@ function bindReplica(root: HTMLElement, player: Player) {
   });
 
   volume?.addEventListener("input", () => player.setVolume(Number(volume.value) / 100));
-  // Upright, its Left and Right go the other way in Firefox and WebKit.
+  // Upright, its Left and Right go the other way in Firefox and WebKit, its Home and End in WebKit.
   volume?.addEventListener("keydown", (e) => {
-    const by = e.altKey || e.ctrlKey || e.metaKey ? 0 : e.key === "ArrowLeft" ? -0.01 : e.key === "ArrowRight" ? 0.01 : 0;
-    if (!by) return;
+    const v = player.state.volume;
+    const to = ({ ArrowLeft: v - 0.01, ArrowRight: v + 0.01, Home: 0, End: 1 } as Record<string, number>)[e.key];
+    if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    player.setVolume(player.state.volume + by);
+    player.setVolume(to);
   });
   // The wheel over the slider: 5 % a notch, as the app's.
   volumeWrap?.addEventListener(

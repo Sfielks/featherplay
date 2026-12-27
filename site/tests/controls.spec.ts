@@ -242,6 +242,12 @@ test("the volume slider, its wheel and the mute button", async ({ page }) => {
   await expect(volume).toHaveValue("68");
   await page.keyboard.press("ArrowRight");
   await expect(volume).toHaveValue("69");
+  await page.keyboard.press("End");
+  await expect(volume).toHaveValue("100");
+  await page.keyboard.press("Home");
+  await expect(volume).toHaveValue("0");
+  await page.keyboard.press("ArrowRight");
+  await expect(volume).toHaveValue("1");
   await bar(page).getByRole("button", { name: "Mute" }).click();
   await expect(bar(page).getByRole("button", { name: "Unmute" })).toBeVisible();
   await expect(volume).toHaveAttribute("aria-valuetext", "Muted");
