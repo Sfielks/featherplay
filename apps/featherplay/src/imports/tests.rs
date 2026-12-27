@@ -115,6 +115,128 @@ fn versions(s: &mut State, tx: &mut Tx) {
 }
 
 #[test]
+fn first_matches_during_search_are_saved_and_undo_respects_later_answers() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(Book::default(), folder.path());
+    rt.update(|s, tx| {
+        preview(s, "first", tx).unwrap();
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs[9].state = Answer::Waits;
+        wish.songs[8] = wish.songs[0].clone();
+        let task = s.transport.runtime.spawn(std::future::pending::<()>());
+        s.imports.run = Some(Run {
+            job: 7,
+            list: 0,
+            number: 1,
+            rests: None,
+            away: false,
+            task: task.abort_handle(),
+        });
+        save_edit(s, 7, Unkept::All);
+        changed(s);
+    });
+    rt.frame(0.1);
+    press(&mut rt, "import-tab-1");
+    let y = rt.presented("import-row-0").unwrap().0[1];
+    rt.update(|_, tx| tx.focus("import-tab-2", true));
+    rt.frame(0.1);
+    crate::probe::press(&mut rt, rune::Key::Tab);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some("import-first-careful"));
+    crate::probe::press(&mut rt, rune::Key::Enter);
+    rt.settle_all();
+    rt.update(|s, tx| {
+        assert_eq!(tx.focused(), Some("import-first-undo"));
+        let wish = s.imports.wish().unwrap();
+        assert_eq!(wish.counts().check, 2);
+        assert_eq!(wish.counts().ready, 10);
+        assert_eq!(s.imports.page.rows.len(), 9);
+        assert!(wish.songs[1].track().is_none() && wish.songs[3].track().is_none());
+    });
+    assert_eq!(rt.presented("import-row-0").unwrap().0[1], y);
+    let saved = |s: &State| {
+        assert!(
+            s.transport
+                .runtime
+                .block_on(task::writes_done(Duration::from_secs(10)))
+        );
+        Job::load_all(folder.path()).0.remove(0).lists.remove(0)
+    };
+    assert_eq!(saved(&rt.state).counts().ready, 10);
+    rt.update(|s, tx| {
+        let mut track = songs(s)[0].clone();
+        track.title = "New Maps".into();
+        came(s, 1, Step::Found(9, Found::Doubtful(vec![track.into()])));
+        assert_eq!(s.imports.wish().unwrap().counts().check, 3);
+        // Confirming even the same answer by hand makes it the person's own.
+        page::choose(s, 0, page::Pick::One(0), tx);
+        page::choose(s, 2, page::Pick::Out, tx);
+    });
+    rt.settle_all();
+    press(&mut rt, "import-first-undo");
+    assert_eq!(rt.presented_focus_key(), Some("import-first-careful"));
+    let wish = saved(&rt.state);
+    assert_eq!(wish.counts().check, 8);
+    assert_eq!(wish.counts().ready, 4);
+    assert!(matches!(wish.songs[2].state, Answer::LeftOut(_)));
+    assert!(wish.songs[0].track().is_some() && wish.songs[8].track().is_none());
+    assert!(book.lock().unwrap().made.is_empty());
+}
+
+#[test]
+fn five_thousand_checks_take_one_playlist_edit() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| {
+        // Otherwise learning the owner also writes a new base and rotates the journal.
+        s.imports.whose = Some("mine".into());
+        preview(s, "first", tx).unwrap();
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs = vec![wish.songs[0].clone(); 5000];
+        save_edit(s, 7, Unkept::All);
+        changed(s);
+    });
+    rt.frame(0.1);
+    assert!(rt.presented("import-first-all").is_none());
+    press(&mut rt, "import-first-careful");
+    assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 5000);
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(30)))
+    );
+    let file = std::fs::read_to_string(folder.path().join("imports/7.1.more")).unwrap();
+    assert_eq!(file.lines().count(), 1);
+    assert_eq!(
+        Job::load_all(folder.path()).0[0].lists[0].counts().ready,
+        5000
+    );
+}
+
+#[test]
+fn choosing_all_is_reversible_until_create_is_opened() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.set_viewport((480., 840.), 1.);
+    rt.update(|s, tx| preview(s, "first", tx).unwrap());
+    rt.frame(0.1);
+    let y = rt.presented("import-row-0").unwrap().0[1];
+    press(&mut rt, "import-first-all");
+    assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 13);
+    assert_eq!(rt.presented("import-row-0").unwrap().0[1], y);
+    press(&mut rt, "import-first-undo");
+    assert_eq!(rt.state.imports.wish().unwrap().counts().check, 10);
+    press(&mut rt, "import-first-careful");
+    assert!(rt.presented("import-first-careful").is_none());
+    press(&mut rt, "import-create");
+    assert_eq!(rt.state.imports.page.undo.places().len(), 0);
+}
+
+#[test]
 fn opening_a_song_near_the_bar_shows_its_matches() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();

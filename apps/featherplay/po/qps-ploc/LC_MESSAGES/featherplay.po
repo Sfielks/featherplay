@@ -3610,6 +3610,60 @@ msgstr "[Nothing to check]"
 msgid "All matches are automatic or already reviewed."
 msgstr "[All matches are automatic or already reviewed.]"
 
+#: src/imports/page/first.rs:44
+msgid "Only length missing for {}"
+msgstr "[Only length missing for {}]"
+
+#: src/imports/page/first.rs:47
+msgid "{} live recording"
+msgid_plural "{} live recordings"
+msgstr[0] "[{} live recording]"
+msgstr[1] "[{} live recordings]"
+
+#: src/imports/page/first.rs:53
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "[{} video]"
+msgstr[1] "[{} videos]"
+
+#: src/imports/page/first.rs:59
+msgid "{} uncertain match"
+msgid_plural "{} uncertain matches"
+msgstr[0] "[{} uncertain match]"
+msgstr[1] "[{} uncertain matches]"
+
+#: src/imports/page/first.rs:85
+msgid "{} first match chosen"
+msgid_plural "{} first matches chosen"
+msgstr[0] "[{} first match chosen]"
+msgstr[1] "[{} first matches chosen]"
+
+#: src/imports/page/first.rs:101
+msgid "{} song back to check"
+msgid_plural "{} songs back to check"
+msgstr[0] "[{} song back to check]"
+msgstr[1] "[{} songs back to check]"
+
+#: src/imports/page/first.rs:155
+msgid "Use the first match for each song?"
+msgstr "[Use the first match for each song?]"
+
+#: src/imports/page/first.rs:179
+msgid "Undo {}"
+msgstr "[Undo {}]"
+
+#: src/imports/page/first.rs:186
+msgid "{} with no length"
+msgstr "[{} with no length]"
+
+#: src/imports/page/first.rs:230
+msgid "Use both"
+msgstr "[Use both]"
+
+#: src/imports/page/first.rs:232
+msgid "Use all {}"
+msgstr "[Use all {}]"
+
 #: src/imports/questions.rs:17
 msgid "{} doesn't say. These are its first rows."
 msgstr "[{} doesn't say. These are its first rows.]"

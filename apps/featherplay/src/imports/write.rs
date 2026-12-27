@@ -301,6 +301,7 @@ pub(super) fn ask(s: &mut State, tx: &mut Tx) {
         others,
     };
     let name = fitting_name(&wish.name);
+    s.imports.page.undo = Default::default();
     crate::playlists::make_import(s, making, &name, tx);
 }
 
@@ -595,6 +596,7 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
         .is_some_and(|(job, at)| (job.id, at) == (id, list))
     {
         listen::ends(s);
+        s.imports.page.undo = Default::default();
         s.imports.page.close_all();
     }
     changed(s);

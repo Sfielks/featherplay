@@ -3609,6 +3609,60 @@ msgstr ""
 msgid "All matches are automatic or already reviewed."
 msgstr ""
 
+#: src/imports/page/first.rs:44
+msgid "Only length missing for {}"
+msgstr ""
+
+#: src/imports/page/first.rs:47
+msgid "{} live recording"
+msgid_plural "{} live recordings"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/imports/page/first.rs:53
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/imports/page/first.rs:59
+msgid "{} uncertain match"
+msgid_plural "{} uncertain matches"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/imports/page/first.rs:85
+msgid "{} first match chosen"
+msgid_plural "{} first matches chosen"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/imports/page/first.rs:101
+msgid "{} song back to check"
+msgid_plural "{} songs back to check"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/imports/page/first.rs:155
+msgid "Use the first match for each song?"
+msgstr ""
+
+#: src/imports/page/first.rs:179
+msgid "Undo {}"
+msgstr ""
+
+#: src/imports/page/first.rs:186
+msgid "{} with no length"
+msgstr ""
+
+#: src/imports/page/first.rs:230
+msgid "Use both"
+msgstr ""
+
+#: src/imports/page/first.rs:232
+msgid "Use all {}"
+msgstr ""
+
 #: src/imports/questions.rs:17
 msgid "{} doesn't say. These are its first rows."
 msgstr ""

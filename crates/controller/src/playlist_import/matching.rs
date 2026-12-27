@@ -20,6 +20,70 @@ pub const MAX_ANSWERS: usize = 5;
 const SAME_LENGTH: u32 = 3;
 /// Without a length in the file, the lengths of the songs that fit can be this far apart.
 const FITTING_LENGTHS: u32 = 10;
+
+/// What a first match would ask us to accept. Only a gap in the file
+/// qualifies for the smaller of the two choices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum First {
+    NoLength,
+    Live,
+    Video,
+    Other,
+}
+
+pub(super) fn first(wanted: &Song, offers: &[super::Offer]) -> First {
+    let Some((one, others)) = offers.split_first() else {
+        return First::Other;
+    };
+    let track = &one.track;
+    if matches!(
+        track.video_type,
+        VideoType::MusicVideo | VideoType::UserVideo
+    ) {
+        return First::Video;
+    }
+    let a = Answer::from(track);
+    let answer = Side::new(&a.title, &a.artist, &a.album, a.seconds);
+    if answer.title.versions.contains(&Version::Live) {
+        return First::Live;
+    }
+    // NoLength can also mean the catalogue omitted it. CommonTitle and
+    // WhichRecording are real ambiguities even when the file has no album.
+    let Some(seconds) = a.seconds else {
+        return First::Other;
+    };
+    if one.doubts != [Doubt::NoLength]
+        || a.video
+        || wanted.seconds.is_some()
+        || wanted.title.trim().is_empty()
+        || wanted.id.is_some()
+    {
+        return First::Other;
+    }
+    let song = Side::new(&wanted.title, &wanted.artist, &wanted.album, wanted.seconds);
+    // Also look for unbracketed versions, even when both titles say the same thing.
+    if judge(&song, &answer, false).fit != Fit::NoLength
+        || !song.album.is_empty() && !song.same_album(&answer)
+        || super::words::marked(&answer.title_plain)
+        || !album_versions(&answer.title_plain).is_empty()
+        || !album_versions(&answer.album).is_empty()
+        || !answer.title.others.is_empty()
+    {
+        return First::Other;
+    }
+    let (mut short, mut long) = (seconds, seconds);
+    for offer in others.iter().filter(|o| o.doubts == [Doubt::NoLength]) {
+        let Some(s) = Answer::from(&offer.track).seconds else {
+            return First::Other;
+        };
+        short = short.min(s);
+        long = long.max(s);
+    }
+    if long - short > FITTING_LENGTHS {
+        return First::Other;
+    }
+    First::NoLength
+}
 /// Below these a title or an artist is somebody else's.
 const LIKE_TITLE: f64 = 0.72;
 const LIKE_ARTIST: f64 = 0.55;

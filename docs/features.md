@@ -132,6 +132,13 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    count towards History, Stats or scrobbles. If the file repeats a song with the
    same title, artist, album and length, your choice applies to every copy still
    waiting for an answer. Each copy keeps its place.
+
+   When two or more songs need checking, **All** and **To check** offer a shortcut.
+   Take the first match for songs that only lack a length in the file, or choose
+   **Use all** to include uncertain matches such as videos and live versions too.
+   This covers only the results already listed. You can reopen any row to change it.
+   **Undo** reverses the last group of choices and keeps later edits. It lasts until
+   you leave this playlist, close featherplay or open **Create playlist**.
 4. Choose **Create playlist** to add the songs to your account in file order, up to
    5,000 songs. Choose at least one song to create a playlist from an import.
    Check the result for missing songs. If featherplay can't read the new

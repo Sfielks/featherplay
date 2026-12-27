@@ -174,6 +174,66 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                 },
             );
         }
+        // A text list with no lengths. Two of the first results need a closer look.
+        "first" => {
+            let names = [
+                ("Overpass", "Hana Vale"),
+                ("Blue Hours", "Rio Orchard"),
+                ("Glass Birds", "Port Five"),
+                ("Winter Ferry", "Hana Vale"),
+                ("Light Leak", "Mira Tides"),
+                ("Second Wind", "Port Five"),
+                ("Eastbound", "Port Five"),
+                ("Fern", "Rio Orchard"),
+                ("After Rain", "Lio Lake"),
+                ("New Maps", "Mira Tides"),
+                ("Strange Coast", "Hana Vale"),
+                ("Skyline", "East Avenue"),
+                ("Low Sun", "Lio Lake"),
+            ];
+            let mut job = job(s, 7, &["Night drives"], names.len(), 0);
+            job.file = "night-drives.txt".into();
+            let wish = &mut job.lists[0];
+            for (at, (mut track, (name, by))) in
+                tracks(s, names.len()).into_iter().zip(names).enumerate()
+            {
+                track.title = name.into();
+                track.album = None;
+                track.artists = vec![ArtistRef {
+                    id: None,
+                    name: by.into(),
+                }];
+                wish.songs[at].song = Song {
+                    title: name.into(),
+                    artist: by.into(),
+                    ..Song::default()
+                };
+                let doubt = match at {
+                    1 => {
+                        track.title.push_str(" (Live)");
+                        Doubt::OtherVersion
+                    }
+                    3 => {
+                        track.title.push_str(" (Video)");
+                        track.video_type = featherplay_core::model::VideoType::MusicVideo;
+                        Doubt::Video
+                    }
+                    10.. => {
+                        wish.found(at, &Found::Sure(track));
+                        continue;
+                    }
+                    _ => Doubt::NoLength,
+                };
+                wish.found(
+                    at,
+                    &Found::Doubtful(vec![Offer {
+                        track,
+                        doubts: vec![doubt],
+                    }]),
+                );
+            }
+            put(s, job);
+        }
         // Three are found, and the others are on the page still waiting.
         "begins" => {
             let job = job(s, 7, &["Night drives"], 40, 3);

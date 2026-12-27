@@ -10,11 +10,12 @@ mod search;
 mod state;
 mod words;
 
-pub use matching::{Answer, Candidate, Doubt, MAX_ANSWERS, Verdict, decide};
+pub use matching::{Answer, Candidate, Doubt, First, MAX_ANSWERS, Verdict, decide};
 pub use read::{MAX_BYTES, MAX_LETTERS, MAX_SONGS, read};
 pub use search::{Catalogue, PACE, REST, Step, by_hand, search};
 pub use state::{
-    Counts, Delivery, Found, Item, Job, Missing, Offer, Save, State, Status, Wish, Writing,
+    Counts, Delivery, FirstChoice, Found, Item, Job, Missing, Offer, Save, State, Status, Wish,
+    Writing,
 };
 pub use words::Version;
 

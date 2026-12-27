@@ -336,6 +336,105 @@ async fn a_new_playlist_has_no_song_until_it_was_read() {
 }
 
 #[test]
+fn only_a_gap_in_the_file_qualifies_for_the_careful_choice() {
+    let classify = |name: &str, track: Track| {
+        let mut job = job("a");
+        let wish = &mut job.lists[0];
+        wish.songs[0].song.title = name.into();
+        wish.songs[0].song.seconds = None;
+        // Even a stale reason from an older search must pass today's checks.
+        wish.found(
+            0,
+            &Found::Doubtful(vec![Offer {
+                track,
+                doubts: vec![Doubt::NoLength],
+            }]),
+        );
+        wish.first_matches().next().unwrap()
+    };
+    assert_eq!(classify("Dawn", track("dawn", 200)), First::NoLength);
+    for version in [
+        "Live",
+        "Remix",
+        "Cover",
+        "Karaoke",
+        "Sped Up",
+        "Acoustic",
+        "Ao vivo",
+        "New Version",
+        "Remastered",
+        "Official Video",
+    ] {
+        for title in [format!("Dawn ({version})"), format!("Dawn {version}")] {
+            assert_ne!(
+                classify(&title, track(&title, 200)),
+                First::NoLength,
+                "{title}"
+            );
+        }
+    }
+    let mut other = track("Dawn", 200);
+    other.artists[0].name = "Anna".into();
+    assert_eq!(classify("Dawn", other), First::Other);
+    assert_eq!(classify("Down", track("Dawn", 200)), First::Other);
+    assert_eq!(classify("Dawn", track("Dawn", 0)), First::Other);
+    let mut video = track("Dawn", 200);
+    video.video_type = VideoType::MusicVideo;
+    assert_eq!(classify("Dawn", video), First::Video);
+}
+
+#[test]
+fn conflicting_first_results_for_a_repeat_are_kept_together_and_restored_separately() {
+    let mut job = job("Dawn Dawn Cloud");
+    let wish = &mut job.lists[0];
+    for (i, item) in wish.songs.iter_mut().enumerate() {
+        item.song.seconds = None;
+        item.song.isrc = Some(i.to_string());
+    }
+    let offer = |title: &str, seconds| Offer {
+        track: track(title, seconds),
+        doubts: vec![Doubt::NoLength],
+    };
+    wish.found(0, &Found::Doubtful(vec![offer("Dawn", 150)]));
+    wish.found(1, &Found::Doubtful(vec![offer("Dawn", 180)]));
+    wish.found(
+        2,
+        &Found::Doubtful(vec![offer("Cloud", 200), offer("Cloud", 225)]),
+    );
+    let before = wish.clone();
+    assert_eq!(wish.choose_first(true).places().len(), 0);
+    let undo = wish.choose_first(false);
+    assert_eq!(wish.songs[0].track(), wish.songs[1].track());
+    assert_eq!(undo.undo(wish), 3);
+    assert_eq!(*wish, before);
+}
+
+#[test]
+fn a_first_choice_moves_only_open_checks_and_never_undoes_delivery() {
+    let mut job = job("a a b c d e f g h");
+    let wish = &mut job.lists[0];
+    let found = Found::Doubtful(vec![track("same", 123).into()]);
+    for i in 0..7 {
+        wish.found(i, &found);
+    }
+    wish.songs[0].delivery = Delivery::Pending;
+    wish.songs[1].delivery = Delivery::Sent { confirmed: false };
+    wish.leave_out(2);
+    wish.choose(3, vec![track("own", 150).into()], 0);
+    wish.found(7, &Found::Missing);
+    let mut choice = wish.choose_first(false);
+    assert_eq!(choice.places().len(), 3);
+    wish.songs[4].delivery = Delivery::Pending;
+    wish.songs[5].delivery = Delivery::Sent { confirmed: true };
+    choice.edited(&wish.choose(6, vec![track("same", 123).into()], 0));
+    assert_eq!(choice.undo(wish), 0);
+    assert_eq!(wish.counts().ready, 4);
+    assert_eq!(wish.counts().missing, 1);
+    assert_eq!(wish.counts().waits, 1);
+    assert_eq!(wish.songs[3].track().unwrap().title, "own");
+}
+
+#[test]
 fn a_manual_choice_and_an_omission_reach_only_open_copies_of_the_file_line() {
     let mut job = job("a a a a a a a a b");
     let wish = &mut job.lists[0];

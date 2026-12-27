@@ -1,7 +1,7 @@
 //! An import while it lasts: what the file asks for, what was found and chosen, and how far
 //! its playlists are written. It outlives its page and the app, as one file per import and
 //! one beside it for what came after that was written.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId, VideoType}
 use featherplay_ytm::PlaylistPrivacy;
 use serde::{Deserialize, Serialize};
 
-use super::matching::Doubt;
+use super::matching::{Doubt, First, first};
 use super::{Import, LeftOut, Song};
 use crate::playlist_write::{ADD, CREATE, MOST, New};
 
@@ -105,6 +105,10 @@ pub struct Item {
     /// The file has only its id, and its name was asked for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     named: bool,
+    /// Derived once per search or on the disk thread when resuming. Never
+    /// parse thousands of titles in a view or on a button press.
+    #[serde(skip)]
+    first: Option<First>,
 }
 
 /// Only the final count confirms which of the sent songs are in the playlist.
@@ -116,6 +120,31 @@ pub enum Delivery {
 }
 
 impl Item {
+    fn line(&self) -> (&str, &str, &str, Option<u32>, Option<&str>) {
+        let s = &self.song;
+        (&s.title, &s.artist, &s.album, s.seconds, s.id.as_deref())
+    }
+
+    fn first_match(&self) -> Option<First> {
+        if self.delivery == Delivery::Unsent
+            && let State::Check(offers) = &self.state
+            && !offers.is_empty()
+        {
+            return Some(self.first.unwrap_or(First::Other));
+        }
+        None
+    }
+
+    fn classify(&mut self, shared: &mut Option<First>) {
+        let state = match &self.state {
+            State::LeftOut(was) => was.as_ref(),
+            state => state,
+        };
+        if let State::Check(offers) = state {
+            self.first = Some(*shared.get_or_insert_with(|| first(&self.song, offers)));
+        }
+    }
+
     pub fn added(&self) -> bool {
         self.delivery == Delivery::Sent { confirmed: true }
     }
@@ -160,6 +189,41 @@ impl Item {
     fn wants_name(&self) -> bool {
         let nameless = |track: &Track| track.title.is_empty();
         self.exact() && !self.named && self.track().is_some_and(nameless)
+    }
+}
+
+/// Only the last press on the open page. The usual case moves the same
+/// offers back and forth without keeping a second copy of the tracks.
+#[derive(Default)]
+pub struct FirstChoice {
+    rows: HashMap<usize, (Option<First>, Option<Vec<Offer>>)>,
+}
+
+impl FirstChoice {
+    pub fn places(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.rows.keys().copied()
+    }
+
+    /// Even choosing the very same answer by hand supersedes this press.
+    pub fn edited(&mut self, places: &[usize]) {
+        for at in places {
+            self.rows.remove(at);
+        }
+    }
+
+    pub fn undo(self, wish: &mut Wish) -> usize {
+        let mut count = 0;
+        for (at, (why, old)) in self.rows {
+            if let Some(item) = wish.songs.get_mut(at)
+                && item.delivery == Delivery::Unsent
+                && let State::Chosen { at: 0, offers } = &mut item.state
+            {
+                item.state = State::Check(old.unwrap_or_else(|| std::mem::take(offers)));
+                item.first = why;
+                count += 1;
+            }
+        }
+        count
     }
 }
 
@@ -264,13 +328,21 @@ impl Wish {
 
     /// The answer for the song at `at`, and for every other one that is the same.
     pub fn found(&mut self, at: usize, found: &Found) {
+        let mut reason = None;
         for at in self.same(at) {
             let item = &mut self.songs[at];
             item.named = true;
             if item.delivery == Delivery::Unsent
                 || matches!(found, Found::Sure(t) if item.track().is_some_and(|old| t.id == old.id))
             {
+                let waiting = match &item.state {
+                    State::LeftOut(was) => matches!(**was, State::Waits),
+                    state => matches!(state, State::Waits),
+                };
                 item.state.found(&item.song, found);
+                if waiting && matches!(found, Found::Doubtful(_)) {
+                    item.classify(&mut reason);
+                }
             }
         }
     }
@@ -310,21 +382,16 @@ impl Wish {
         if self.fixed(at) {
             return Vec::new();
         }
-        let line = &self.songs[at].song;
+        let line = self.songs[at].line();
         let mut rows = vec![at];
         for (i, item) in self.songs.iter().enumerate() {
-            let song = &item.song;
             if i != at
                 && item.delivery == Delivery::Unsent
                 && matches!(
                     item.state,
                     State::Waits | State::Check(_) | State::Missing | State::Failed
                 )
-                && song.title == line.title
-                && song.artist == line.artist
-                && song.album == line.album
-                && song.seconds == line.seconds
-                && song.id == line.id
+                && item.line() == line
             {
                 rows.push(i);
             }
@@ -346,9 +413,11 @@ impl Wish {
             };
             for &i in rest {
                 self.songs[i].state = answer.clone();
+                self.songs[i].first = None;
             }
             self.songs[first].delivery = Delivery::Unsent;
             self.songs[first].state = answer;
+            self.songs[first].first = None;
         }
         rows
     }
@@ -381,12 +450,59 @@ impl Wish {
 
     /// Takes the first answer of every song that nobody checked.
     pub fn take_first(&mut self) {
-        for item in &mut self.songs {
-            if let State::Check(offers) = &mut item.state {
-                let offers = std::mem::take(offers);
-                item.state = State::Chosen { at: 0, offers };
+        self.choose_first(false);
+    }
+
+    /// One search normally serves all copies. A different ISRC can have
+    /// caused another search. If those disagree, keep the whole group open
+    /// for the careful choice. The explicit all choice uses the first copy.
+    fn first_rows(&self) -> Vec<(usize, usize, First)> {
+        let mut lines = HashMap::new();
+        let mut rows = Vec::new();
+        for (at, item) in self.songs.iter().enumerate() {
+            let Some(why) = item.first_match() else {
+                continue;
+            };
+            let (source, reason) = lines.entry(item.line()).or_insert((at, why));
+            if *reason != why
+                || self.songs[*source].offers()[0].track.id != item.offers()[0].track.id
+            {
+                *reason = First::Other;
             }
+            rows.push((at, *source, why));
         }
+        for (at, _, why) in &mut rows {
+            *why = lines[&self.songs[*at].line()].1;
+        }
+        rows
+    }
+
+    pub fn first_matches(&self) -> impl Iterator<Item = First> {
+        self.first_rows().into_iter().map(|(_, _, why)| why)
+    }
+
+    pub fn choose_first(&mut self, careful: bool) -> FirstChoice {
+        let mut choice = FirstChoice::default();
+        for (at, source, why) in self.first_rows() {
+            if careful && why != First::NoLength {
+                continue;
+            }
+            let (before, rest) = self.songs.split_at_mut(at);
+            let item = &mut rest[0];
+            let State::Check(offers) = &mut item.state else {
+                continue;
+            };
+            let different =
+                at != source && before[source].offers()[0].track.id != offers[0].track.id;
+            let old =
+                different.then(|| std::mem::replace(offers, before[source].offers().to_vec()));
+            item.state = State::Chosen {
+                at: 0,
+                offers: std::mem::take(offers),
+            };
+            choice.rows.insert(at, (item.first.take(), old));
+        }
+        choice
     }
 
     /// Those of `which` that weren't found, or that had no answer, wait again.
@@ -755,7 +871,7 @@ impl Job {
         Ok(job)
     }
 
-    fn check(&self) -> io::Result<()> {
+    fn check(&mut self) -> io::Result<()> {
         let valid = |list: &Wish| {
             if list.songs.is_empty() {
                 return false;
@@ -789,6 +905,9 @@ impl Job {
         };
         if self.lists.is_empty() || !self.lists.iter().all(valid) {
             return Err(ErrorKind::InvalidData.into());
+        }
+        for item in self.lists.iter_mut().flat_map(|list| &mut list.songs) {
+            item.classify(&mut None);
         }
         Ok(())
     }
@@ -908,5 +1027,6 @@ fn item(song: Song) -> Item {
         state,
         delivery: Delivery::Unsent,
         named: false,
+        first: None,
     }
 }

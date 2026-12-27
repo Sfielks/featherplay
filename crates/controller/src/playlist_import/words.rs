@@ -695,6 +695,18 @@ fn says_version(words: &[String], text: &str) -> bool {
     })
 }
 
+/// A shortcut must be stricter than automatic matching. Even a label
+/// common to both titles can name a different recording.
+pub(super) fn marked(text: &str) -> bool {
+    let text = text.replace(['(', ')', '[', ']'], " ");
+    let words = words(&text);
+    says_version(&words, &text)
+        || is_tail(&text)
+        || words
+            .iter()
+            .any(|w| matches!(w.as_str(), "video" | "versao" | "remaster" | "remastered"))
+}
+
 /// Whether `text` holds a sign of `TAIL`.
 pub(super) fn is_tail(text: &str) -> bool {
     let words = words(text);

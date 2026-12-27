@@ -15,6 +15,8 @@ use crate::ui::parts::{Glyph, Inks, Say, button, menu, say, setting, words as te
 use crate::ui::size::Class;
 use crate::ui::tokens::{Type, height, radius};
 
+mod first;
+
 pub(super) const PAGE: &str = "import-page";
 pub(super) const ROW: f32 = height::SONG;
 const BEATS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"impBeats"));
@@ -44,6 +46,8 @@ pub(super) struct Look {
     pub cards: Vec<Card>,
     /// Answered under "To check" or "Not found". They stay there until the tab changes.
     seen: HashSet<usize>,
+    first: first::Summary,
+    pub(super) undo: featherplay_controller::playlist_import::FirstChoice,
     /// The song that was found last. It comes up in its place.
     pub came: Option<usize>,
     /// The answer that was just given.
@@ -128,6 +132,7 @@ pub(super) fn settle(s: &mut State) {
         (here || look.seen.contains(&at)).then_some(at)
     };
     let rows = wish.songs.iter().enumerate().filter_map(shows).collect();
+    s.imports.page.first = first::Summary::of(wish);
     (s.imports.page.rows, s.imports.page.tab) = (rows, tab);
 }
 
@@ -327,6 +332,7 @@ pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
 }
 
 fn kept(s: &mut State, rows: Vec<usize>) {
+    s.imports.page.undo.edited(&rows);
     if let Some((id, list)) = s.imports.shown().map(|(job, list)| (job.id, list)) {
         save_edit(s, id, Unkept::Songs(list, rows));
     }
@@ -904,7 +910,7 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 s.tr("The file names the exact songs, so they weren't looked up. Any that are gone are named once the playlist is made.")
             } else if exact {
                 s.tr("The file has the exact songs, so nothing needs checking.")
-            } else if counts.check == 0 {
+            } else if counts.check == 0 && s.imports.page.undo.places().len() == 0 {
                 s.tr("Everything is checked.")
             } else {
                 String::new()
@@ -1281,7 +1287,10 @@ fn songs(s: &State, job: &Job, at: usize, width: f32, gutter: f32, head: Option<
             tx.live_only();
         })
         .children(head.map(|head| head.mb(12.)));
-    let section = col().w_full().child(tabs(s, wish, width).sticky_top(0.));
+    let section = col()
+        .w_full()
+        .child(tabs(s, wish, width).sticky_top(0.))
+        .child(first::line(s, width));
     if look.rows.is_empty() {
         let runs = wish.counts().waits > 0;
         return page.child(section.child(nothing(s, runs)));

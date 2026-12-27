@@ -414,6 +414,12 @@ Under `apps/featherplay/src/`, start with these modules.
   `state.rs`. Choosing a match or leaving a song out answers the other open copies
   of that file line in the playlist. The page saves all those rows together and
   opens the next unanswered question. One import searches at a time.
+  `matching::first` uses the same judge as automatic matching, then rules out
+  version markers and conflicting lengths. Its result is derived on arrival
+  and on the disk thread at reload. Only unsent checks take part in the two
+  first-match actions. `imports/page/first.rs` saves one playlist record per
+  press and holds one `FirstChoice` for Undo. Each manual answer removes the
+  places it touched. Leaving the playlist or opening Create clears Undo.
   Imports and copies share `playlist_write`.
   Only the ID in the create reply identifies the playlist. Without a reply the app
   waits for the person to decide whether to make another one, also in New playlist.

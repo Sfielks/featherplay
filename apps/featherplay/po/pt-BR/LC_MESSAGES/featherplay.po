@@ -4150,6 +4150,49 @@ msgstr[1] "Mais {n}"
 msgid "Search the missing ones again"
 msgstr "Pesquisar de novo as que faltam"
 
+msgid "Only length missing for {}"
+msgstr "Só falta a duração de {}"
+
+msgid "Use both"
+msgstr "Usar as duas"
+
+msgid "{} live recording"
+msgid_plural "{} live recordings"
+msgstr[0] "{} gravação ao vivo"
+msgstr[1] "{} gravações ao vivo"
+
+msgid "{} video"
+msgid_plural "{} videos"
+msgstr[0] "{} vídeo"
+msgstr[1] "{} vídeos"
+
+msgid "{} uncertain match"
+msgid_plural "{} uncertain matches"
+msgstr[0] "{} resultado incerto"
+msgstr[1] "{} resultados incertos"
+
+msgid "{} first match chosen"
+msgid_plural "{} first matches chosen"
+msgstr[0] "{} primeira opção escolhida"
+msgstr[1] "{} primeiras opções escolhidas"
+
+msgid "{} song back to check"
+msgid_plural "{} songs back to check"
+msgstr[0] "{} música voltou para conferir"
+msgstr[1] "{} músicas voltaram para conferir"
+
+msgid "Use the first match for each song?"
+msgstr "Usar a primeira opção de cada música?"
+
+msgid "Use all {}"
+msgstr "Usar as {}"
+
+msgid "{} with no length"
+msgstr "{} sem duração"
+
+msgid "Undo {}"
+msgstr "Desfazer {}"
+
 #: src/imports/page.rs:1176
 msgid "To check {}"
 msgstr "A conferir ({})"

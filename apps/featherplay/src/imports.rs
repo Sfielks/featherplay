@@ -799,6 +799,7 @@ pub(crate) fn page_changed(s: &mut State) {
     s.imports.menu = None;
     if s.library() != Page::Import {
         listen::ends(s);
+        s.imports.page.undo = Default::default();
         s.imports.page.close_all();
         tidy(s);
     }
