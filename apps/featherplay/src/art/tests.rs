@@ -666,7 +666,7 @@ fn a_cover_kept_in_its_file_goes_with_the_graphics_and_comes_back_so() {
 
 /// At rest on 240 albums whose covers alone are more than the limit.
 #[cfg(feature = "probe")]
-fn resting_albums(size: (f32, f32), queue: bool) -> rune::Runtime<State> {
+fn resting_albums(queue: bool) -> rune::Runtime<State> {
     use featherplay_controller::{catalog::Source, controller::UiEvent};
 
     let covers = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -683,7 +683,8 @@ fn resting_albums(size: (f32, f32), queue: bool) -> rune::Runtime<State> {
     s.transport.catalog.set(Source::Fixtures(set));
     s.event(UiEvent::Account { signed_in: true });
     crate::browse::tests::open_albums(&mut s, 240);
-    let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+    // A 5K screen at 200% needs large covers even with the page capped at 1600 pt.
+    let mut rt = crate::shell::app(s).headless_runtime((2560., 1440.), rune::Env::new(true, 2.));
     rest(&mut rt);
     let shown = kept_bytes(&rt.state);
     assert!(shown > PIXEL_BUDGET, "{shown} bytes are too few to tell");
@@ -696,7 +697,7 @@ fn the_colours_turn_on_a_page_over_the_limit() {
     use featherplay_controller::controller::UiEvent;
 
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let mut rt = resting_albums((3440., 1440.), false);
+    let mut rt = resting_albums(false);
     let mut player = rt.state.player.clone().unwrap();
     player.playing = true;
     let mut next = player.clone();
@@ -762,7 +763,7 @@ fn quick_url(i: usize) -> String {
 #[test]
 fn quick_search_over_a_page_over_the_limit_gets_its_covers_and_rests() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let mut rt = resting_albums((3440., 1440.), true);
+    let mut rt = resting_albums(true);
     let page = kept_bytes(&rt.state);
     QUICK.set(Some(Default::default()));
     rt.state.post().send(|_: &mut State| {});
@@ -791,7 +792,7 @@ fn quick_search_over_a_page_over_the_limit_gets_its_covers_and_rests() {
 #[test]
 fn a_large_window_keeps_every_cover_it_shows_until_the_page_is_left() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let mut rt = resting_albums((3840., 2160.), true);
+    let mut rt = resting_albums(true);
 
     // Longer than a cover that was dropped waits before it is asked for.
     let views = rt.stats.rebuilds;
