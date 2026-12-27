@@ -8598,3 +8598,6 @@ msgstr "[missing {} (or start from a theme with extends = \"catppuccin-mocha\")]
 #: src/ui/theme/custom.rs:345
 msgid "{} on {}: {}:1"
 msgstr "[{} on {}: {}:1]"
+
+msgid "Network address"
+msgstr "[Network address]"

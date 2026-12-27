@@ -24,6 +24,8 @@ for the released interface.
   channel ID, for example after a ListenBrainz import, featherplay sends the artist's
   name to YouTube Music search to find the photo, as it did in 0.11.1.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
+  Stream addresses are left out of searches and saved imports. A stream needs a song
+  title in the file. A local audio file can supply the title from its filename.
   A pasted link to another service opens the [import instructions](features.md#import-a-playlist)
   without sending the link. If you follow a link in the instructions, your browser opens
   the service or a third-party tool. Previews don't go into History, Stats or scrobbles.

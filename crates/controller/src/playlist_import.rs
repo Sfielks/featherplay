@@ -96,7 +96,7 @@ impl Import {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftOut {
     pub count: usize,
-    /// The first ones, as the file has them but shorter.
+    /// The first ones, shortened. An empty line stands for a network address.
     pub lines: Vec<String>,
 }
 

@@ -126,6 +126,10 @@ fn forms_without_a_sample_and_files_that_are_no_list() {
         (&vec![b'a'; MAX_BYTES + 1], Unreadable::TooLarge),
         (b"PK\x03\x04rest", Unreadable::Packed),
         (b"title,artist\n", Unreadable::NoSongs),
+        (
+            b"<playlist><location>http://example.invalid/a - b</location></playlist>",
+            Unreadable::NotAList,
+        ),
         (b"{\"playlists\": 3}", Unreadable::NotAList),
         (
             b"Dear all,\nthe party is on Friday.\n",
@@ -153,6 +157,7 @@ fn a_file_is_read_as_a_person_would() {
         // No folder of the PC is shown, kept or searched for.
         ("a.m3u", "C:\\Users\\Me\\Music\\01 - Ana - Song.mp3\n", song, 0),
         ("a.m3u", "#EXTM3U\n/home/me/Ana - Song.flac\n", song, 0),
+        ("a.m3u8", "#EXTM3U\nhttps://example.invalid/listen.mp3?ticket=TEST_ONLY\nfile:///home/me/Ana%20-%20Song.flac\n", song, 1),
         ("a.m3u", "# mine\n#EXTINF:200,Ana - Song\n/home/me/x/y.mp3\n", long, 0),
         ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",
             "Song | Ana |  |  |  | ; Song | Ana |  |  |  | ", 0),
@@ -226,6 +231,33 @@ fn song() -> impl Strategy<Value = Song> {
 }
 
 proptest! {
+    #[test]
+    fn stream_addresses_never_supply_search_words_or_saved_text(
+        scheme in prop::sample::select(vec!["https://", "HTTP://", "rtsp://", "icy://", "//", "file://"]),
+        token in "[a-zA-Z0-9]{1,32}",
+        suffix in prop::sample::select(vec!["", ".mp3", ".mp3?ticket=abc", "#fragment"]),
+    ) {
+        let url = format!("{scheme}example.invalid/PRIVATE{token}{suffix}");
+        for (file, body) in [
+            ("a.m3u", format!("#EXTM3U\n#PLAYLIST:{url}\n{url}\n#EXTINF:30,Ana - Song\n{url}")),
+            ("a.txt", format!("Ana - Song\nAna - {url}")),
+            ("a.csv", format!("Title,Artist,Album,Playlist\nSong,Ana,{url},{url}\n{url},Ana,,")),
+            ("a.tsv", format!("Title\tZanger\nSong\t{url}\n{url}\tAna")),
+            ("a.json", format!(r#"[{{"title":"Song","artist":"{url}"}},{{"title":"{url}"}}]"#)),
+        ] {
+            let got = read(body.as_bytes(), file).unwrap();
+            prop_assert_eq!(got.left_out.count, 1, "{}", file);
+            prop_assert_eq!(got.left_out.lines.as_slice(), [""], "{}", file);
+            prop_assert_eq!(got.lists.len(), 1);
+            prop_assert_eq!(got.lists[0].songs.len(), 1);
+            prop_assert_eq!(&got.lists[0].songs[0].title, "Song");
+            let parsed = format!("{got:?}");
+            prop_assert!(!parsed.contains("PRIVATE"));
+            let job = featherplay_controller::playlist_import::Job::new(1, file, got, |_| true);
+            prop_assert!(!serde_json::to_string(&job).unwrap().contains("PRIVATE"));
+        }
+    }
+
     #[test]
     fn any_bytes_end_in_songs_within_the_bounds_or_a_reason(
         start in prop::sample::select(vec![

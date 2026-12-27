@@ -8597,3 +8597,6 @@ msgstr ""
 #: src/ui/theme/custom.rs:345
 msgid "{} on {}: {}:1"
 msgstr ""
+
+msgid "Network address"
+msgstr ""

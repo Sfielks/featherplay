@@ -693,7 +693,9 @@ fn left_out(s: &State, job: &Job) -> Option<El> {
         .on_press(|s: &mut State| s.imports.page.lines = !s.imports.page.lines);
     let more = left.count.saturating_sub(left.lines.len());
     let more = (more > 0).then(|| trn!("{} more" | "{} more" % more, count(more as u64)));
+    let address = s.tr("Network address");
     let lines = left.lines.iter().chain(&more).map(|line| {
+        let line = if line.is_empty() { &address } else { line };
         say(line, Type::SecondLine, look.ink2)
             .help_when_truncated(line)
             .h(22.)

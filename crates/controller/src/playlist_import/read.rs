@@ -49,7 +49,7 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
     if text.is_empty() {
         return Err(Unreadable::NoSongs);
     }
-    if text.contains('\0') {
+    if text.contains('\0') || text.starts_with("<?xml") || text.starts_with("<playlist") {
         return Err(Unreadable::NotAList);
     }
     let mut found = Found::new(file_name);
@@ -513,8 +513,7 @@ fn word_columns(sample: &[Vec<String>]) -> Vec<usize> {
         let number = cell
             .chars()
             .all(|c| c.is_ascii_digit() || ".,#".contains(c));
-        let address = cell.contains("://") || cell.starts_with("spotify:");
-        !number && !address && !is_time(cell)
+        !number && !network(cell) && !is_time(cell)
     };
     let width = sample.first().map_or(0, Vec::len);
     let words = (0..width).filter(|&at| !every(sample, at, |cell| !is_word(cell)));
@@ -563,6 +562,43 @@ fn sound(name: &str) -> Option<&str> {
     known.then_some(stem)
 }
 
+/// Check before taking a filename or splitting a line. Even the last component
+/// of a stream address can be a private token. Only local file URIs name files.
+fn network(text: &str) -> bool {
+    let text = text.trim();
+    let local = text
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"));
+    let text = if local {
+        let path = &text[7..];
+        if !path.starts_with('/')
+            && !path
+                .get(..10)
+                .is_some_and(|p| p.eq_ignore_ascii_case("localhost/"))
+        {
+            return true;
+        }
+        path
+    } else {
+        text
+    };
+    text.contains("://")
+        || text.contains(r":\\")
+        || text.split_whitespace().any(|word| {
+            let word = word.trim_start_matches(['"', '\'', '(', '[', '<']);
+            word.strip_prefix("//")
+                .or_else(|| word.strip_prefix(r"\\"))
+                .is_some_and(|host| {
+                    !host.is_empty() && (word == text || host.contains(['.', '/', '\\', ':']))
+                })
+                || word.split_once(':').is_some_and(|(scheme, _)| {
+                    ["http", "https", "ftp", "rtsp", "spotify"]
+                        .iter()
+                        .any(|s| scheme.eq_ignore_ascii_case(s))
+                })
+        })
+}
+
 /// The place of a file, which nobody else has to know. "AC/DC" is none.
 fn is_path(text: &str) -> bool {
     let named = |start: &str| {
@@ -596,7 +632,9 @@ fn file_name(path: &str) -> String {
 
 /// No folder of this PC is shown or searched for.
 fn pathless(text: &str) -> String {
-    if is_path(text) {
+    if network(text) {
+        String::new()
+    } else if is_path(text) {
         file_name(text)
     } else {
         text.to_owned()
@@ -716,7 +754,7 @@ impl Found {
 
     /// A new list. Without a name, or with an endless one, it's named as the file is.
     fn open(&mut self, name: &str) -> usize {
-        let mut name = clean(name);
+        let mut name = pathless(&clean(name));
         if name.is_empty() || too_long(&name) {
             name.clone_from(&self.file);
         }
@@ -759,6 +797,10 @@ impl Found {
 
     fn add(&mut self, list: usize, song: Song) -> Result<(), Unreadable> {
         self.count_row()?;
+        if song.id.is_none() && network(&song.title) {
+            self.leave_out(&song.title);
+            return Ok(());
+        }
         let named = |text: &str| pathless(&clean(text));
         let song = Song {
             title: named(&song.title),
@@ -852,6 +894,11 @@ impl Found {
         self.sides_guessed = true;
         let list = self.open("");
         for line in lines(text) {
+            if network(line) {
+                self.count_row()?;
+                self.leave_out(line);
+                continue;
+            }
             let line = &pathless(line);
             // A line without two sides has no title to trust.
             let Some((artist, title)) = two_sides(line) else {
@@ -890,6 +937,12 @@ impl Found {
             let (length, song) = before.split_once(',').unwrap_or((before, ""));
             // Attributes can follow the length.
             let length = length.split(' ').next().unwrap_or_default();
+            let description = if song.trim().is_empty() { path } else { song };
+            if network(description) {
+                self.count_row()?;
+                self.leave_out(description);
+                continue;
+            }
             let song = match song.trim() {
                 "" => file_name(path),
                 song => pathless(song),

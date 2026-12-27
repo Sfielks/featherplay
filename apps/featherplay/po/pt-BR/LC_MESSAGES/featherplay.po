@@ -12059,3 +12059,6 @@ msgstr "{} sobre {}: {}:1"
 
 #~ msgid "Menu"
 #~ msgstr "Menu"
+
+msgid "Network address"
+msgstr "Endereço de rede"
