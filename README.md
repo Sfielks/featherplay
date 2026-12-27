@@ -27,7 +27,10 @@
   <a href="https://github.com/candygoogy/featherplay/releases/latest">All files and checksums</a> &nbsp;·&nbsp;
   <a href="https://featherplay.candygoogy.dev">Website and live demo</a> &nbsp;·&nbsp;
   <a href="docs/features.md">Feature guide</a> &nbsp;·&nbsp;
-  <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
   <a href="https://rustyard.store/apps/featherplay/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a>
 </p>
 
