@@ -519,8 +519,11 @@ fn an_unanswered_append_and_a_visibility_change_each_wait_for_a_press() {
     assert!(rt.state.said().unwrap().contains("public"));
     assert_eq!(book.lock().unwrap().writes, 2);
     press(&mut rt, "import-rest");
-    until(&mut rt, |s| stands(s) == Some(Stand::Written));
-    assert_eq!(book.lock().unwrap().writes, 3);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(book.lock().unwrap().writes, 2);
+    let wish = rt.state.imports.wish().unwrap();
+    assert!(!wish.pending() && wish.counts().uncertain > 0);
+    assert!(rt.presented("import-rest").is_none());
 }
 
 /// Another account can sign in between any two steps, also without the app being told. What
@@ -596,7 +599,10 @@ fn only_what_is_in_the_playlist_is_added_and_only_what_is_kept_is_written() {
     rt.update(|s, _| s.imports.folder = Some(folder));
     make(&mut rt);
     let all = rt.state.imports.wish().unwrap().counts().ready;
-    assert_eq!(stands(&rt.state), Some(Stand::Half(all - 1, all)));
+    assert_eq!(stands(&rt.state), Some(Stand::Half(all, all)));
+    let wish = rt.state.imports.wish().unwrap();
+    assert_eq!(wish.writing.as_ref().unwrap().measured, Some(all - 1));
+    assert_eq!(wish.counts().uncertain, 1);
     press(&mut rt, "import-tab-3");
     let [row] = rt.state.imports.page.rows[..] else {
         panic!("not one: {:?}", rt.state.imports.page.rows);
@@ -1142,11 +1148,17 @@ fn closing_retries_an_edit_even_if_the_writer_has_not_seen_it() {
 #[test]
 fn a_partial_gap_waits_for_a_choice_on_the_song() {
     let _scope = HeadlessScopeGuard::enter();
+    for dead in [1, 2] {
+        retry_one(dead);
+    }
+}
+
+fn retry_one(dead: usize) {
     let folder = tempfile::tempdir().unwrap();
     let (mut rt, book) = library(
         Book {
-            dead: vec![2],
-            unnamed: Some(1),
+            dead: vec![dead],
+            unnamed: Some(3 - dead),
             ..Default::default()
         },
         folder.path(),
@@ -1180,15 +1192,67 @@ fn a_partial_gap_waits_for_a_choice_on_the_song() {
     assert!(rt.presented("import-rest").is_none());
     press(&mut rt, "import-tab-3");
     assert_eq!(rt.state.imports.page.rows, [1, 2]);
-    press(&mut rt, "import-song-2");
-    press(&mut rt, "import-pick-2-0");
+    press(&mut rt, &format!("import-song-{dead}"));
+    press(&mut rt, &format!("import-pick-{dead}-0"));
     assert_eq!(book.lock().unwrap().writes, 1);
     press(&mut rt, "import-rest");
     until(&mut rt, |s| s.imports.writes.is_none());
+    if rt.presented("import-rest").is_some() {
+        press(&mut rt, "import-rest");
+        until(&mut rt, |s| s.imports.writes.is_none());
+    }
     let book = book.lock().unwrap();
     let sent = &book.made[0].2;
     assert_eq!(sent.len(), 5);
-    assert_eq!(sent[4], sent[2]);
+    assert_eq!(sent[4], sent[dead]);
+    let wish = rt.state.imports.wish().unwrap();
+    assert!(wish.songs[3 - dead].unconfirmed());
+    assert!(wish.songs[dead].added());
+    assert!(rt.presented("import-rest").is_none());
+}
+
+#[test]
+fn a_hand_search_reports_its_result_on_an_unconfirmed_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        let wish = s.imports.wish_mut().unwrap();
+        wish.begin("Mix".into(), PlaylistPrivacy::Private);
+        let writing = wish.writing.as_mut().unwrap();
+        writing.id = Some(featherplay_core::model::PlaylistId("PLcopy1".into()));
+        writing.status = Status::Short;
+        wish.songs[0].delivery = Delivery::Sent { confirmed: false };
+        changed(s);
+        page::show(s, 0, tx);
+        page::by_hand(s, 0, true, tx);
+    });
+    let warning = "Check the playlist. Choose a song here only if you want to add it again.";
+    rt.set_viewport((820., 640.), 1.);
+    for (number, failed, status) in [
+        (Some(1), false, "Searching…"),
+        (None, true, "Can't reach the music service. Try again."),
+        (None, false, "Nothing found. Try fewer words."),
+    ] {
+        rt.update(move |s, _| {
+            let hand = &mut s.imports.page.card_mut(0).unwrap().hand;
+            hand.number = number;
+            hand.failed = failed;
+            hand.found = (number.is_none() && !failed).then(Vec::new);
+            s.imports.page.version += 1;
+        });
+        rt.frame(0.1);
+        let line = row::question(&rt.state, 0);
+        assert!(line.contains(status), "{line}");
+        assert!(rt.find_by_role("status", &line).is_ok(), "{line}");
+        if number.is_some() || failed {
+            assert!(!page::offers(&rt.state, 0).is_empty());
+            assert!(line.contains(warning), "{line}");
+        } else {
+            assert_eq!(line, status);
+        }
+    }
 }
 
 #[test]

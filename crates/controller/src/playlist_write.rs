@@ -1,11 +1,11 @@
 //! Makes a playlist with any number of songs, in their order, the same song more than once
 //! too. The service makes one with up to `CREATE` songs and drops a double there without a
 //! word; what is added after that keeps its doubles. A song that leads nowhere is dropped
-//! without a word in both, so in the end the playlist is counted. Only the final count
-//! allows for a video that came back under another ID in its place.
+//! without a word in both, so in the end the playlist is counted. Only matching IDs can
+//! confirm individual songs, even when the playlist has the expected number of rows.
 //!
 //! Only a person can resume an interrupted write. An unanswered create has no known ID.
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::playlist_import::{Delivery, Item, Status, Wish};
@@ -60,41 +60,29 @@ pub struct New {
 pub struct Listed(pub Vec<Option<TrackId>>, pub Option<PlaylistPrivacy>);
 
 impl Listed {
-    /// Count substitutions only in a full gap. In a partial one there is no
-    /// way to tell which songs arrived, so none can be offered for a retry.
-    fn deliveries(&self, songs: &[TrackId]) -> Vec<Delivery> {
-        let mut places: HashMap<&TrackId, VecDeque<usize>> = HashMap::new();
-        for (at, song) in self.0.iter().enumerate() {
-            if let Some(song) = song {
-                places.entry(song).or_default().push_back(at);
+    /// Reserve one occurrence for each earlier confirmation, even when a song
+    /// moved. A missing ID cannot tell us whether the service substituted a video.
+    fn confirm(&self, wish: &mut Wish) {
+        let mut left = HashMap::new();
+        for id in self.0.iter().flatten() {
+            *left.entry(id).or_insert(0usize) += 1;
+        }
+        let mut take = |item: &Item| {
+            let Some(n) = item.track().and_then(|track| left.get_mut(&track.id)) else {
+                return false;
+            };
+            let found = *n > 0;
+            *n = n.saturating_sub(1);
+            found
+        };
+        for item in wish.songs.iter().filter(|item| item.added()) {
+            take(item);
+        }
+        for item in wish.songs.iter_mut().filter(|item| item.unconfirmed()) {
+            if take(item) {
+                item.delivery = Delivery::Sent { confirmed: true };
             }
         }
-        let mut others = vec![true; self.0.len()];
-        let found = songs.iter().map(|song| {
-            let at = places.get_mut(song)?.pop_front()?;
-            others[at] = false;
-            Some(at)
-        });
-        let found: Vec<Option<usize>> = found.collect();
-        let mut deliveries = vec![Delivery::Sent { confirmed: true }; songs.len()];
-        let (mut at, mut from) = (0, 0);
-        while at < songs.len() {
-            if let Some(place) = found[at] {
-                (at, from) = (at + 1, place + 1);
-                continue;
-            }
-            let end = (at..songs.len()).find(|i| found[*i].is_some());
-            let to = end.and_then(|end| found[end]).unwrap_or(others.len());
-            let end = end.unwrap_or(songs.len());
-            let here = others.get(from..to).unwrap_or_default();
-            match here.iter().filter(|other| **other).count() {
-                0 => deliveries[at..end].fill(Delivery::Unsent),
-                n if n < end - at => deliveries[at..end].fill(Delivery::Sent { confirmed: false }),
-                _ => {}
-            }
-            at = end;
-        }
-        deliveries
     }
 }
 
@@ -176,33 +164,6 @@ fn finish_part(wish: &mut Wish, sent: bool) {
     }
 }
 
-fn sent(item: &Item) -> Option<&TrackId> {
-    if matches!(item.delivery, Delivery::Sent { .. }) {
-        Some(&item.track()?.id)
-    } else {
-        None
-    }
-}
-
-/// One occurrence of a pending ID, after accounting for earlier sends, settles
-/// the whole request. Neither list length nor video substitutions settle it.
-fn arrived(wish: &Wish, listed: &Listed) -> bool {
-    let mut left = HashMap::new();
-    for id in listed.0.iter().flatten() {
-        *left.entry(id).or_insert(0usize) += 1;
-    }
-    for id in wish.songs.iter().filter_map(sent) {
-        if let Some(n) = left.get_mut(id) {
-            *n = n.saturating_sub(1);
-        }
-    }
-    wish.songs
-        .iter()
-        .filter(|i| i.delivery == Delivery::Pending)
-        .filter_map(Item::track)
-        .any(|t| left.get(&t.id).is_some_and(|n| *n > 0))
-}
-
 async fn keep(account: &impl Account, wish: &Wish) -> Result<(), Halt> {
     if account.keep(wish).await {
         Ok(())
@@ -252,7 +213,9 @@ async fn resume(account: &impl Account, wish: &mut Wish) -> Result<(), Halt> {
     }
     writing.status = Status::Adding;
     if wish.pending() {
-        finish_part(wish, arrived(wish, &now));
+        // Even an empty read can't rule out a late write. Only a refusal
+        // releases a batch for another request without choosing its rows.
+        finish_part(wish, true);
         keep(account, wish).await?;
     }
     Ok(())
@@ -307,28 +270,17 @@ pub async fn write(
     }
 }
 
-/// Read-only on the account. Missing songs become editable for the next press.
-/// Never re-add a song somebody removed after an earlier successful count.
+/// Read-only on the account. Only a choice on an unconfirmed row can release it.
 pub async fn check(account: &impl Account, wish: &mut Wish) -> Result<usize, Halt> {
     let id = wish.playlist().ok_or(Halt::Unmade(Unmade::Unsure))?;
     if wish.pending() {
         return Err(Halt::Unanswered);
     }
-    let songs: Vec<_> = wish.songs.iter().filter_map(sent).cloned().collect();
-    let now = settled(account, id, songs.len())
+    let now = settled(account, id, wish.sent())
         .await
         .map_err(Halt::Read)?;
-    let sent = wish
-        .songs
-        .iter_mut()
-        .filter(|item| matches!(item.delivery, Delivery::Sent { .. }));
-    let mut short = false;
-    for (item, delivery) in sent.zip(now.deliveries(&songs)) {
-        if !item.added() {
-            item.delivery = delivery;
-            short |= !item.added();
-        }
-    }
+    now.confirm(wish);
+    let short = wish.songs.iter().any(Item::unconfirmed);
     let writing = wish.writing.as_mut().unwrap();
     writing.measured = Some(now.0.len());
     writing.status = if short {

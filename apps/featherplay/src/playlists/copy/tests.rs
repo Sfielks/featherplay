@@ -78,7 +78,10 @@ fn what_did_not_go_well_is_said() {
     let n = songs.len();
     let said = copied(&mut rt);
     let end = format!("In your library, {} of {n} songs", n - 2);
-    assert!(said.ends_with(&end), "{said}");
+    assert!(
+        said.ends_with(&format!("{end}. Check which songs are missing.")),
+        "{said}"
+    );
     let (mut rt, book, _) = page(Book {
         loses: Some(1),
         ..Book::default()

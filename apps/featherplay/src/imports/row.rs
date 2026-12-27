@@ -45,26 +45,34 @@ pub(super) fn question(s: &State, at: usize) -> String {
     if let Some(said) = card.and_then(|card| card.said.clone()) {
         return said;
     }
-    if item.unconfirmed() {
-        return s.tr("Check the playlist. Choose a song here only if you want to add it again.");
-    }
     let shown = offers(s, at).len();
+    let status = card.and_then(|card| {
+        let hand = &card.hand;
+        match &hand.found {
+            _ if hand.number.is_some() => Some(s.tr("Searching…")),
+            _ if hand.failed => Some(s.tr("Can't reach the music service. Try again.")),
+            Some(found) if found.is_empty() => Some(s.tr("Nothing found. Try fewer words.")),
+            Some(found) if found.len() > 1 => Some(s.tr("Is one of these it?")),
+            Some(_) => Some(s.tr("Is it this one?")),
+            None => None,
+        }
+    });
+    if item.unconfirmed() && shown > 0 {
+        let warning =
+            s.tr("Check the playlist. Choose a song here only if you want to add it again.");
+        return match status {
+            Some(status) => format!("{status} {warning}"),
+            None => warning,
+        };
+    }
+    if let Some(status) = status {
+        return status;
+    }
     let which = if shown > 1 {
         s.tr("Which one is it?")
     } else {
         s.tr("Is it this one?")
     };
-    if let Some(card) = card {
-        let hand = &card.hand;
-        match &hand.found {
-            _ if hand.number.is_some() => return s.tr("Searching…"),
-            _ if hand.failed => return s.tr("Can't reach the music service. Try again."),
-            Some(found) if found.is_empty() => return s.tr("Nothing found. Try fewer words."),
-            Some(found) if found.len() > 1 => return s.tr("Is one of these it?"),
-            Some(_) => return s.tr("Is it this one?"),
-            None => {}
-        }
-    }
     match &item.state {
         Answer::Sure(_) if item.song.id.is_some() => s.tr("Your file names exactly this song."),
         Answer::Sure(_) if item.song.seconds.is_none() => s.tr("Name and artist are the same."),

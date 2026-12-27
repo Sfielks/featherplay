@@ -175,7 +175,7 @@ async fn every_song_lands_at_its_place_doubles_too() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn songs_that_did_not_come_are_known_by_name() {
+async fn only_matching_ids_are_confirmed_even_when_the_count_includes_unnamed_rows() {
     let mut new = many(1300);
     for at in [7, 1005] {
         new.songs[at] = TrackId("dead".into());
@@ -191,7 +191,8 @@ async fn songs_that_did_not_come_are_known_by_name() {
         .filter(|(_, s)| !s.added())
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(missing, [7, 1005]);
+    assert_eq!(missing, [7, 500, 1005]);
+    assert_eq!((wish.counts().new, wish.counts().uncertain), (0, 3));
     assert_eq!(service.writes.lock().unwrap().len(), 2);
 }
 
@@ -251,6 +252,15 @@ async fn a_switch_during_the_checkpoint_stops_the_next_write() {
         assert_eq!(service.kept.lock().unwrap().last(), Some(&wish));
         service.revoke_on_save = false;
         write(&service, &mut wish, |_| ()).await.unwrap();
+        if fail_rollback {
+            assert_eq!(check(&service, &mut wish).await, Ok(2));
+            assert_eq!(wish.counts().uncertain, 2);
+            assert_eq!(service.writes.lock().unwrap().len(), 1);
+            for at in 2..4 {
+                wish.choose(at, wish.songs[at].offers().to_vec(), 0);
+            }
+            write(&service, &mut wish, |_| ()).await.unwrap();
+        }
         assert_eq!(service.lists.lock().unwrap()[0].1, new.songs);
     }
 }
@@ -275,11 +285,11 @@ async fn an_unanswered_part_waits_for_a_press_and_counts_ids() {
             .1
             .extend([TrackId("X".into()), TrackId("Y".into())]);
         write(&service, &mut wish, |_| ()).await.unwrap();
-        assert_eq!(
-            service.writes.lock().unwrap().len(),
-            if fate == Lost { 3 } else { 2 }
-        );
-        assert_eq!(service.lists.lock().unwrap()[1].1.len(), 6);
+        assert_eq!(service.writes.lock().unwrap().len(), 2);
+        let count = if fate == Lost { 4 } else { 6 };
+        assert_eq!(check(&service, &mut wish).await, Ok(count));
+        assert_eq!(wish.counts().uncertain, 6 - count);
+        assert_eq!(wish.counts().new, 0);
         assert_eq!(wish.sent(), 4);
     }
 }
@@ -344,7 +354,25 @@ async fn restarting_at_each_save_never_repeats_a_write() {
             let mut wish = restored.clone();
             write(&service, &mut wish, |_| ()).await.unwrap();
             check(&service, &mut wish).await.unwrap();
-            assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
+            let missing = pending - landed;
+            assert_eq!(wish.lacks(), Some(missing));
+            assert_eq!(wish.counts().new, 0);
+            if missing > 0 {
+                let at = restored.sent();
+                let mut expected = new.songs.clone();
+                expected.drain(at..at + missing);
+                assert_eq!(service.lists.lock().unwrap()[1].1, expected);
+                for i in at..at + missing {
+                    assert!(wish.songs[i].unconfirmed());
+                    wish.choose(i, wish.songs[i].offers().to_vec(), 0);
+                }
+                write(&service, &mut wish, |_| ()).await.unwrap();
+                check(&service, &mut wish).await.unwrap();
+                expected.extend_from_slice(&new.songs[at..at + missing]);
+                assert_eq!(service.lists.lock().unwrap()[1].1, expected);
+            } else {
+                assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
+            }
             assert_eq!(wish.lacks(), Some(0));
         }
     }

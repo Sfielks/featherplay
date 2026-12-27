@@ -691,13 +691,17 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     wish.choose(0, vec![track("other", 200).into()], 0);
     wish.leave_out(2);
     assert_eq!((wish.counts().new, wish.counts().ready), (0, 2));
-    // The first answer doesn't come, which is known, and the second one goes in for it.
+    // The first answer cannot be confirmed. Only choosing the second releases the row.
     let offers = wish.songs[1].offers().to_vec();
     for (one, lacks) in [(0, 1), (1, 0)] {
         wish.choose(1, offers.clone(), one);
         assert_eq!(wish.counts().new, 1);
         library.write(wish).await.unwrap();
-        assert_eq!((wish.lacks(), wish.counts().new), (Some(lacks), lacks));
+        assert_eq!(
+            (wish.lacks(), wish.counts().uncertain),
+            (Some(lacks), lacks)
+        );
+        assert_eq!(wish.counts().new, 0);
     }
     let ids: Vec<_> = library
         .has
