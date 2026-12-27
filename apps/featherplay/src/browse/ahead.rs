@@ -162,6 +162,10 @@ impl Browse {
 }
 
 impl Pages {
+    pub(super) fn search_tabs(&mut self) -> impl Iterator<Item = &mut (SearchFilter, Content)> {
+        self.searches.iter_mut().flat_map(|search| &mut search.tabs)
+    }
+
     /// When the page that is entered was asked for. That can be before the click.
     pub(super) fn asked(&self) -> Option<Instant> {
         self.current.as_ref().map(|(_, at)| *at)

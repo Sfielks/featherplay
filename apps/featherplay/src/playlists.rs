@@ -44,7 +44,8 @@ pub(crate) struct Playlists {
     privacy: PlaylistPrivacy,
     revision: u64,
     created: VecDeque<PlaylistId>,
-    last_rename: std::collections::HashMap<String, Arc<()>>,
+    /// None while a rename or deletion is pending, then the notice it left.
+    edits: std::collections::HashMap<String, Option<u64>>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     /// What goes out of which playlist, for the message that tells of it.
@@ -355,6 +356,32 @@ pub(crate) fn unimport(
     });
 }
 
+pub(crate) fn editing(s: &State, id: &str) -> bool {
+    matches!(s.playlists.edits.get(bare_playlist_id(id)), Some(None))
+}
+
+fn edit_request<
+    T: Send + 'static,
+    F: Future<Output = Result<T, featherplay_ytm::ApiError>> + Send + 'static,
+>(
+    s: &mut State,
+    source: Arc<Source>,
+    key: String,
+    work: impl FnOnce(Arc<Source>) -> F + Send + 'static,
+    done: impl FnOnce(&mut State, Result<T, featherplay_ytm::ApiError>) + Send + 'static,
+) {
+    if editing(s, &key) || s.browse.saves.gone(&key) || !menus::current(s, &source) {
+        return;
+    }
+    if let Some(Some(notice)) = s.playlists.edits.insert(key.clone(), None) {
+        s.withdraw(notice);
+    }
+    menus::request(s, source, work, move |s, result| {
+        done(s, result);
+        s.playlists.edits.insert(key, Some(s.messages.last()));
+    });
+}
+
 fn unmake(
     s: &mut State,
     source: Arc<Source>,
@@ -364,7 +391,8 @@ fn unmake(
 ) {
     let list = id.clone();
     let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
-    menus::request(s, source, work, move |s, result| match result {
+    let key = bare_playlist_id(&id.0).to_owned();
+    edit_request(s, source, key, work, move |s, result| match result {
         Ok(()) => {
             dialog::gone(s, &dialog::named(&id.0, &name));
             then(s, name);

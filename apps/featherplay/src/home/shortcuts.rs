@@ -518,7 +518,8 @@ pub(crate) fn opened(s: &mut State, item: &HomeItem) {
     let Some(mut entry) = Entry::card(item).filter(Entry::valid) else {
         return;
     };
-    if entry.kind == Kind::Playlist && s.browse.saves.gone(&entry.id) {
+    let now = std::time::Instant::now();
+    if entry.kind == Kind::Playlist && !s.browse.saves.keep(&entry.id, &mut entry.title, now) {
         return;
     }
     canonical(&s.home.shortcuts.artists, &mut entry);
@@ -884,12 +885,10 @@ pub(super) fn visit(s: &mut State) {
                         &mut stored.record.played,
                         &mut stored.filled,
                     ] {
-                        entries.retain(|e| e.kind != Kind::Playlist || !s.browse.saves.gone(&e.id));
-                        for entry in entries.iter_mut().filter(|e| e.kind == Kind::Playlist) {
-                            if let Some(title) = s.browse.saves.title(&entry.id, asked) {
-                                title.clone_into(&mut entry.title);
-                            }
-                        }
+                        entries.retain_mut(|e| {
+                            e.kind != Kind::Playlist
+                                || s.browse.saves.keep(&e.id, &mut e.title, asked)
+                        });
                     }
                     shortcuts.stored = stored;
                     reconcile(s, Some(&key), &pages);
@@ -2689,6 +2688,49 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn playlist_change_removes_empty_shelves_from_home_and_disk() {
+        let mut s = crate::probe::start("playlist", true).unwrap();
+        let list = browse::playlist(&s).unwrap().summary.clone();
+        let asked = std::time::Instant::now();
+        let mut shelves = vec![featherplay_ytm::HomeShelf {
+            title: "Listen again".into(),
+            strapline: None,
+            items: vec![HomeItem::Playlist(list.clone())],
+        }];
+        s.home.feed.shelves = shelves.clone();
+        s.home.pending = Some(s.home.feed.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        let feed = serde_json::json!({"saved": 1, "shelves": shelves});
+        cache.save("2", LibraryList::Home, &feed).unwrap();
+        let id = bare_playlist_id(&list.id.0);
+        s.browse.renamed(&list.id, "Changed");
+        playlist_changed(&mut s, &list.id, Some("Changed"));
+        sidebar::save_playlist(&cache, "2", id, Some("Changed"));
+        let renamed: serde_json::Value = cache.load("2", LibraryList::Home).unwrap();
+        assert_eq!(renamed["saved"], 1);
+        let rows: Vec<featherplay_ytm::HomeShelf> =
+            serde_json::from_value(renamed["shelves"].clone()).unwrap();
+        assert_eq!(rows, s.home.feed.shelves);
+        assert!(matches!(&rows[0].items[0], HomeItem::Playlist(p) if p.title == "Changed"));
+        s.browse.saves.edit(&list.id.0, None);
+        playlist_changed(&mut s, &list.id, None);
+        s.browse.saves.shelves(&mut shelves, asked);
+        sidebar::save_playlist(&cache, "2", id, None);
+        let saved: Option<serde_json::Value> = cache.load("2", LibraryList::Home);
+        assert_eq!(
+            [
+                s.home.feed.shelves.len(),
+                s.home.pending.as_ref().unwrap().shelves.len(),
+                shelves.len(),
+                saved.map_or(0, |f| f["shelves"].as_array().unwrap().len()),
+            ],
+            [0; 4]
+        );
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn a_deleted_playlist_is_not_learned_again_from_the_queue() {
         let mut s = crate::probe::start("playlist", true).unwrap();
         let p = browse::playlist(&s).unwrap();
@@ -2720,7 +2762,7 @@ mod tests {
                 &[browse::playlist(&s).unwrap().summary.clone()],
             )
             .unwrap();
-        s.browse.saves.deleted(&long);
+        s.browse.saves.edit(&long.0, None);
         playlist_changed(&mut s, &long, None);
         played(&mut s, place, "Old".into(), &track);
         assert!(s.home.shortcuts.learned.played.is_empty());

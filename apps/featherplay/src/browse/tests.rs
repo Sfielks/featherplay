@@ -6,6 +6,48 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn playlist_change_survives_search_back_and_filter_switches() {
+    let mut s = crate::probe::start("search", true).unwrap();
+    let list = s
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .library_playlists()
+        .unwrap()
+        .remove(0);
+    let answer = || {
+        let mut data = Content::single(Rows::Cards(vec![HomeItem::Playlist(list.clone())]));
+        data.top = Some(HomeItem::Playlist(list.clone()));
+        data
+    };
+    s.browse.content = answer();
+    s.browse
+        .search_tabs
+        .push((SearchFilter::Playlists, answer()));
+    open(&mut s, Detail::Playlist(list.id.clone()));
+    crate::probe::wait(&mut s, perf_ready).unwrap();
+    s.browse.renamed(&list.id, "Changed");
+    s.back();
+    for filter in [SearchFilter::All, SearchFilter::Playlists] {
+        select_filter(&mut s, filter);
+        let data = &s.browse.content;
+        assert!(matches!(&data.top, Some(HomeItem::Playlist(p)) if p.title == "Changed"));
+        assert!(matches!(&data.groups[0].rows, Rows::Cards(items)
+            if matches!(&items[0], HomeItem::Playlist(p) if p.title == "Changed")));
+    }
+    open(&mut s, Detail::Playlist(list.id.clone()));
+    s.browse.saves.edit(&list.id.0, None);
+    s.playlist_deleted(&list.id);
+    assert_eq!(s.page, Page::Search);
+    for filter in [SearchFilter::Playlists, SearchFilter::All] {
+        select_filter(&mut s, filter);
+        assert!(s.browse.content.top.is_none() && s.browse.cards_here().is_empty());
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playlist_change_does_not_queue_the_refreshed_tail_twice() {
     use featherplay_controller::controller::Action as Sent;
     let mut s = crate::probe::start("playlist", true).unwrap();

@@ -46,7 +46,7 @@ pub(crate) use ahead::{poll, watch_card, watch_place};
 pub(crate) use data::card_id;
 use data::{Content, Fill, Rows, Toggle};
 pub(crate) use liked::{liked_is_open, open_videos, rated, showing_videos};
-pub(crate) use saves::changed;
+pub(crate) use saves::{Saves, changed};
 #[cfg(feature = "probe")]
 pub(crate) use view::Book;
 pub(crate) use view::{
@@ -318,6 +318,9 @@ impl Browse {
 
     /// A card that is no more, on whatever page it stands.
     pub(crate) fn drop_card(&mut self, id: &str) {
+        if self.saves.gone(id) {
+            return self.playlists_changed();
+        }
         let id = bare_playlist_id(id);
         let shown = self.content.groups.iter_mut().map(|g| &mut g.rows);
         for rows in shown.chain(self.kept.iter_mut().map(|(_, rows)| rows)) {
@@ -771,6 +774,9 @@ pub(crate) fn open_place(s: &mut State, place: Place) {
 }
 
 fn open(s: &mut State, detail: Detail) {
+    if matches!(&detail, Detail::Playlist(id) if s.browse.saves.gone(&id.0)) {
+        return;
+    }
     // Reselecting a sidebar shortcut should close the drawer without
     // restarting the read, scrolling to the top or changing either stack.
     if s.page == Page::List && s.browse.detail.as_ref() == Some(&detail)

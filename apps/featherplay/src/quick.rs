@@ -77,7 +77,7 @@ impl Drop for Session {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Rows {
     status: Status,
     /// The words that these answer. Only for those is one of them chosen.
@@ -85,7 +85,7 @@ struct Rows {
     music: SearchSuggestions,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 enum Status {
     #[default]
     Recent,
@@ -396,7 +396,15 @@ fn apply(s: &mut State, opening: u64, command: Command) {
     }
 }
 
-fn publish(s: &mut State, rows: Rows) {
+pub(crate) fn playlists_changed(s: &mut State) {
+    s.browse.saves.suggestions(&mut s.quick.recent.picks);
+    if let Some(session) = &s.quick.session {
+        publish(s, (*session.rows).clone());
+    }
+}
+
+fn publish(s: &mut State, mut rows: Rows) {
+    s.browse.saves.suggestions(&mut rows.music.results);
     let Some(session) = &mut s.quick.session else {
         return;
     };

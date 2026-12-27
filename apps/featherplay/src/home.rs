@@ -239,14 +239,6 @@ impl Home {
     }
 }
 
-fn playlist_names(s: &State, shelves: &mut [HomeShelf], asked: Instant) {
-    for item in shelves.iter_mut().flat_map(|s| &mut s.items) {
-        if let HomeItem::Playlist(p) = item {
-            s.browse.saves.name(p, asked);
-        }
-    }
-}
-
 /// Liked songs has a tile of its own in Shortcuts.
 fn clean_feed(shelves: &mut Vec<HomeShelf>) {
     shelves.retain_mut(|shelf| {
@@ -544,6 +536,13 @@ fn request(s: &mut State, append: bool) {
                 }
                 return;
             }
+            let mut result = result;
+            match &mut result {
+                Ok(Reply::Feed(feed)) => s.browse.saves.shelves(&mut feed.shelves, asked),
+                Ok(Reply::Discovery(rows)) => s.browse.saves.shelves(rows, asked),
+                Ok(Reply::Charts(data)) => s.browse.saves.shelves(&mut data.shelves, asked),
+                _ => {}
+            }
             if charts && s.home.tab != Tab::Charts {
                 if let Ok(Reply::Charts(data)) = result {
                     s.home.origin = Some(source);
@@ -562,12 +561,9 @@ fn request(s: &mut State, append: bool) {
                 s.home.back = back;
             }
             match result {
-                Ok(mut data) => {
-                    if let Reply::Feed(feed) = &mut data {
-                        playlist_names(s, &mut feed.shelves, asked);
-                    }
+                Ok(data) => {
                     if let Some((cache, mut shelves)) = cache.zip(save) {
-                        playlist_names(s, &mut shelves, asked);
+                        s.browse.saves.shelves(&mut shelves, asked);
                         cache.save(shelves);
                     }
                     s.home.origin = Some(source);

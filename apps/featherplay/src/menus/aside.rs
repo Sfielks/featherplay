@@ -459,6 +459,12 @@ fn line(s: &State, key: &str, name: &str, spoken: &str, picture: El) -> El {
         .child(words)
 }
 
+pub(crate) fn destinations_changed(s: &mut State) {
+    let now = std::time::Instant::now();
+    let lists = &mut s.menus.aside.lists;
+    lists.retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
+}
+
 fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
     let has = marks::of(s, &list.id) == Some(Holds::All);
     let told = has && marks::tells(s, &list.id);
@@ -478,7 +484,7 @@ fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
         .child(el().child(tick))
         // The mark can come while the pointer is down.
         .on_aimed_press(
-            move |s| marks::of(s, &id),
+            move |s| (id.clone(), marks::of(s, &id)),
             move |s, tx| {
                 if meant(s, tx) {
                     choose(s, tx, to.clone());

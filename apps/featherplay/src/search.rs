@@ -364,7 +364,15 @@ pub(crate) fn tray_changed(s: &mut State) {
     }
 }
 
-fn show(s: &mut State, music: SearchSuggestions) {
+pub(crate) fn playlists_changed(s: &mut State) {
+    let search = &mut s.search;
+    s.browse.saves.suggestions(&mut search.shown.results);
+    search.revision = search.revision.wrapping_add(1);
+    search.selected = None;
+}
+
+fn show(s: &mut State, mut music: SearchSuggestions) {
+    s.browse.saves.suggestions(&mut music.results);
     let settings = preferences::suggestions(s, &s.search.edit.text);
     s.search.show(music, settings, true);
 }

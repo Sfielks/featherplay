@@ -11,10 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{Page, State, shortcuts};
 
-#[derive(Serialize, Deserialize)]
-struct CachedFeed {
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct CachedFeed {
     saved: u64,
-    shelves: Vec<HomeShelf>,
+    pub(super) shelves: Vec<HomeShelf>,
 }
 
 pub(super) fn now() -> u64 {
@@ -111,7 +111,7 @@ impl Cache {
                     && s.transport.catalog.accepts_write(&source)
                 {
                     s.home.error = None;
-                    super::playlist_names(s, &mut feed.shelves, asked);
+                    s.browse.saves.shelves(&mut feed.shelves, asked);
                     s.home.origin = Some(source);
                     s.home.cached_at = Some(feed.saved);
                     s.home.mixes = super::first_mixes(&feed.shelves);

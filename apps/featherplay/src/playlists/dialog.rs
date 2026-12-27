@@ -166,7 +166,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
     }
     list = list.child(menus::copy(s, Link::Playlist(p.summary.id.clone())));
     let owner = owns(s, d, p);
-    if owner {
+    if owner && !editing(s, &p.summary.id.0) {
         list = list
             .child(
                 choice(s, "playlist-rename", &s.tr("Rename…"))
@@ -176,7 +176,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
                 choice(s, "playlist-delete", &s.tr("Delete…"))
                     .on_press(|s: &mut State| edit(s, true)),
             );
-    } else if p.editable && s.signed_in {
+    } else if !owner && p.editable && s.signed_in {
         list = match &d.library {
             None => list.child(muted(&s.theme, &s.tr("Loading"))),
             Some(
@@ -708,12 +708,6 @@ fn new_playlist(s: &mut State, source: Arc<Source>, title: String, privacy: Play
     });
 }
 
-/// No other rename came after this one.
-fn latest(s: &State, id: &PlaylistId, rename: &Arc<()>) -> bool {
-    let last = s.playlists.last_rename.get(bare_playlist_id(&id.0));
-    last.is_some_and(|last| Arc::ptr_eq(last, rename))
-}
-
 fn rename(
     s: &mut State,
     source: Arc<Source>,
@@ -723,24 +717,17 @@ fn rename(
     undoable: bool,
 ) {
     let (target, name, origin) = (id.clone(), title.clone(), source.clone());
-    let token = Arc::new(());
-    s.playlists
-        .last_rename
-        .insert(bare_playlist_id(&id.0).into(), token.clone());
     let owner = crate::imports::rename_owner(s, &target);
     let work = move |src: Arc<Source>| async move {
         src.rename_playlist(&target, &name).await?;
         Ok(owner.await)
     };
-    request(s, source, work, move |s, result| {
+    let key = bare_playlist_id(&id.0).to_owned();
+    edit_request(s, source, key, work, move |s, result| {
         let once_more = |title: String, previous: String, undoable| {
-            let (origin, id, token) = (origin.clone(), id.clone(), token.clone());
+            let (origin, id) = (origin.clone(), id.clone());
             move |s: &mut State| {
-                if latest(s, &id, &token)
-                    && menus::current(s, &origin)
-                    && s.signed_in
-                    && !crate::account::pending(s)
-                {
+                if menus::current(s, &origin) && s.signed_in && !crate::account::pending(s) {
                     rename(
                         s,
                         origin.clone(),
@@ -753,9 +740,8 @@ fn rename(
             }
         };
         match result {
-            Ok(_) if !latest(s, &id, &token) => {}
             Ok(owner) => {
-                s.browse.renamed(&id, &title);
+                playlist_changed(s, &id, Some(&title));
                 if let Some(owner) = owner {
                     crate::imports::renamed(s, &id, &title, &owner);
                 }
@@ -764,19 +750,6 @@ fn rename(
                     title.clone(),
                     origin.clone(),
                 ));
-                crate::home::playlist_changed(s, &id, Some(&title));
-                if let Some(d) = &mut s.playlists.dialog {
-                    if let Mode::Delete(target) | Mode::Rename(target) = &mut d.mode
-                        && same(&target.id, &id)
-                    {
-                        target.title.clone_from(&title);
-                    }
-                    if let Some(Ok(page)) = &mut d.library {
-                        for row in &mut page.rows {
-                            s.browse.saves.name(row, std::time::Instant::now());
-                        }
-                    }
-                }
                 let message = Message::of(&title, tr!("Playlist renamed")).done();
                 let message = message.playlist(s, &id, None);
                 s.tell(if undoable {
@@ -793,6 +766,26 @@ fn rename(
             }
         }
     });
+}
+
+fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
+    match title {
+        Some(name) => s.browse.renamed(id, name),
+        None => s.browse.saves.edit(&id.0, None),
+    }
+    crate::home::playlist_changed(s, id, title);
+    let now = std::time::Instant::now();
+    if let Some(Ok(page)) = s.playlists.dialog.as_mut().and_then(|d| d.library.as_mut()) {
+        let before = page.rows.len();
+        page.rows
+            .retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
+        if page.rows.len() != before {
+            s.playlists.revision = s.playlists.revision.wrapping_add(1);
+        }
+    }
+    menus::destinations_changed(s);
+    crate::search::playlists_changed(s);
+    crate::quick::playlists_changed(s);
 }
 
 fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
@@ -851,6 +844,9 @@ pub(crate) fn sidebar_edit(s: &mut State, id: &str, delete: bool) {
 }
 
 fn confirm(s: &mut State, source: Arc<Source>, target: EditTarget, delete: bool) {
+    if editing(s, &target.id.0) {
+        return;
+    }
     if delete {
         show(s, source, Mode::Delete(target), "");
     } else {
@@ -871,13 +867,11 @@ fn delete(s: &mut State) {
     if !target.current(s, &source) || !writable(s, &source) {
         return;
     }
-    s.playlists
-        .last_rename
-        .remove(bare_playlist_id(&target.id.0));
     let id = target.id.clone();
-    request(
+    edit_request(
         s,
         source,
+        bare_playlist_id(&target.id.0).to_owned(),
         move |src| async move { src.delete_playlist(&id).await },
         move |s, result| match result {
             Ok(()) => {
@@ -945,13 +939,12 @@ pub(super) fn named(id: &str, title: &str) -> PlaylistSummary {
 /// A deletion is permanent. Removing another person's playlist from the
 /// library still lets the person open or save it again.
 pub(super) fn gone(s: &mut State, list: &PlaylistSummary) {
-    s.browse.saves.deleted(&list.id);
+    playlist_changed(s, &list.id, None);
     unlisted(s, list);
 }
 
 fn unlisted(s: &mut State, list: &PlaylistSummary) {
     s.playlists.created.retain(|id| !same(id, &list.id));
-    crate::home::playlist_changed(s, &list.id, None);
     s.playlist_deleted(&list.id);
     browse::changed(s, &HomeItem::Playlist(list.clone()), None, false);
 }
@@ -983,6 +976,7 @@ fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved
                     let item = HomeItem::Playlist(list.clone());
                     let message = messages::of_card(s, &item, menus::in_library(!saved));
                     if saved {
+                        crate::home::playlist_changed(s, &list.id, None);
                         unlisted(s, &list);
                         s.tell(message.gone());
                     } else {

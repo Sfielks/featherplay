@@ -407,7 +407,7 @@ fn write(
     notes: Vec<String>,
     there: HashSet<TrackId>,
 ) {
-    if songs.is_empty() || !writable(s, &source) {
+    if songs.is_empty() || s.browse.saves.gone(&to.0.0) || !writable(s, &source) {
         return;
     }
     // A song that is on its way out would be refused, and then be gone. It goes first.
@@ -420,10 +420,14 @@ fn write(
         return;
     }
     let (list, mut left) = (to.0.clone(), ids(&songs));
+    let asked = std::time::Instant::now();
     left.retain(|id| !there.contains(id));
     let work = move |src: Arc<Source>| async move { add(&src, &list, left).await };
     menus::request(s, source.clone(), work, move |s, result| match result {
+        _ if s.browse.saves.gone(&to.0.0) => {}
         Ok(mut came) => {
+            let mut to = to;
+            s.browse.saves.keep(&to.0.0, &mut to.1, asked);
             came.there.extend(there);
             told(s, source, to, songs, came, &notes);
         }

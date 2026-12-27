@@ -90,19 +90,17 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     ] {
         edit_entries(entries, id, title);
     }
-    if let Some(title) = title {
-        let home = &mut s.home;
-        let feeds = std::iter::once(&mut home.feed).chain(&mut home.pending);
-        for item in feeds
-            .flat_map(|f| &mut f.shelves)
-            .flat_map(|s| &mut s.items)
-        {
-            if let HomeItem::Playlist(p) = item
-                && bare_playlist_id(&p.id.0) == id
-            {
-                title.clone_into(&mut p.title);
-            }
-        }
+    let now = std::time::Instant::now();
+    let home = &mut s.home;
+    let saves = &s.browse.saves;
+    saves.shelves(&mut home.feed.shelves, now);
+    home.mixes = super::super::first_mixes(&home.feed.shelves);
+    if let Some(feed) = &mut home.pending {
+        saves.shelves(&mut feed.shelves, now);
+    }
+    saves.shelves(&mut home.discovery, now);
+    if let Some(charts) = &mut home.charts.data {
+        saves.shelves(&mut charts.shelves, now);
     }
     if (title.is_some() || s.browse.saves.gone(id))
         && let Some((cache, key)) = storage(s, &s.source())
@@ -131,6 +129,10 @@ pub(super) fn save_playlist(cache: &LibraryCache, key: &str, id: &str, title: Op
     let edit = |entries: &mut Vec<Entry>| edit_entries(entries, id, title);
     amend(cache, key, edit);
     update(cache, key, LibraryList::Filled, edit);
+    // Apply just this edit, in order, even to a preview we never displayed.
+    let mut saves = browse::Saves::default();
+    saves.edit(id, title);
+    let now = std::time::Instant::now();
     update(
         cache,
         key,
@@ -142,13 +144,23 @@ pub(super) fn save_playlist(cache: &LibraryCache, key: &str, id: &str, title: Op
                     return true;
                 }
                 changed = true;
-                let Some(title) = title else { return false };
-                title.clone_into(&mut p.title);
-                true
+                saves.keep(&p.id.0, &mut p.title, now)
             });
             changed
         },
     );
+    let home = |feed: &mut super::super::cache::CachedFeed| {
+        let had_shelves = !feed.shelves.is_empty();
+        saves.shelves(&mut feed.shelves, now);
+        had_shelves
+    };
+    let picks = |rows: &mut Vec<(HomeItem, String)>| {
+        let had_picks = !rows.is_empty();
+        rows.retain_mut(|(item, _)| saves.card(item, now));
+        had_picks
+    };
+    update(cache, key, LibraryList::Home, home);
+    update(cache, key, LibraryList::Picked, picks);
 }
 
 /// The first visit asks for the playlists and for what is listed. Others wait
@@ -994,6 +1006,7 @@ fn context_menu(s: &State) -> Option<El> {
         action(Pin, "sidebar-pin", s.tr("Pin"), Icon::Pin)
     });
     if entry.kind == Kind::Playlist
+        && !playlists::editing(s, &entry.id)
         && let Some(owned) = s.home.shortcuts.playlist_owners.get(&entry.id)
     {
         menu = menu.child(divider());

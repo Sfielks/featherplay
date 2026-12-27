@@ -21,8 +21,8 @@ pub(super) struct Save {
 #[derive(Default)]
 pub(crate) struct Saves {
     changes: Vec<Save>,
-    names: HashMap<String, (Instant, String)>,
-    deleted: HashSet<String>,
+    /// Bare playlist id to its confirmed name, or None for a permanent deletion.
+    edits: HashMap<String, Option<(Instant, String)>>,
 }
 
 impl Save {
@@ -101,14 +101,13 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 }
 
 impl Saves {
-    pub(crate) fn deleted(&mut self, id: &PlaylistId) {
-        let id = bare_playlist_id(&id.0);
-        self.names.remove(id);
-        self.deleted.insert(id.into());
+    pub(crate) fn edit(&mut self, id: &str, title: Option<&str>) {
+        let name = title.map(|name| (Instant::now(), name.to_owned()));
+        self.edits.insert(bare_playlist_id(id).into(), name);
     }
 
     pub(crate) fn gone(&self, id: &str) -> bool {
-        self.deleted.contains(bare_playlist_id(id))
+        matches!(self.edits.get(bare_playlist_id(id)), Some(None))
     }
 
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
@@ -120,44 +119,58 @@ impl Saves {
     /// The picker only reads destinations. A filtered reply cannot confirm
     /// a deletion or settle a change for the library itself.
     pub(crate) fn mend_destinations(&self, rows: &mut Vec<PlaylistSummary>, asked: Instant) {
-        for row in rows.iter_mut() {
-            self.name(row, asked);
-        }
         for save in self.changes.iter().rev() {
-            if (!save.known(asked) || self.gone(save.ids[0].as_str()))
+            if !save.known(asked)
                 && let HomeItem::Playlist(p) = &save.item
                 && (!save.on || p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0))
             {
                 lay(std::slice::from_ref(save), rows);
             }
         }
+        rows.retain_mut(|p| self.keep(&p.id.0, &mut p.title, asked));
     }
 
     /// Reads started before the service caught up include pages kept for Back.
     pub(crate) fn title(&self, id: &str, asked: Instant) -> Option<&str> {
-        let (at, title) = self.names.get(bare_playlist_id(id))?;
+        let (at, title) = self.edits.get(bare_playlist_id(id))?.as_ref()?;
         (asked.saturating_duration_since(*at) < crate::playlists::marks::LATE)
             .then_some(title.as_str())
     }
 
     /// The queue may go on playing under its original name for hours.
     pub(crate) fn local_title(&self, id: &str) -> Option<&str> {
-        self.names
-            .get(bare_playlist_id(id))
-            .map(|(_, title)| title.as_str())
+        Some(&self.edits.get(bare_playlist_id(id))?.as_ref()?.1)
     }
 
-    pub(crate) fn name(&self, p: &mut PlaylistSummary, asked: Instant) {
-        if let Some(title) = self.title(&p.id.0, asked) {
-            title.clone_into(&mut p.title);
+    /// Apply to every occurrence, keeping the picture and other metadata of that read.
+    pub(crate) fn keep(&self, id: &str, name: &mut String, asked: Instant) -> bool {
+        if let Some(title) = self.title(id, asked) {
+            title.clone_into(name);
+        }
+        !self.gone(id)
+    }
+
+    pub(crate) fn card(&self, item: &mut HomeItem, asked: Instant) -> bool {
+        match item {
+            HomeItem::Playlist(p) => self.keep(&p.id.0, &mut p.title, asked),
+            _ => true,
         }
     }
 
+    pub(crate) fn shelves(&self, shelves: &mut Vec<featherplay_ytm::HomeShelf>, asked: Instant) {
+        shelves.retain_mut(|shelf| {
+            shelf.items.retain_mut(|item| self.card(item, asked));
+            !shelf.items.is_empty()
+        });
+    }
+
+    pub(crate) fn suggestions(&self, rows: &mut Vec<featherplay_ytm::SuggestedResult>) {
+        let now = Instant::now();
+        rows.retain_mut(|r| self.card(&mut r.item, now));
+    }
+
     fn renamed(&mut self, id: &PlaylistId, title: &str) {
-        self.names.insert(
-            bare_playlist_id(&id.0).into(),
-            (Instant::now(), title.into()),
-        );
+        self.edit(&id.0, Some(title));
         if let Some(save) = self.changes.iter_mut().find(|save| save.is(&id.0))
             && let HomeItem::Playlist(list) = &mut save.item
         {
@@ -206,7 +219,7 @@ impl Saves {
     /// service has it.
     fn missing(&mut self, of: Tab, rows: &[HomeItem], then: Instant, whole: bool) -> Vec<Save> {
         let mut missing = Vec::new();
-        if of == Tab::Playlists && !self.names.is_empty() {
+        if of == Tab::Playlists && !self.edits.is_empty() {
             for row in rows {
                 if let HomeItem::Playlist(p) = row
                     && let Some(title) = self.title(&p.id.0, then).filter(|t| *t != p.title)
@@ -227,7 +240,7 @@ impl Saves {
         }
         for save in self.changes.iter_mut().rev().filter(|x| tab(&x.item) == of) {
             let there = rows.iter().any(|row| save.is(row.id()));
-            if of == Tab::Playlists && self.deleted.contains(&save.ids[0]) {
+            if of == Tab::Playlists && matches!(self.edits.get(&save.ids[0]), Some(None)) {
                 if there {
                     missing.push(save.clone());
                 }
@@ -320,17 +333,13 @@ impl Browse {
             }
             None => {}
         }
-        if let Some(Rows::Playlist(p)) = data.groups.first_mut().map(|g| &mut g.rows) {
-            if let Some(on) = &mut p.saved {
-                now(&p.summary.id.0, on);
-            }
-            if let Some(asked) = self.asked
-                && let Some(title) = self.saves.title(&p.summary.id.0, asked)
-            {
-                title.clone_into(&mut p.summary.title);
-                title.clone_into(&mut data.title);
-            }
+        if let Some(Rows::Playlist(p)) = data.groups.first_mut().map(|g| &mut g.rows)
+            && let Some(on) = &mut p.saved
+        {
+            now(&p.summary.id.0, on);
         }
+        self.saves
+            .content(data, self.asked.unwrap_or_else(Instant::now));
     }
 
     pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
@@ -339,30 +348,42 @@ impl Browse {
         if let Some(playing) = &mut self.playing {
             playing.from.rename_playlist(id, title);
         }
-        let shown = self.content.groups.iter_mut().map(|g| &mut g.rows);
-        let same = |p: &PlaylistSummary| bare_playlist_id(&p.id.0) == bare_playlist_id(&id.0);
-        let mut cards = false;
-        for rows in shown.chain(self.kept.iter_mut().map(|(_, rows)| rows)) {
-            match rows {
-                Rows::Playlist(p) if same(&p.summary) => {
-                    title.clone_into(&mut p.summary.title);
-                    title.clone_into(&mut self.content.title);
-                }
-                Rows::Cards(items) => {
-                    for item in items {
-                        if let HomeItem::Playlist(p) = item
-                            && same(p)
-                        {
-                            title.clone_into(&mut p.title);
-                            cards = true;
-                        }
-                    }
-                }
-                _ => {}
-            }
+        self.playlists_changed();
+    }
+
+    pub(super) fn playlists_changed(&mut self) {
+        let now = Instant::now();
+        self.saves.content(&mut self.content, now);
+        for (_, rows) in &mut self.kept {
+            self.saves.cards(rows, now);
         }
-        if cards {
-            self.reorder();
+        for (_, data) in self.search_tabs.iter_mut().chain(self.ahead.search_tabs()) {
+            self.saves.content(data, now);
+        }
+        self.reorder();
+    }
+}
+
+impl Saves {
+    fn cards(&self, rows: &mut Rows, asked: Instant) {
+        if let Rows::Cards(items) = rows {
+            items.retain_mut(|item| self.card(item, asked));
+        }
+    }
+
+    fn content(&self, data: &mut Content, asked: Instant) {
+        if self.edits.is_empty() {
+            return;
+        }
+        data.top.take_if(|item| !self.card(item, asked));
+        for group in &mut data.groups {
+            self.cards(&mut group.rows, asked);
+            if let Rows::Playlist(p) = &mut group.rows
+                && let Some(title) = self.title(&p.summary.id.0, asked)
+            {
+                title.clone_into(&mut p.summary.title);
+                title.clone_into(&mut data.title);
+            }
         }
     }
 }

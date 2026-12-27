@@ -6,6 +6,65 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn playlist_change_waits_for_the_previous_name_before_undo() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let rows = [featherplay_ytm::HomeItem::Playlist(summary("PLmine", true))];
+    crate::home::library(
+        &mut s.home,
+        &rows,
+        featherplay_store::LibraryList::Playlists,
+    );
+    let rename = |s: &mut State, name| {
+        sidebar_edit(s, "PLmine", false);
+        assert!(dialog_open(s));
+        s.playlists.draft = TextEdit::new(name);
+        dialog::submit(s);
+    };
+    rename(&mut s, "Middle");
+    // Neither action may get ahead of the acknowledgement still in the mailbox.
+    for delete in [false, true] {
+        sidebar_edit(&mut s, "PLmine", delete);
+        assert!(!dialog_open(&s), "another edit started");
+    }
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    let named = |s: &State, title| s.home.sidebar_playlist("PLmine") == Some((title, true));
+    probe_wait(&mut rt, |s| named(s, "Middle"));
+    rt.update(|s, _| rename(s, "Last"));
+    probe_wait(&mut rt, |s| named(s, "Last"));
+    rt.click("notice-act");
+    probe_wait(&mut rt, |s| named(s, "Middle"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_change_retires_the_pressed_destination_in_the_open_picker() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    let revision = rt.state.playlists.revision;
+    let key = format!("destination-{revision}-1");
+    let [x, y, w, h] = rt.presented(&key).unwrap().0;
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.pointer_down(x + w / 2., y + h / 2.);
+    rt.update(|s, _| dialog::gone(s, &summary("VLPL1", true)));
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    rt.frame(0.);
+    let d = rt
+        .state
+        .playlists
+        .dialog
+        .as_ref()
+        .expect("picker stays open");
+    let rows = &d.library.as_ref().unwrap().as_ref().unwrap().rows;
+    assert_eq!(
+        rows.iter().map(|p| p.id.0.as_str()).collect::<Vec<_>>(),
+        ["PL0", "PL2"]
+    );
+    assert_ne!(rt.state.playlists.revision, revision);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let s = crate::probe::start("playlist", true).unwrap();

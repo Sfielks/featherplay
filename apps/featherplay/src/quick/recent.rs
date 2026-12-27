@@ -14,7 +14,7 @@ use crate::State;
 
 #[derive(Default)]
 pub(super) struct Recent {
-    picks: Vec<SuggestedResult>,
+    pub(super) picks: Vec<SuggestedResult>,
     read: Read,
 }
 
@@ -82,7 +82,9 @@ pub(super) fn read(s: &mut State) {
     });
 }
 
-fn took(s: &mut State, kept: Kept) {
+fn took(s: &mut State, mut kept: Kept) {
+    let now = std::time::Instant::now();
+    kept.retain_mut(|(item, _)| s.browse.saves.card(item, now));
     s.quick.recent.merge(kept);
     let waits = |session: &super::Session| session.rows.status == Status::Reading;
     if s.quick.session.as_ref().is_some_and(waits) {
