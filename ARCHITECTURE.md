@@ -73,7 +73,9 @@ Under `apps/featherplay/src/`, start with these modules.
   the song opens, the library is built again only when a poll or a handler changed
   something (`Scene::polled`). The scene also
   remembers where a page was scrolled and what was searched for in Settings, and brings the
-  page back that way. Only while replacing a page, the scene suppresses Rune's move to
+  page back that way. Each visit to a genre has its own scroll position. Stats keeps
+  the period and whether Top songs was expanded, and waits for the count before
+  restoring the position. Only while replacing a page, the scene suppresses Rune's move to
   the nearest surviving control. Keyboard focus goes to Play or the first control on
   the new page. Back restores the opener. Rune still returns focus when a dialog closes.
   Code outside the page that acts on it, such as a shortcut or a menu,

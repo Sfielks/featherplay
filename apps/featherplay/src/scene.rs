@@ -775,7 +775,12 @@ fn go_back(s: &mut State, tx: &mut Tx) {
         s.scene.returning = None;
         s.scene.entering = None;
     }
-    let loading = s.browse.loading() || s.home.loading();
+    let loading = match s.library() {
+        Page::Home | Page::Explore | Page::History => s.home.loading(),
+        Page::Library | Page::Search | Page::List => s.browse.loading(),
+        Page::Stats => s.stats.waiting(),
+        _ => false,
+    };
     if !loading
         && let Some(arrival) = s.scene.entering.take()
         && s.library_live()

@@ -777,6 +777,38 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn back_from_a_mood_keeps_the_genre_in_place() {
+        use crate::browse::tests::{still, wait_for};
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let places = [480., 1280.].map(|width| {
+            let mut s = crate::probe::start("explore", true).unwrap();
+            let mut groups = s.transport.catalog.fixtures().unwrap().moods().unwrap();
+            let group = &mut groups[0];
+            group.moods = group.moods.iter().cycle().take(90).cloned().collect();
+            s.home.moods = groups;
+            let mut rt = still(s, (width, 600.));
+            rt.click("tab-moods");
+            rt.update(|_, tx| tx.scroll_key_to("mood-0-80", 260.));
+            rt.frame(0.1);
+            rt.frame(0.1);
+            let before = rt.scroll_offset_f64("home-moods").unwrap().1;
+            assert!(before > 100.);
+            rt.click("mood-0-80");
+            assert!(matches!(rt.state.home.tab, Tab::Mood(_)));
+            wait_for(&mut rt, "mood", |rt| !rt.state.home.loading());
+            rt.frame(0.1);
+            rt.click("back");
+            for _ in 0..6 {
+                rt.frame(0.1);
+            }
+            assert!(rt.state.home.tab == Tab::Moods);
+            (before, rt.scroll_offset_f64("home-moods").unwrap().1)
+        });
+        assert!(places.iter().all(|(left, back)| left == back), "{places:?}");
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn explore_and_home_have_distinct_navigation() {
         use rune::tooling::HeadlessScopeGuard;
         let _scope = HeadlessScopeGuard::enter();

@@ -172,8 +172,11 @@ fn explore(s: &mut State, to: Tab) {
     // Switching tabs replaces this history entry. A mood is a detail page.
     if matches!(s.home.tab, Tab::Mood(_)) || matches!(to, Tab::Mood(_)) {
         s.remember_page();
+        // The new list must not write its offset into the visit we just kept.
+        s.scene.enter(Page::Explore);
     } else {
         s.clear_forward();
+        s.scene.at_top();
     }
     s.wheel.stop();
     select(s, to);

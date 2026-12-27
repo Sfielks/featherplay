@@ -389,6 +389,7 @@ pub(crate) struct Visit {
     pub page: Page,
     route: Option<Request>,
     explore: Option<crate::home::Tab>,
+    pub(crate) stats: Option<crate::stats::Position>,
     shelf: Option<Left>,
     spot: crate::scene::Spot,
 }
@@ -408,6 +409,7 @@ impl Visit {
             page: s.page,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
+            stats: (s.page == Page::Stats).then(|| s.stats.position()),
             shelf: matches!(s.page, Page::Library | Page::List | Page::Search).then(|| Left {
                 shelves: s.browse.order.shelves.clone(),
                 sort: s.browse.order.sort,

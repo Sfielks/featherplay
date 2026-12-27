@@ -372,6 +372,43 @@ fn year_lines(v: &View) -> Vec<String> {
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
+fn back_waits_for_the_count_before_restoring_the_stats_list() {
+    use crate::browse::tests::{still, wait_for};
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = still(
+        crate::probe::start("stats", true).unwrap(),
+        crate::ui::size::LEAST,
+    );
+    wait_for(&mut rt, "figures", |rt| rt.state.stats.counted());
+    rt.update(|s, tx| {
+        s.stats.expanded = true;
+        tx.scroll_to_instant("stats-page", 0., 240.);
+    });
+    rt.frame(0.1);
+    rt.frame(0.1);
+    let left = rt.scroll_offset_f64("stats-page").unwrap().1;
+    assert!(left > 0.);
+    rt.update(|s, _| s.navigate(crate::Page::Settings));
+    rt.frame(0.1);
+    let (release, hold) = std::sync::mpsc::channel();
+    rt.update(|s, _| {
+        s.stats.hold = Some(hold);
+        s.back();
+    });
+    for _ in 0..8 {
+        rt.frame(0.1);
+    }
+    drop(release);
+    wait_for(&mut rt, "recount", |rt| rt.state.stats.counted());
+    for _ in 0..6 {
+        rt.frame(0.1);
+    }
+    assert_eq!(rt.scroll_offset_f64("stats-page").unwrap().1, left);
+    assert!(rt.state.stats.expanded);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
 fn choosing_a_period_keeps_focus_and_refreshes_in_place() {
     use crate::browse::tests::{still, wait_for};
     use crate::probe;

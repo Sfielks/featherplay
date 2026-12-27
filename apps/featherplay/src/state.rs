@@ -501,8 +501,9 @@ impl State {
             return self.uncover();
         }
         let spot = visit.spot();
+        let stats = visit.stats;
         let (page, explore) = visit.restore(&mut self.browse, self.wheel.bar_top.get());
-        self.enter_tab(page, explore);
+        self.enter_tab(page, explore, stats);
         if !page.is_stage() {
             self.scene.restore(&spot);
             if page == Page::Settings {
@@ -567,7 +568,7 @@ impl State {
     }
 
     fn enter(&mut self, page: Page) {
-        self.enter_tab(page, None);
+        self.enter_tab(page, None, None);
     }
 
     /// A question stands over the window until it is answered.
@@ -590,7 +591,12 @@ impl State {
         menus::close(self);
     }
 
-    fn enter_tab(&mut self, page: Page, explore: Option<home::Tab>) {
+    fn enter_tab(
+        &mut self,
+        page: Page,
+        explore: Option<home::Tab>,
+        stats: Option<stats::Position>,
+    ) {
         self.dismiss_overlays();
         self.wheel.stop();
         if self.page != page {
@@ -631,7 +637,7 @@ impl State {
                 account::enter(self);
             }
             if page == Page::Stats {
-                stats::enter(self);
+                stats::open(self, stats);
             }
         }
         self.sync_panels();

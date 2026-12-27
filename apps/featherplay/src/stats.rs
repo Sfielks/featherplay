@@ -37,7 +37,20 @@ pub(crate) struct Stats {
     hold: Option<std::sync::mpsc::Receiver<()>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Position {
+    ask: Ask,
+    expanded: bool,
+}
+
 impl Stats {
+    pub(crate) fn position(&self) -> Position {
+        Position {
+            ask: self.ask,
+            expanded: self.expanded,
+        }
+    }
+
     pub(crate) fn waiting(&self) -> bool {
         self.data.is_none() && (self.loading || self.past.removing)
     }
@@ -80,7 +93,15 @@ pub(crate) fn uncovered(s: &mut State) {
     s.stats.expanded = expanded;
 }
 
-pub(crate) fn enter(s: &mut State) {
+pub(crate) fn open(s: &mut State, position: Option<Position>) {
+    if let Some(position) = position {
+        s.stats.ask = position.ask;
+    }
+    enter(s);
+    s.stats.expanded = position.is_some_and(|p| p.expanded);
+}
+
+fn enter(s: &mut State) {
     s.stats.invalidate();
     if !s.settings.keep_listening_stats || s.stats.past.removing {
         return;
