@@ -2319,6 +2319,36 @@ fn an_artists_albums_keep_the_first_card_beside_up_next() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_library_uses_the_whole_page_without_saved_albums() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-library", true).unwrap();
+    let Rows::Cards(albums) = &mut s.browse.content.groups[1].rows else {
+        panic!()
+    };
+    albums.clear();
+    s.browse.order.rebuild(&s.browse.content);
+    s.browse.content.groups[1].fill = Fill::Waiting;
+    let mut rt = still(s, (808., 940.));
+    let right = |rt: &rune::Runtime<State>, key: &str| {
+        let [x, _, w, _] = rt.presented(key).unwrap().0;
+        x + w
+    };
+    assert!(right(&rt, "library-grid-All") < right(&rt, "library-shelf"));
+    rt.update(|s, _| s.browse.content.groups[1].fill = Fill::Ready);
+    for width in [808., 1100., 1280.] {
+        rt.set_viewport((width, 940.), 1.);
+        rt.frame(0.);
+        assert!(rt.presented("last-added").is_none());
+        assert_eq!(
+            right(&rt, "library-grid-All"),
+            right(&rt, "library-shelf"),
+            "{width}"
+        );
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn small_artist_and_library_shelves_reach_the_page_edge() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (page, width, open) in [

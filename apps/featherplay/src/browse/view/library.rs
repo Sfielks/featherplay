@@ -159,12 +159,19 @@ pub(super) struct Measure {
 
 impl Measure {
     pub(super) fn of(s: &State) -> Self {
+        let no_albums = s.browse.content.all
+            && s.browse
+                .content
+                .groups
+                .get(ALBUMS)
+                .is_some_and(|group| group.fill == Fill::Ready && group.rows.len() == 0);
         let mut m = Self::new(
             s.browse.shelf.room.get(),
             s.class(),
             s.browse.tab,
             (!s.settings.library_list_view).then_some(s.settings.card_size),
             lead(s),
+            no_albums,
         );
         m.tools += crate::imports::high(s);
         // Measure in cards so a resize or a change of card size still takes effect.
@@ -180,7 +187,14 @@ impl Measure {
         m
     }
 
-    fn new(room: Room, class: Class, tab: Tab, size: Option<CardSize>, lead: bool) -> Self {
+    fn new(
+        room: Room,
+        class: Class,
+        tab: Tab,
+        size: Option<CardSize>,
+        lead: bool,
+        no_albums: bool,
+    ) -> Self {
         let (window, tall) = room.window;
         let narrow = class == Class::Narrow;
         let gut = if class == Class::Medium { 32. } else { 40. };
@@ -189,7 +203,7 @@ impl Measure {
         // Reserve Last added while albums load so a late reply never moves
         // the grid. If it cannot fit beside Up next, use the whole page.
         let beside = matches!(tab, Tab::All | Tab::Albums) && room.width - reserved - gut >= 160.;
-        let grid = if narrow || fit && !beside {
+        let grid = if narrow || no_albums || fit && !beside {
             room.width
         } else {
             reserved.min(room.width)
@@ -2260,7 +2274,7 @@ mod tests {
                         rail,
                         right,
                     };
-                    Measure::new(room, class, Tab::Albums, Some(size), true)
+                    Measure::new(room, class, Tab::Albums, Some(size), true, false)
                 };
                 let alone = at(window - closed - 2. * class.inset());
                 assert_eq!(alone.cols, cols, "{window} {size:?}");
