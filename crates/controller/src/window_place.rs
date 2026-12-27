@@ -172,20 +172,6 @@ pub fn maximised(
     })
 }
 
-/// The scale of the monitor the main window opens on, for what is drawn before it's made:
-/// the one `saved` opens on (`opening`, for a window whose least inner size is `min`), else
-/// the primary monitor, where the desktop puts a new window. `None` where no monitor is known.
-pub fn opening_scale(
-    saved: Option<&WindowPlace>,
-    monitors: &[Monitor],
-    min: (f64, f64),
-    frame: Frame,
-) -> Option<f32> {
-    saved
-        .and_then(|s| opening_with_scale(s, monitors, min, |_| frame)?.1)
-        .or_else(|| primary(monitors).map(|m| m.scale))
-}
-
 /// The monitor a window that opens as `open` overlaps most; `None` where its position is the
 /// desktop's or no monitor is known.
 fn monitor_of<'a>(open: &Opening, monitors: &'a [Monitor], frame: Frame) -> Option<&'a Monitor> {
@@ -401,20 +387,6 @@ mod tests {
     }
 
     #[test]
-    fn the_neighbour_at_double_scale_cannot_enlarge_a_fitted_window() {
-        let main = monitor((0, 0, 1920, 1080), 1.0, true);
-        let right = monitor((1920, 0, 5760, 2160), 2.0, false);
-        let place = WindowPlace {
-            monitor: Some(corners(main.rect)),
-            ..saved(1280.0, 800.0, [620.0, 100.0], 1.0)
-        };
-        assert_eq!(
-            opening_scale(Some(&place), &[main, right], MIN, FRAME),
-            Some(1.0)
-        );
-    }
-
-    #[test]
     fn a_minimum_larger_than_the_work_area_keeps_the_top_right_in_reach() {
         let screen = monitor((-900, 0, 0, 1000), 2.0, true);
         for position in [Some([-400.0, 50.0]), None] {
@@ -520,21 +492,14 @@ mod tests {
         let both = [primary, left];
         let on_left = saved(1000.0, 700.0, [-1600.0, 100.0], 1.5);
         let gone = saved(1280.0, 800.0, [4000.0, 60.0], 1.0);
-        let scale = |place: Option<&WindowPlace>, monitors: &[Monitor]| {
-            opening_scale(place, monitors, MIN, FRAME)
+        let scale = |place, monitors: &[Monitor]| {
+            opening_with_scale(place, monitors, MIN, |_| FRAME)
+                .unwrap()
+                .1
         };
-        assert_eq!(scale(Some(&on_left), &both), Some(1.5));
-        assert_eq!(
-            scale(Some(&gone), &both),
-            Some(1.0),
-            "centred on the primary"
-        );
-        assert_eq!(
-            scale(None, &[left, primary]),
-            Some(1.0),
-            "nothing saved: the primary"
-        );
-        assert_eq!(scale(Some(&on_left), &[]), None);
+        assert_eq!(scale(&on_left, &both), Some(1.5));
+        assert_eq!(scale(&gone, &both), Some(1.0), "centred on the primary");
+        assert_eq!(scale(&on_left, &[]), None);
     }
 
     #[test]

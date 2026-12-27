@@ -443,6 +443,32 @@ mod tests {
     }
 
     #[test]
+    fn the_neighbour_at_double_scale_cannot_enlarge_a_fitted_window() {
+        let main = Monitor {
+            rect: (0, 0, 1920, 1080),
+            work: (0, 0, 1920, 1032),
+            scale: 1.,
+            primary: true,
+        };
+        let right = Monitor {
+            rect: (1920, 0, 5760, 2160),
+            work: (1920, 0, 5760, 2112),
+            scale: 2.,
+            primary: false,
+        };
+        let saved = WindowPlace {
+            width: 1280.,
+            height: 800.,
+            scale: 1.,
+            position: Some([620., 100.]),
+            monitor: Some([0, 0, 1920, 1080]),
+            maximised: false,
+        };
+        let open = opening(saved, &[main, right], LEAST, |_| (8., 31., 8., 8.)).unwrap();
+        assert_eq!((open.scale, open.pixels), (1., (1280, 800)));
+    }
+
+    #[test]
     fn negative_origin_keeps_logical_size_after_a_dpi_change() {
         let saved = place(normal(), true, None).unwrap();
         assert_eq!(saved.monitor, Some([-1920, 0, 0, 1080]));
