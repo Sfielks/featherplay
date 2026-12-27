@@ -48,12 +48,9 @@ pub(super) fn listened(secs: u64) -> String {
     }
 }
 
-/// A top song's time: minutes rounded up ("1 min" for a 30 s play), then as `listened`.
+/// A song row has room for minutes only, even for a short play.
 pub(super) fn song_time(secs: u64) -> String {
-    match secs.div_ceil(60) {
-        m if m < 60 => tr!("{} min", m),
-        m => listened(m * 60),
-    }
+    listened(if secs == 0 { 0 } else { secs.max(60) })
 }
 
 /// `n` with its thousands grouped by the language's separator: "3,456".
@@ -176,6 +173,15 @@ pub(super) fn weekday_initial(d: usize) -> &'static str {
 mod tests {
     use super::*;
     use featherplay_store::stats::days_from_civil;
+
+    #[test]
+    fn song_minutes_agree_with_the_total_after_the_first_minute() {
+        assert_eq!(song_time(0), listened(0));
+        assert_eq!(song_time(30), listened(60));
+        for seconds in [60, 355, 3599, 3600, 3601, u64::MAX] {
+            assert_eq!(song_time(seconds), listened(seconds));
+        }
+    }
 
     #[test]
     fn a_short_listen_is_distinct_from_silence() {
