@@ -1125,8 +1125,7 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     rt.set_viewport((1040., 680.), 1.);
     let mut stopped = playing.clone();
     stopped.playing = false;
-    // The full Portuguese error and retry now fit. Give the song a title
-    // that still needs a tip when the pointer rests over the error.
+    // Give the song a title that still needs a tip over the full Portuguese error.
     stopped.current.as_mut().unwrap().title = "A very long title ".repeat(6);
     report(
         &mut rt,
@@ -1136,7 +1135,17 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         },
     );
     report(&mut rt, UiEvent::Player(stopped));
+    let needed =
+        super::words::failure_width(&rt.state, super::words::Trouble::Failed, f32::INFINITY);
+    let fits = |width| super::bar::Places::new(width).name >= needed;
+    if !fits(1040.) {
+        assert!(shows(&rt, &rt.state.tr("Couldn't play it.")));
+        let width = (1041..=1568).map(|w| w as f32).find(|&w| fits(w)).unwrap();
+        rt.set_viewport((width, 680.), 1.);
+        rt.frame(0.);
+    }
     assert!(shows(&rt, &rt.state.tr("Couldn't play this song.")));
+    assert!(shows(&rt, &rt.state.tr("Try again")));
     for key in ["bar-error", "like", "bar-lyrics"] {
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_move(x, y);
