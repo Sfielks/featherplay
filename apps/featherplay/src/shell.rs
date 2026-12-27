@@ -236,7 +236,6 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if search {
-        lyrics::exit_immersive(s);
         search::focus(s, tx);
         return true;
     }

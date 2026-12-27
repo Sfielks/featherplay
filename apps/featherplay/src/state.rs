@@ -481,6 +481,16 @@ impl State {
         self.return_to_previous(true);
     }
 
+    /// Search needs the field now, even while the host still reports full
+    /// screen. Back would spend this press on the window change alone.
+    pub(crate) fn uncover_for_search(&mut self) {
+        if self.page.is_stage() {
+            lyrics::exit_immersive(self);
+            self.scene.forget_opener();
+            self.return_to_previous(true);
+        }
+    }
+
     fn return_to_previous(&mut self, remember_current: bool) {
         while let Some(previous) = self.history.pop() {
             if self.allowed(previous.page) {
@@ -1382,7 +1392,6 @@ impl State {
             dirty |= crate::placement::poll(self, tx);
         }
         if !account::pending(self) && std::mem::take(&mut self.focus_search) {
-            lyrics::exit_immersive(self);
             search::focus(self, tx);
             dirty = true;
         }

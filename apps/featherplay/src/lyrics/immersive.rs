@@ -269,6 +269,33 @@ mod tests {
     }
 
     #[test]
+    fn search_uncovers_the_field_while_the_host_leaves_full_screen() {
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("still-lyrics", true).unwrap();
+        s.lyrics.native_full.set(Some(false));
+        let mut rt = crate::probe::mount(s, (1100., 760.));
+        press(&mut rt, Key::Function(11));
+        assert_eq!(rt.take_full_screen_request(), Some(Set(true)));
+        rt.set_full_screen(true);
+        rt.set_viewport((1920., 1080.), 1.);
+        rt.frame(0.1);
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Command('k'),
+                mods: Mods::CMD,
+            },
+        );
+        assert_eq!(rt.take_full_screen_request(), Some(Set(false)));
+        rt.set_full_screen(false);
+        rt.set_viewport((1100., 760.), 1.);
+        rt.frame(0.1);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some("search"));
+        assert_eq!(rt.state.page, Page::Home);
+    }
+
+    #[test]
     fn back_leaves_full_screen_before_leaving_the_song() {
         use rune::{PointerButton, WindowEvent};
         let _scope = HeadlessScopeGuard::enter();

@@ -234,10 +234,7 @@ fn show_history(s: &mut State) {
 pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
     crate::shell::close_sidebar(s);
     s.hide_compact_queue();
-    if s.page.is_stage() {
-        s.scene.forget_opener();
-        s.back();
-    }
+    s.uncover_for_search();
     // Both the window shortcut and a forwarded quick search can return
     // from Now playing to Settings, which has a field of its own.
     if s.page == Page::Settings {
