@@ -233,7 +233,7 @@ const steps = [
     min-height: 0;
   }
   /* Without script, a tablet has no room for the window beside the words: it goes under them. */
-  @media (width < 1100px) {
+  @media (761px <= width < 1100px) {
     :global(:root:not(.js)) .first {
       grid-template: "head" auto "col" auto "win" 540px / minmax(0, 1fr);
     }
@@ -413,6 +413,15 @@ const steps = [
       min-height: calc(var(--win-h) / 2 + 24px);
       margin-top: calc(var(--win-h) / -2 - 24px);
       padding: 0 var(--inset) 0 calc(var(--inset) + (100% - 2 * var(--inset) - 22px) * 1.1 / 2.1 + 22px);
+    }
+    /* (Without script there is no window for them to stand beside.) */
+    :global(:root:not(.js)) .first {
+      display: block;
+    }
+    :global(:root:not(.js)) .steps-in {
+      min-height: 0;
+      margin-top: 0;
+      padding: 0 var(--inset);
     }
     .shapes :global(.track) {
       grid-auto-flow: row !important;

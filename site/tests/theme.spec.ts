@@ -607,6 +607,20 @@ test("the app's window has its new colours at once, under a still of the old one
   await expect.poll(() => page.evaluate(() => [document.querySelectorAll("[data-window] > *").length, document.querySelector<HTMLElement>("[data-window]")!.dataset.theme ?? ""])).toEqual([1, ""]);
 });
 
+test("a page of the app scrolled down stays under its still, where it was", async ({ page }) => {
+  const { mid, said } = await atTheWindow(page, () => [...document.querySelectorAll('[data-window] [data-pane="explore"]')].map((e) => e.scrollTop), async () => {
+    const press = (s: string) => document.querySelector<HTMLElement>(`[data-window] ${s}`)!.click();
+    press('[data-act="back"]');
+    press('.side-nav [data-page="explore"]');
+    const pane = document.querySelector<HTMLElement>('[data-window] [data-pane="explore"]')!;
+    pane.style.height = "300px";
+    pane.scrollTop = 90;
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  });
+  expect(mid.inert).toBe(true);
+  expect(said).toEqual([90, 90]);
+});
+
 test("what the app does while the theme switches is done in the still too, and where it moves it moves with it", async ({ page }) => {
   const { said } = await atTheWindow(page, async () => {
     const [live, still] = document.querySelectorAll<HTMLElement>("[data-window] > *");

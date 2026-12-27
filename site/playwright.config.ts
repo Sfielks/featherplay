@@ -12,7 +12,7 @@ export const wranglerPort = Number(process.env.SITE_WRANGLER_PORT) || 8788;
 const timing = ["**/story.spec.ts", "**/bar.spec.ts", "**/window.spec.ts", "**/theme.spec.ts", "**/lyrics.spec.ts", "**/sound.spec.ts", "**/customise.spec.ts", "**/speed.spec.ts", "**/scene.spec.ts", "**/still.spec.ts", "**/journey.spec.ts"];
 
 /** Specs worth running in every engine (playwright install firefox webkit). */
-const engines = ["**/journey.spec.ts", "**/opening.spec.ts", "**/first-picture.spec.ts", "**/sections.spec.ts", "**/no-js.spec.ts"];
+const engines = ["**/journey.spec.ts", "**/opening.spec.ts", "**/first-picture.spec.ts", "**/sections.spec.ts", "**/no-js.spec.ts", "**/controls.spec.ts"];
 
 /** Without a GPU the home page's scene is drawn in software. On Windows that is the system's own
  *  renderer (WARP), what a visitor's browser has there too: with Chromium's own, SwiftShader, painting
@@ -50,7 +50,7 @@ export default defineConfig({
     // The rest stay parallel.
     { name: "timing", testMatch: timing, fullyParallel: false, workers: 1, use: { ...devices["Desktop Chrome"], ...software } },
     // Firefox and WebKit for what differs between engines most: the opening's journey and
-    // which of its pictures is fetched, the questions' accordion (one open at a time, the page left where it is) and the page without
+    // which of its pictures is fetched, the questions' accordion (one open at a time, the page left where it is), the demo's controls and the page without
     // script. (CI runs
     // the two projects above by name; these run locally, or by name.)
     { name: "firefox", testMatch: engines, use: { ...devices["Desktop Firefox"] } },

@@ -32,6 +32,8 @@ export function bindWindowFade(): void {
   /** The still is drawn as the button goes down, before that is a press, and too faint to see until the switch.
    *  (Not of a window out of view, in the tray or changing shape, nor half-way through a switch.) */
   const press = (event: Event) => {
+    // (The still's own lists, put where the app's are.)
+    if (live.nextSibling?.contains(event.target as Node)) return;
     end();
     if (
       !(event.target as Element).closest?.("[data-theme-toggle]") ||

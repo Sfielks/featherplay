@@ -115,6 +115,11 @@ test("a tablet shows the window under the words, wide enough for its controls", 
   await page.goto("/");
   expect((await page.locator("[data-window]").boundingBox())!.width).toBeGreaterThan(600);
   expect((await page.locator("[data-window] [data-bar-title]").boundingBox())!.width).toBeGreaterThan(80);
+  // A phone on its side shows no window, and keeps no room for one.
+  await page.setViewportSize({ width: 667, height: 375 });
+  const head = (await page.locator(".first > .head").boundingBox())!;
+  const next = (await page.locator(".steps-in").boundingBox())!;
+  expect(next.y - head.y - head.height).toBeLessThan(150);
 });
 
 test("the bar stays docked and solid over the sections, so nothing reads through its words", async ({ page }) => {

@@ -127,6 +127,22 @@ test("what opens from the bar comes over the queue's sheet", async ({ page }) =>
   await expect(replica(page).locator("[data-liked-list] [data-row]")).toHaveCount(1);
 });
 
+test("where the bar has no heart, Library says where Like is", async ({ page }) => {
+  await filling(page, 900, 820, "Library");
+  await expect(replica(page).getByText("Press Like in the bar's menu.")).toBeVisible();
+  await expect(replica(page).getByText("Press the heart in the bar.")).toBeHidden();
+});
+
+test("the keys on a song low on Home bring it up whole, above the bar", async ({ page }) => {
+  await filling(page, 1280, 720);
+  const cards = replica(page).locator('[data-pane="home"] .card');
+  await replica(page).locator("[data-search-input]").focus();
+  for (let i = 0; i < 30 && !(await cards.first().evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(cards.first()).toBeFocused();
+  const top = (await bar(page).boundingBox())!.y;
+  await expect.poll(async () => { const b = (await cards.first().boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(top);
+});
+
 test("Library's playlists keep their room beside Up next", async ({ page }) => {
   await filling(page, 1100, 768, "Library");
   await bar(page).locator('[data-act="queue"]').click();
@@ -141,9 +157,9 @@ test("in a low window Home's card holds its three songs, and the pages scroll to
   expect(row.y + row.height).toBeLessThanOrEqual(card.y + card.height);
   const last = replica(page).locator('[data-pane="home"] .card').last();
   await page.mouse.move(card.x + 300, card.y + card.height + 20);
-  await page.mouse.wheel(0, 2000);
   const top = (await bar(page).boundingBox())!.y;
-  await expect.poll(async () => { const b = (await last.boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(top);
+  // (A turn moves a page at most in Firefox.)
+  await expect.poll(async () => { await page.mouse.wheel(0, 100); const b = (await last.boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(top);
   // A song picked there by keyboard: the keys stay in the list, which now starts one song on.
   await replica(page).locator("[data-band-rows] .row").first().press("Enter");
   await expect(replica(page).locator("[data-band-rows] .row").first()).toBeFocused();
@@ -221,6 +237,10 @@ test("the volume slider, its wheel and the mute button", async ({ page }) => {
   const volume = bar(page).getByRole("slider", { name: "Volume" });
   await volume.focus();
   await page.keyboard.press("ArrowLeft");
+  await expect(volume).toHaveValue("69");
+  await page.keyboard.press("ArrowDown");
+  await expect(volume).toHaveValue("68");
+  await page.keyboard.press("ArrowRight");
   await expect(volume).toHaveValue("69");
   await bar(page).getByRole("button", { name: "Mute" }).click();
   await expect(bar(page).getByRole("button", { name: "Unmute" })).toBeVisible();

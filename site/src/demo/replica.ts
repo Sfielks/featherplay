@@ -352,11 +352,17 @@ function bindReplica(root: HTMLElement, player: Player) {
 
   // --- What the visitor does ---------------------------------------------------------
   // The bar's menu closes on a pick, on Escape, and on a press or the keys going anywhere else.
+  // (Not by the focus: a press on a button moves that to what is round it in WebKit.)
+  // Firefox leaves what gets the keys as it is while some of it shows.
+  root.addEventListener("focusin", ({ target }) => {
+    const el = target as Element;
+    if (el.matches(".page :focus-visible")) el.scrollIntoView({ block: "nearest" });
+  });
   const closeMenu = () => {
     menu.open = false;
     $(menu, "summary")!.focus();
   };
-  for (const type of ["pointerdown", "focusin", "keydown"])
+  for (const type of ["pointerdown", "keyup", "keydown"])
     document.addEventListener(
       type,
       (e) => {
@@ -519,6 +525,13 @@ function bindReplica(root: HTMLElement, player: Player) {
   });
 
   volume?.addEventListener("input", () => player.setVolume(Number(volume.value) / 100));
+  // Upright, its Left and Right go the other way in Firefox and WebKit.
+  volume?.addEventListener("keydown", (e) => {
+    const by = e.altKey || e.ctrlKey || e.metaKey ? 0 : e.key === "ArrowLeft" ? -0.01 : e.key === "ArrowRight" ? 0.01 : 0;
+    if (!by) return;
+    e.preventDefault();
+    player.setVolume(player.state.volume + by);
+  });
   // The wheel over the slider: 5 % a notch, as the app's.
   volumeWrap?.addEventListener(
     "wheel",

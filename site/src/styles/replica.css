@@ -1283,7 +1283,7 @@
   }
 
   /* Centre the sleeve with its caption in the room below the 56 px header. At the
-     1040 px stage beside Up next this leaves a 320 px sleeve and 576 px of lyrics.
+     1040 px stage beside Up next this leaves a 320 px sleeve and 544 px of lyrics.
      With the panel hidden at 1440 px, 346 px of art and 576 px of lines centre together. */
   &[data-view="lyrics"][data-has-lyrics="true"] .np {
     left: 0;
@@ -2197,7 +2197,8 @@
   .more .like::after {
     content: attr(aria-label);
   }
-  :is(.more .like, .in-menu) {
+  .more .like,
+  .in-menu {
     display: none;
   }
   .more button:hover {
