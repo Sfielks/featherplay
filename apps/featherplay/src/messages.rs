@@ -331,7 +331,7 @@ impl Message {
         matches!(self.mark, Mark::Failed | Mark::Update)
     }
 
-    /// It is read to its end. What only is a name can end in dots.
+    /// A short notice with artwork keeps one line for each part.
     fn wraps(&self) -> bool {
         self.stays() || self.covers.is_empty() && self.glyph != Glyph::Note
     }

@@ -184,6 +184,65 @@ fn what_failed_comes_back_until_it_is_answered() {
     assert!(rt.elements().iter().any(|e| e.focused && e.focus_visible));
 }
 
+#[test]
+fn long_names_leave_room_for_the_actions_and_keep_their_full_label() {
+    let _scope = HeadlessScopeGuard::enter();
+    let list = "月明かりの中で静かに聴きたいピアノ曲集".repeat(6);
+    let title = "東京の夜を歩くための音楽".repeat(7);
+    for language in ["pt-BR", "en"] {
+        let mut s = crate::probe::start("album", true).unwrap();
+        s.settings.language = language.into();
+        crate::i18n::Language::new(&s.settings);
+        let mut song = s.browse_visible_song(0).unwrap().clone();
+        song.title.clone_from(&title);
+        s.transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .fail_next_add(featherplay_ytm::ApiError::Network("offline".into()));
+        let reply = s.hold_reply(|s| {
+            crate::playlists::put(
+                s,
+                s.source(),
+                (
+                    featherplay_core::model::PlaylistId("PL1".into()),
+                    list.clone(),
+                ),
+                vec![song; 30],
+                vec![],
+            )
+        });
+        reply(&mut s);
+        let mut rt = crate::browse::tests::still(s, (480., 600.));
+        rt.set_viewport((320., 400.), 1.5);
+        rest(&mut rt);
+        let label = read(&rt).unwrap();
+        assert!(label.contains(&list) && label.contains(&title) && label.contains("30"));
+        let lines: f32 = rt
+            .elements()
+            .iter()
+            .filter(|e| {
+                e.path.contains("/said/")
+                    && !e.path.contains("notice-act")
+                    && !e.path.contains("dismiss-notice")
+            })
+            .filter_map(|e| {
+                e.text_style
+                    .as_ref()
+                    .map(|font| e.rect[3] / font.line_height)
+            })
+            .sum();
+        assert!((2.9..=3.1).contains(&lines), "{language}: {lines} lines");
+        for key in ["dismiss-notice", "notice-act"] {
+            let [x, y, w, h] = place(&rt, key);
+            assert!(
+                x >= 0. && y >= 0. && x + w <= 320. && y + h <= 400.,
+                "{language} {key} at {x}, {y}"
+            );
+        }
+    }
+}
+
 /// Over the middle of the bar, clear of the window's edges and of Up next, with room for
 /// its button after the words of any language.
 #[test]

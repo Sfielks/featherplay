@@ -73,8 +73,9 @@ fn wide(value: &str, style: TextStyle) -> f32 {
     rune::text::measure(value, &[], style, None).0.ceil() + 1.
 }
 
-fn high(value: &str, style: TextStyle, room: f32) -> f32 {
-    rune::text::measure(value, &[], style, Some(room)).1.ceil()
+fn high(value: &str, style: TextStyle, room: f32, limit: usize) -> f32 {
+    let tall = rune::text::measure(value, &[], style, Some(room)).1.ceil();
+    tall.min(style.line_height * limit as f32)
 }
 
 impl Lay {
@@ -89,7 +90,7 @@ impl Lay {
         if message.small() {
             let words = text.min(most - 60.);
             let high = if message.wraps() {
-                high(&message.thing, style, words)
+                high(&message.thing, style, words, 3)
             } else {
                 19.
             };
@@ -127,8 +128,11 @@ impl Lay {
         let room = if under { most - from - end } else { room };
         let words = text.min(room);
         let lines = if message.wraps() {
-            let event = event.map_or(0., |event| high(event, second, words));
-            [high(&message.thing, style, words), event]
+            // The sentence gets three lines. Give the explanation up to two
+            // and let a long name use what is left.
+            let event = event.map_or(0., |event| high(event, second, words, 2));
+            let left = 3 - (event / second.line_height).ceil() as usize;
+            [high(&message.thing, style, words, left), event]
         } else {
             [19., if event.is_some() { 18. } else { 0. }]
         };
@@ -360,13 +364,15 @@ impl Face<'_> {
         let message = &self.scene.message;
         let [x, y, wide] = self.lay.words;
         let [first, second] = self.lay.lines;
-        let line = |part, value: &str, style: TextStyle, ink, top, high| {
+        let line = |part, value: &str, style: TextStyle, ink, top, high: f32| {
             let line = text(value).font(style).color(ink).w_full();
-            let line = if message.wraps() {
-                line.wrap()
+            let lines = (high / style.line_height).ceil() as usize;
+            let line = if lines > 1 {
+                line.max_lines(lines)
             } else {
-                line.truncate().help_when_truncated(value)
-            };
+                line.truncate()
+            }
+            .help_when_truncated(value);
             let line = row().absolute(x, top).size(wide, high).child(line);
             self.inked(part, self.hung(part, false, line))
         };
