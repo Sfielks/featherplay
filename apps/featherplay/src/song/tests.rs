@@ -304,6 +304,39 @@ fn a_song_that_came_without_its_album_still_shows_it() {
     }
 }
 
+#[cfg(all(windows, feature = "probe"))]
+#[test]
+fn zooming_a_narrow_window_keeps_more_and_its_help_inside() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.system_title_bar = false;
+    lyrics::preview_words(&mut s, "come");
+    let mut rt = crate::probe::reduced(s, (480., 640.));
+    for width in [480., 486., 560., 600., 720.] {
+        rt.set_viewport((width, 640.), 2.);
+        for zoom in featherplay_store::Settings::ZOOMS {
+            rt.update(|s, _| s.settings.zoom = zoom);
+            rt.step_headless(0.1);
+            let [edge, ..] = rt.presented("caption").unwrap().0;
+            let [x, y, w, _] = rt.presented("lyrics-menu").unwrap().0;
+            assert!(
+                y >= crate::chrome::HEIGHT || x + w <= edge,
+                "More at {width}, {zoom}%"
+            );
+        }
+    }
+    rt.set_viewport((560., 640.), 2.);
+    rt.frame(0.1);
+    let (x, y) = rt.find("lyrics-translation-toggle").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    rt.frame(rt.core().help_delay + 0.5);
+    rt.frame(0.5);
+    let (_, [x, _, w, _]) = rt.help_tooltip().unwrap();
+    assert!(x + w <= 560. / 1.5, "Translate help at {x}, width {w}");
+}
+
 /// A sheet hides the song or leaves it whole. Check the boxes Rune draws,
 /// including a two-line title, the room button and the window caption.
 #[cfg(feature = "probe")]

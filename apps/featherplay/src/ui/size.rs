@@ -105,9 +105,9 @@ impl Class {
     }
 }
 
-/// The smallest window at a zoom in percent. A larger zoom takes a wider
-/// window, so that a view never has less than `LEAST.0` points to lie in. The
-/// height stays: a scaled laptop screen may have no more to give.
+/// The minimum for opening and resizing. Zooming an already narrow window
+/// can leave as few as 320 points for the view until the next resize.
+/// The height stays: a scaled laptop screen may have no more to give.
 pub(crate) fn least(zoom: u8) -> (f32, f32) {
     (LEAST.0 * f32::from(zoom.max(100)) / 100., LEAST.1)
 }

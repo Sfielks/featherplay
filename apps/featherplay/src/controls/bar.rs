@@ -1009,7 +1009,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let p = Places::new(window.0).timed(&end);
     s.controls.window.set(window.0);
     let still = cx.is_reduced_motion();
-    cx.help_look(float::tips(look));
+    cx.help_look(float::tips(look, window.0));
     let inks = Inks::lit(look);
     let b = Tools { s, inks };
     let whys = Whys::new(s);

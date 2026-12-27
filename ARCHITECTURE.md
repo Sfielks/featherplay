@@ -44,8 +44,9 @@ Under `apps/featherplay/src/`, start with these modules.
 
 - `shell.rs` builds the Rune `App<State>`, wires the setup, poll, key and close handlers,
   and composes the header, navigation, current page, Up next, player bar and overlays.
-  The default size is 1280×800 and the minimum is 480×600, wider above 100 % zoom so
-  that a view always has 480 points. `ui/size.rs` names the four widths a view can have:
+  The default size is 1280×800. The minimum for opening and resizing is 480×600,
+  wider above 100 % zoom. A window made narrow before zooming can still have
+  only 320 points for its contents. `ui/size.rs` names the four widths a view can have:
   narrow under 800 points, medium to 1039, wide to 1399 and extra wide. The shell picks
   the class once per view. Up next is a panel as high as the window beside the library, and a
   card over the song and in a narrow or medium window. The sidebar is a menu in a narrow one

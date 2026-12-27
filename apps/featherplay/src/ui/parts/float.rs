@@ -74,7 +74,7 @@ pub(crate) fn stamp(look: &Look, what: &str, more: &str) -> El {
 
 /// How Rune draws the tip of a control: its name, then its keys in the second
 /// ink, or under it the reason it cannot be used.
-pub(crate) fn tips(look: &Look) -> HelpLook {
+pub(crate) fn tips(look: &Look, room: f32) -> HelpLook {
     let mut tip = HelpLook::system(true);
     let depth = look.low();
     let shadows = depth.shadows;
@@ -85,7 +85,9 @@ pub(crate) fn tips(look: &Look) -> HelpLook {
     tip.padding = [10., 6.];
     tip.font = Type::Label.style();
     tip.line = Some(Type::Time.style());
-    tip.max_w = Some(width::TIP);
+    // An explicit limit replaces Rune's viewport limit, even after zooming.
+    let available = room - 2. * (tip.padding[0] + tip.margin);
+    tip.max_w = (available >= width::TIP).then_some(width::TIP);
     tip.gap = [8., 8.];
     tip.side = Side::Top;
     tip.shadows = [shadows[0], shadows[1], None, None];

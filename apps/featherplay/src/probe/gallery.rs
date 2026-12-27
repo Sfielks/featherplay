@@ -240,7 +240,7 @@ fn ground(look: &Look, g: &Gallery, on: Ground, base: El) -> El {
 }
 
 pub(super) fn view(s: &State, g: &Gallery, cx: &mut Cx<State>) -> El {
-    let mut tips = crate::ui::parts::float::tips(&s.look);
+    let mut tips = crate::ui::parts::float::tips(&s.look, cx.window_size().0);
     if g.only.is_some_and(|only| only.name != "tip") {
         // The next specimen would be under it.
         tips.delay = Some(3600.);
