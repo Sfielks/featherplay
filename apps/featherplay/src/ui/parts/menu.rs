@@ -182,7 +182,6 @@ pub(crate) fn guarded(mut list: El) -> El {
         commands.push((name.clone(), press.clone()));
         item.handlers.on_press = Some(checked(&key, Some((name, opening.clone())), None, press));
         let row = std::mem::replace(item, el()).a11y_actions(&[Action::Focus, Action::Click]);
-        let row = pop::guard_row(row, &key);
         let list = key.clone();
         let initial = opening.clone();
         *item = row.chain_on_focus_change(move |_: &mut State, focused, tx| {

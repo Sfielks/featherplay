@@ -138,7 +138,9 @@ impl Presses {
     }
 }
 
-/// A different row has to stand under a resting pointer for a moment.
+/// For lists that an answer can change. A different row has to stand under
+/// a resting pointer for a moment. Menus that only the listener changes
+/// take every press at once.
 /// Read the clock on down, never wake the window to expire the wait.
 pub(crate) fn guard_row(mut row: El, list: &str) -> El {
     let key = identity((list, row.key_ref().unwrap()));

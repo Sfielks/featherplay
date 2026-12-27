@@ -352,7 +352,8 @@ Under `apps/featherplay/src/`, start with these modules.
   its character. A change of zoom closes the menu and stops speaker discovery if
   Play on was open.
   Nobody can press that one, and opened again it turns round. A new menu takes a press
-  at once. If a reply moves a different row under a resting pointer, `pop::guard_row`
+  at once. In the playlist picker and the playlists beside a song menu, a reply can move
+  a different row under a resting pointer. There `pop::guard_row`
   waits for movement or 350 ms before accepting a press. A playlist keeps its focus
   by ID as other rows come and go. The rest of the double click that opened or changed
   the menu never picks an entry (`pop::Entry`). For that `pop::watch` at the root

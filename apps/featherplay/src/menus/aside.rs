@@ -15,7 +15,7 @@ use super::Pick;
 use crate::browse::sleeve;
 use crate::playlists::marks::{self, Holds};
 use crate::ui::parts::Glyph;
-use crate::ui::parts::pop::{Aimed as _, Entry as _, Pop, meant};
+use crate::ui::parts::pop::{self, Aimed as _, Entry as _, Pop, meant};
 use crate::ui::{body, hit, meta};
 use crate::{State, chrome, playlists};
 
@@ -541,6 +541,8 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         act(ALL, /* tr */ "All playlists…", Glyph::Rows)
             .on_entry(|s, tx| super::apply(s, tx, Pick::Add))
     });
+    // An answer can take a playlist away and move the entries below it.
+    let guard = |row| pop::guard_row(row, SCROLL);
     // Keep every shortcut reachable above the bar in a short or zoomed window.
     let base = if high < aside.high() {
         crate::ui::scroll(SCROLL)
@@ -549,10 +551,10 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
     };
     let rows = base
         .w_full()
-        .children(lists.map(|one| list(s, one)))
+        .children(lists.map(|one| guard(list(s, one))))
         .children(divider)
-        .child(new)
-        .children(all);
+        .child(guard(new))
+        .children(all.map(guard));
     let inside = col()
         .key(PANEL)
         .focusable(true)
