@@ -164,7 +164,7 @@ fn playing_title(
     mut font: f32,
     room: f32,
     available: f32,
-    gap: f32,
+    count_line: f32,
 ) -> (El, f32) {
     let style = |font| heading_style(font, font * 1.25);
     // A single unbreakable word is as wide as the whole title. Japanese
@@ -183,7 +183,7 @@ fn playing_title(
         return (title, line);
     }
     // Keep a third line on tall cards only where it already fits with the count.
-    let lines = if available >= 3. * line + CAPTION + gap {
+    let lines = if available >= 3. * line + count_line {
         3
     } else {
         2
@@ -416,15 +416,15 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         } else {
             4.
         };
-        let count = queue::own(player).count();
         // Reserve the source, both gaps and four points above the controls.
-        // Keep credits together if even a one-line title needs the space.
+        // Allow for a count even on the last song so adding one to the queue
+        // can't change how the title and credits wrap.
         let available = action_y - y - CAPTION - 2. * gap - 4.;
-        let remaining = if count > 0 { CAPTION + gap } else { 0. };
-        let can_split = available >= (font * 1.25).ceil() + 2. * CREDIT + remaining;
+        let count_line = CAPTION + gap;
+        let can_split = available >= (font * 1.25).ceil() + 2. * CREDIT + count_line;
         let (credits, high) = details(s, track, room, secondary, can_split);
         let available = available - high;
-        let (title, title_h) = playing_title(t, &name, font, room, available, gap);
+        let (title, title_h) = playing_title(t, &name, font, room, available, count_line);
         let source = s.source();
         let revision = s.queue.revision;
         let head = line(&label, 13., 500., secondary)
@@ -450,7 +450,8 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             .child(head)
             .child(title.key("home-title").w_full())
             .child(credits);
-        if count > 0 && title_h + remaining <= available {
+        let count = queue::own(player).count();
+        if count > 0 && title_h + count_line <= available {
             let time = match s.home.remaining.get() {
                 Some((rev, n)) if rev == revision => n,
                 _ => {
@@ -1451,6 +1452,34 @@ fn the_playing_song_stays_clear_of_the_buttons() {
         if let Some(([rail, ..], _)) = rt.presented("home-upcoming") {
             assert!(x + w <= rail);
         }
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_hidden_count_does_not_move_the_song_when_the_queue_fills() {
+    use featherplay_controller::controller::UiEvent;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::probe::reduced(s, (480., 820.));
+    let mut queued = rt.state.player.clone().unwrap();
+    let song = queued.current.as_mut().unwrap();
+    song.title = "One song with a much longer name".into();
+    song.album.as_mut().unwrap().title = "A long album title for this song".into();
+    let mut last = queued.clone();
+    last.upcoming = Default::default();
+    for zoom in [100, 150] {
+        let [before, after] = [&last, &queued].map(|player| {
+            rt.update(|s, _| {
+                s.settings.zoom = zoom;
+                s.event(UiEvent::Player(player.clone()));
+            });
+            rt.frame(0.);
+            assert!(rt.presented("home-remaining").is_none());
+            ["home-title", "home-details", "home-toggle"].map(|key| rt.presented(key).unwrap().0)
+        });
+        assert_eq!(before, after, "{zoom}%");
     }
 }
 
