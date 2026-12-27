@@ -1772,6 +1772,27 @@ fn change_pins(pinned: &mut Vec<Entry>, keys: &[String], entries: &[Entry], comm
     }
 }
 
+/// `held` is what the window has after this change. A pin whose own save failed
+/// is in it, and goes to the disk with this one.
+fn save_pins(
+    cache: &LibraryCache,
+    identity: &str,
+    held: Vec<Entry>,
+    keys: &[String],
+    entries: &[Entry],
+    command: Command,
+) {
+    update(cache, identity, LibraryList::Pinned, |pinned| {
+        change_pins(pinned, keys, entries, command);
+        for entry in held {
+            if !pinned.iter().any(|p| p.key() == entry.key()) {
+                pinned.push(entry);
+            }
+        }
+        true
+    });
+}
+
 /// One save for all of them. A new pin is the first one. With `to`, which can
 /// have several, they stand before the one that it names, or last without a
 /// name, and those that were pins already go there too.
@@ -1856,12 +1877,9 @@ fn change_all(
         && matches!(command, Pin | Unpin)
         && first.is_some()
     {
-        let entries = entries.clone();
+        let (entries, held) = (entries.clone(), sc.stored.pinned.clone());
         task::write_in_order(move || {
-            update(&cache, &identity, LibraryList::Pinned, |pinned| {
-                change_pins(pinned, &keys, &entries, command);
-                true
-            });
+            save_pins(&cache, &identity, held, &keys, &entries, command);
             if command == Pin {
                 save_hidden(&cache, &identity, &keys, false);
             }
@@ -1945,10 +1963,32 @@ mod tests {
         drop(held);
         visit(3);
         let recent = Stored::load(&cache, "2").recent;
+        // The window keeps a pin whose save failed, and the next one brings it.
+        let pin = |window: &mut Vec<Entry>, n| {
+            let (keys, entries) = ([album(n).key()], [album(n)]);
+            change_pins(window, &keys, &entries, Command::Pin);
+            save_pins(&cache, "2", window.clone(), &keys, &entries, Command::Pin);
+        };
+        let mut window = Vec::new();
+        pin(&mut window, 1);
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(6)
+            .open(paths.cache.join("library/2/pinned.json"))
+            .unwrap();
+        pin(&mut window, 3);
+        drop(held);
+        pin(&mut window, 4);
+        let mut pinned = Stored::load(&cache, "2").pinned;
+        pinned.sort_by(|a, b| a.id.cmp(&b.id));
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(
             recent.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
             ["3", "1"]
+        );
+        assert_eq!(
+            pinned.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["1", "3", "4"]
         );
     }
 
