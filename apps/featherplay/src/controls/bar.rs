@@ -655,9 +655,7 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
 fn empty(s: &State, p: &Places) -> El {
     let look = &s.look;
     let high = p.class.bar();
-    // Half the space for the action, including its longest translation.
-    const HALF: f32 = 104.;
-    let middle = p.play().0;
+    const ACTION: f32 = 208.;
     let offline = matches!(&*s.source(), Source::Unreachable);
     let status = s.tr(if offline {
         "Offline"
@@ -665,31 +663,48 @@ fn empty(s: &State, p: &Places) -> El {
         "Nothing playing"
     });
     let glyph = if offline { Glyph::Offline } else { Glyph::Note };
-    let left = if p.narrow() { 18. } else { 26. };
+    let compact = p.window < 400.;
+    let (left, gap) = if compact {
+        (12., 8.)
+    } else if p.narrow() {
+        (18., 12.)
+    } else {
+        (26., 12.)
+    };
+    let room = p.volume().unwrap_or_else(|| p.more()) - 6. - left;
+    // Keep the action on Play until the status needs more space. Then
+    // move it right and shrink it to 80 points before cutting the status.
     let label = row()
-        .absolute(left, 0.)
         .h(high)
-        .max_w(middle - left - HALF - 12.)
-        .gap(12.)
+        .min_w((p.play().0 - ACTION / 2. - left - gap).max(0.))
+        .max_w(room - gap - 80.)
+        .gap(gap)
         .center_y()
         .child(glyph.el(24., look.ink2).a11y_hidden())
-        .child(parts::say(&status, p.title(), look.ink2).shrink());
+        .child(parts::say(&status, p.title(), look.ink2).help_when_truncated(&status));
+    let pill = |say, glyph| {
+        if compact {
+            button::pill(look, say, false, None).px(8.)
+        } else {
+            button::pill(look, say, false, glyph)
+        }
+    };
     let action = if rooms::following(s) {
         if s.page == Page::Room {
-            parts::say(&rooms::label(s), Type::Button, look.ink2).max_w(2. * HALF)
+            let name = rooms::label(s);
+            parts::say(&name, Type::Button, look.ink2).help_when_truncated(&name)
         } else {
             let say = s.tr("Room details");
-            button::pill(look, Say::new("bar-room", &say), false, Some(Glyph::People))
-                .on_press(rooms::details)
+            pill(Say::new("bar-room", &say), Some(Glyph::People)).on_press(rooms::details)
         }
     } else if offline {
         let say = s.tr("Try again");
-        button::pill(look, Say::new("bar-retry", &say), false, None).on_press(|s: &mut State| {
+        pill(Say::new("bar-retry", &say), None).on_press(|s: &mut State| {
             s.send(Action::Reconnect);
         })
     } else {
         let say = s.tr("Find music");
-        button::pill(look, Say::new("bar-find", &say), false, Some(Glyph::Search)).on_press(
+        pill(Say::new("bar-find", &say), Some(Glyph::Search)).on_press(
             |s: &mut State, tx: &mut Tx| {
                 // Ctrl K in Settings searches settings. This always finds music.
                 if s.library() == Page::Settings {
@@ -699,16 +714,18 @@ fn empty(s: &State, p: &Places) -> El {
             },
         )
     };
-    el().key("bar-empty")
-        .absolute(0., 0.)
-        .size(p.width, high)
+    row()
+        .key("bar-empty")
+        .absolute(left, 0.)
+        .size(room, high)
+        .gap(gap)
         .child(label)
         .child(
             row()
-                .absolute(middle - HALF, 0.)
-                .size(2. * HALF, high)
+                .size(ACTION, high)
+                .shrink()
                 .center()
-                .child(action),
+                .child(action.shrink()),
         )
 }
 

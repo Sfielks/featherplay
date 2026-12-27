@@ -34,6 +34,80 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
         .any(|e| !e.exiting && e.opacity > 0. && !e.text_cut && e.text.as_deref() == Some(text))
 }
 
+fn empty_window(width: f32) -> Runtime<State> {
+    let mut rt = window(width);
+    let mut empty = rt.state.player.clone().unwrap();
+    empty.current = None;
+    empty.playing = false;
+    empty.upcoming = Default::default();
+    report(&mut rt, UiEvent::Player(empty));
+    rt
+}
+
+#[test]
+fn empty_bar_keeps_status_when_zoomed() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = empty_window(480.);
+    let mut results = Vec::new();
+    for width in [480., 400., 360., 320.] {
+        rt.set_viewport((width, 600.), 1.);
+        rt.frame(0.);
+        rt.frame(0.5);
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.contains("bar-empty") && e.text.as_deref() == Some("Nothing playing"));
+        results.push((width, label.map(|e| (e.rect, e.text_cut, e.text_size))));
+    }
+    assert!(
+        results
+            .iter()
+            .all(|(_, v)| v.is_some_and(|(r, cut, _)| r[2] > 0. && !cut)),
+        "{results:?}"
+    );
+}
+
+#[test]
+fn empty_bar_leaves_room_for_more_in_each_language() {
+    use featherplay_controller::{catalog::Source, controller::TogetherPhase};
+    use featherplay_core::i18n;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = empty_window(320.);
+    for action in ["bar-find", "bar-room", "bar-retry"] {
+        if action == "bar-room" {
+            let guest = crate::rooms::tests::room(false, TogetherPhase::Open);
+            report(&mut rt, UiEvent::Together(Some(guest)));
+        } else if action == "bar-retry" {
+            report(&mut rt, UiEvent::Together(None));
+            rt.state.transport.catalog.set(Source::Unreachable);
+            report(&mut rt, UiEvent::Unreachable);
+        }
+        for language in std::iter::once("en").chain(i18n::languages().iter().map(|l| l.code)) {
+            assert!(i18n::select(language));
+            rt.update(|_, _| {});
+            rt.frame(0.1);
+            let status = rt.state.tr(if action == "bar-retry" {
+                "Offline"
+            } else {
+                "Nothing playing"
+            });
+            let label = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.path.contains("bar-empty") && e.text.as_deref() == Some(&status))
+                .unwrap();
+            let [x, _, w, _] = rt.presented(action).unwrap().0;
+            let more = rt.presented("more").unwrap().0[0];
+            assert!(!label.text_cut && label.rect[2] > 0., "{status}");
+            assert!(
+                label.rect[0] + label.rect[2] < x && x + w < more,
+                "{language} {action}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_empty_bar_finds_music_without_choosing_a_song() {
     use crate::Page;
@@ -41,12 +115,7 @@ fn an_empty_bar_finds_music_without_choosing_a_song() {
     use featherplay_controller::controller::TogetherPhase;
 
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(480.);
-    let mut empty = rt.state.player.clone().unwrap();
-    empty.current = None;
-    empty.playing = false;
-    empty.upcoming = Default::default();
-    report(&mut rt, UiEvent::Player(empty));
+    let mut rt = empty_window(480.);
     report(&mut rt, UiEvent::Account { signed_in: false });
     for page in [Page::Home, Page::Settings, Page::NowPlaying] {
         rt.update(|s, _| s.navigate(page));
