@@ -1,39 +1,39 @@
-/* The featherplay replica: the app's look at its own sizes (theme.slint), on the
-   1440x900 desktop. Colours come from tokens.css; the song's colour is --song. The shared
-   controls (IconButton, PlayButton, PlayingMark, tooltips) are in app-controls.css.
+/* The featherplay replica: the app's look at its own sizes, on the 1440x900 desktop. Colours
+   come from tokens.css; the song's colour is --song. The shared controls (IconButton,
+   PlayButton, PlayingMark, tooltips) are in app-controls.css.
    Its theme pairs are written color-mix(in srgb, LIGHT calc(var(--light) * 100%), DARK): --light
    eases with the page's theme switch (tokens.css), and a window themed on its own resolves
-   them for itself. Now playing's ground, Home's band and the player bar come from the cover's
-   field (fields.css, the app's follow/backdrop.rs), keyed on the replica's data-song. */
+   them for itself. The song page's ground, Home's card, Up next and the player bar take the
+   song's colours as the app draws them (fields.css), keyed on the replica's data-song. */
 
 .replica {
-  /* featherplay's own title bar: one 48 px row, its controls 36 px (theme.slint top-bar-h). */
+  /* featherplay's own top row: 48 px, its controls 36 px. */
   --top-h: 48px;
   --app-h: 852px;
-  --bar-h: 88px;
-  --bar-inset: 10px;
+  --bar-h: 92px;
+  --bar-inset: 12px;
+  /* The sidebar's edge (72 px on the rail). */
+  --side-w: 232px;
   --bar-clear: calc(var(--bar-h) + var(--bar-inset));
-  --panel: color-mix(in srgb, #f7f7f7 calc(var(--light) * 100%), #181818);
-  --side: color-mix(in srgb, #f7f7f7 calc(var(--light) * 100%), #030303);
-  --card-bg: color-mix(in srgb, #f2f2f2 calc(var(--light) * 100%), #212121);
-  --text2: color-mix(in srgb, #606060 calc(var(--light) * 100%), #aaaaaa);
-  --text3: color-mix(in srgb, #6b6b6b calc(var(--light) * 100%), #909090);
-  /* Now playing's field, per theme (fields.css): the bands at the top, 55 % down and the foot;
-     the floating Up next card's flat tint (under its field, below); its mean (the side tab's lyrics card); the
-     page's three inks, the lyrics' (playing, to come, sung), each kept to its floor on it. */
-  --f-top: color-mix(in srgb, var(--fl-top) calc(var(--light) * 100%), var(--fd-top));
-  --f-mid: color-mix(in srgb, var(--fl-mid) calc(var(--light) * 100%), var(--fd-mid));
-  --f-low: color-mix(in srgb, var(--fl-low) calc(var(--light) * 100%), var(--fd-low));
-  --f-ground: color-mix(in srgb, var(--fl-ground) calc(var(--light) * 100%), var(--fd-ground));
+  /* The page is a sheet on the window's frame; one tone lies on either for a selected row, a
+     tile or a key. */
+  --panel: color-mix(in srgb, #ffffff calc(var(--light) * 100%), #161617);
+  --side: color-mix(in srgb, #f1f1ef calc(var(--light) * 100%), #0a0a0b);
+  --tone: color-mix(in srgb, #0000000f calc(var(--light) * 100%), #ffffff1a);
+  --card-bg: color-mix(in srgb, #f0f0f0 calc(var(--light) * 100%), #2c2c2c);
+  --text2: color-mix(in srgb, #5c5c5c calc(var(--light) * 100%), #b0b0b0);
+  --text3: color-mix(in srgb, #6b6b6b calc(var(--light) * 100%), #949494);
+  /* The song page's ground, per theme (fields.css): its head, the light behind the album and
+     its foot; the Up next card on it (and the lyrics in it); its three inks, the lyrics'
+     (playing, to come, sung), each kept to its floor on it. */
+  --f-top: color-mix(in srgb, var(--fl-head) calc(var(--light) * 100%), var(--fd-head));
+  --f-mid: color-mix(in srgb, var(--fl-glow) calc(var(--light) * 100%), var(--fd-glow));
+  --f-low: color-mix(in srgb, var(--fl-foot) calc(var(--light) * 100%), var(--fd-foot));
+  --f-ground: color-mix(in srgb, var(--fl-panel) calc(var(--light) * 100%), var(--fd-panel));
   --ink1: color-mix(in srgb, var(--fl-ink1) calc(var(--light) * 100%), var(--fd-ink1));
   --ink2: color-mix(in srgb, var(--fl-ink2) calc(var(--light) * 100%), var(--fd-ink2));
   --ink3: color-mix(in srgb, var(--fl-ink3) calc(var(--light) * 100%), var(--fd-ink3));
-  /* The floating pair, the player bar and Now playing's Up next card (bottom_bar.slint,
-     QueuePanel): dimmed toward black by --float-dim in dark and lifted toward white by
-     --float-lift in light. */
-  --float-dim: 30%;
-  --float-lift: 50%;
-  /* The theme's own inks, for the bar's tooltips, which keep them on the field (BarTip). */
+  /* The theme's own inks, for the bar's tooltips, which keep them on the song's colour. */
   --th-text: var(--text);
   --th-text2: var(--text2);
   /* The overlays on the field and on the card: white on dark, black on light. */
@@ -41,60 +41,30 @@
   --f-pressed: color-mix(in srgb, #0000002b calc(var(--light) * 100%), #ffffff33);
   --cover-button: #000000a6;
   --tonal: color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff21);
-  /* The accent is the cover's, a mark and never a fill (follow/colour.rs, the accent rule of
-     2026-11-22): the song's hue, its chroma the cover's x 1.1 kept to 0.035-0.13, at OKLCH
-     lightness 0.70 on dark and 0.50 on light (4.5:1 or more against the window's grounds,
-     panels and cards). Only the progress fill and thumb, the playing marks and focus rings
-     wear it; what's on or selected is neutral. */
+  /* The accent is the cover's, a mark and never a fill: the song's hue, its chroma the cover's
+     x 1.1 kept to 0.035-0.13, at OKLCH lightness 0.70 on dark and 0.50 on light. Only the
+     playing marks and focus rings wear it; what's on or selected is neutral, and the bar's
+     line is the ink's. */
   --accent: color-mix(
     in srgb,
     oklch(from var(--song) 0.5 clamp(0.035, c * 1.1, 0.13) h) calc(var(--light) * 100%),
     oklch(from var(--song) 0.7 clamp(0.035, c * 1.1, 0.13) h)
   );
-  /* On and selected (pages/content.slint, bottom_bar.slint): the selected pill tab and the
-     bar's round on-fill. */
-  --tab-pill: color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff26);
-  /* Frosted glass (theme.slint's glass block, on by default where the graphics card draws):
-     the bar, the toast, the sheets and the tooltips are translucent fills over what's behind
-     them, blurred 22 px with the renderer's 1.22x vibrancy (saturate() is the same Rec. 709
-     matrix), most tinted with the accent; a 1 px edge and a catch-light rim inside it (light
-     at the top, a shade at the foot). On Now playing the bar and the Up next card are lighter
-     veils over the cover's field, unblurred. `--g-solid-sheet` is the opaque stand-in (as the app's
-     bar-cut) where the browser can't blur or the visitor asks for less transparency. */
+  /* What still floats over a page as glass: the toast and the tooltips, blurred 22 px with a
+     little vibrancy; a 1 px edge. (The bar and Up next are the song's own colour.)
+     `--g-solid-sheet` is the opaque stand-in where the browser can't blur or the visitor asks
+     for less transparency. */
   --glass-blur: blur(22px) saturate(1.22);
-  --g-bar: color-mix(in srgb, #f9f9fbad calc(var(--light) * 100%), #1414189e);
-  --g-bar-now: color-mix(in srgb, #ffffff7a calc(var(--light) * 100%), #12121666);
-  --g-sheet-now: color-mix(in srgb, #ffffff80 calc(var(--light) * 100%), #1212166b);
-  --g-sheet: color-mix(
-    in srgb,
-    color-mix(in srgb, color-mix(in srgb, var(--accent) 9%, #f7f7f9) 75%, transparent) calc(var(--light) * 100%),
-    color-mix(in srgb, color-mix(in srgb, var(--accent) 15%, #16161a) 70%, transparent)
-  );
   --g-toast: color-mix(
     in srgb,
     color-mix(in srgb, color-mix(in srgb, var(--accent) 9%, #fff) 81%, transparent) calc(var(--light) * 100%),
     color-mix(in srgb, color-mix(in srgb, var(--accent) 15%, #1e1e22) 76%, transparent)
   );
-  --g-popover: color-mix(
-    in srgb,
-    color-mix(in srgb, color-mix(in srgb, var(--accent) 8%, #fcfcfd) 79%, transparent) calc(var(--light) * 100%),
-    color-mix(in srgb, color-mix(in srgb, var(--accent) 13%, #1a1a1e) 75%, transparent)
-  );
   --g-solid-sheet: color-mix(in srgb, color-mix(in srgb, var(--accent) 9%, #f7f7f9) calc(var(--light) * 100%), color-mix(in srgb, var(--accent) 15%, #16161a));
-  --g-edge: color-mix(in srgb, #0000001f calc(var(--light) * 100%), #ffffff24);
-  --g-pill: color-mix(in srgb, #ffffff8a calc(var(--light) * 100%), #ffffff17);
-  --g-pill-hover: color-mix(in srgb, #ffffffad calc(var(--light) * 100%), #ffffff26);
-  --g-pill-pressed: color-mix(in srgb, #ffffffc7 calc(var(--light) * 100%), #ffffff36);
-  --g-pill-edge: color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff28);
-  --g-search: color-mix(in srgb, #f3f3f5d4 calc(var(--light) * 100%), #232326cc);
-  --g-rim: linear-gradient(
-    color-mix(in srgb, #ffffff90 calc(var(--light) * 100%), #ffffff1e),
-    transparent 26% 84%,
-    color-mix(in srgb, #00000010 calc(var(--light) * 100%), #0000002e)
-  );
-  /* The second ink on Now playing's glass (the bar, the Up next card): the field's, and on dark
-     halfway to the first, as the accent's tint over the field lifts the ground (AA on a row
-     hovered and playing; tests/unit/data.test.ts). */
+  --g-popover: color-mix(in srgb, #ffffff calc(var(--light) * 100%), #2c2c2e);
+  --g-edge: color-mix(in srgb, #00000014 calc(var(--light) * 100%), #ffffff1c);
+  /* The second ink on the song's own colour (the bar, Up next): the page's, and on dark halfway
+     to the first (AA on a row hovered and playing; tests/unit/data.test.ts). */
   --g-ink2: color-mix(in srgb, var(--ink2) calc(50% + 50% * var(--light)), var(--ink1));
   /* The sung line's glow (Theme.lyric-glow; below, .line). */
   --lyr-ink: color-mix(in srgb, color-mix(in srgb, var(--accent) 50%, transparent) calc(var(--light) * 100%), color-mix(in srgb, color-mix(in srgb, var(--accent) 42%, #fff) 82%, transparent));
@@ -107,7 +77,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--bg);
+  background: var(--side);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -197,13 +167,13 @@
 
 
 .replica {
-  /* ---------- featherplay's own title bar (top_bar.slint) ----------
-     One 48 px row over the sidebar and the page, drawn over them: on the browse pages the
-     sidebar's first row (the 20 px icon and "featherplay" at x 38; the sidebar's toggle at 116, Back
-     at 156 and Forward at 196, 36 px round ghosts) and the search field in the page's part (.topbar); on Now playing the
-     page's own header row. The window buttons end it at Windows' sizes (46 px wide, 10 px
-     glyphs) in the app's colours; close turns Windows' red. The row is only its controls:
-     what lies under its free space drags the window (src/demo/window.ts). */
+  /* ---------- featherplay's own top row ----------
+     48 px over the sidebar and the page, drawn over them: on the browse pages the icon and
+     "featherplay" over the sidebar, then from the page's edge its toggle, Back, Forward and
+     Listen together (36 px round, 4 px apart) and the search field (.topbar); on the song's
+     page only that page's own two buttons. The window buttons end it at Windows' sizes (46 px
+     wide, 10 px glyphs) in the app's colours; close turns Windows' red. The row is only its
+     controls: what lies under its free space drags the window (src/demo/window.ts). */
   .titlebar {
     position: absolute;
     z-index: 6;
@@ -214,23 +184,23 @@
   }
   .tb-brand {
     position: absolute;
-    left: 14px;
+    left: 20px;
     top: 0;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 7px;
     height: 100%;
   }
   .titlebar-name {
     font-family: var(--font);
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 700;
     letter-spacing: -0.02em;
     white-space: nowrap;
   }
   .tb-nav {
     position: absolute;
-    left: 116px;
+    left: calc(var(--side-w) + 12px);
     top: 6px;
     display: flex;
     gap: 4px;
@@ -253,28 +223,16 @@
   }
   /* Forward is always there, dimmed while there's nowhere to go (the demo keeps no history). */
   .tb-b[aria-disabled="true"] {
-    color: var(--text3);
-    opacity: 0.6;
     background: none;
     cursor: default;
   }
-  /* The sidebar's toggle (sidebar_toggle.slint): text2 at rest, text1 under the pointer; its
-     divider stands where the sidebar's edge is, 2.5 of 24 further left on the rail. */
-  .tb-side {
-    color: var(--text2);
-    transition:
-      background-color var(--t-hover) ease,
-      color var(--t-hover) ease;
+  .tb-fwd {
+    opacity: 0.35;
   }
-  .tb-side:hover {
-    color: var(--text);
-  }
+  /* The toggle's divider stands where the sidebar's edge is, 2.5 of 24 further left on the
+     rail. */
   &[data-rail="true"] .tb-side-edge {
     translate: -2.5px 0;
-  }
-  /* The menu button: only without a sidebar (under 560 px), the field's round twin. */
-  .tb-menu {
-    display: none;
   }
   .caption {
     position: absolute;
@@ -320,16 +278,19 @@
   }
 
   /* ---------- The app's frame ---------- */
+  &[data-rail="true"] {
+    --side-w: 72px;
+  }
   .app {
     position: relative;
     display: grid;
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: var(--side-w) 1fr;
     grid-template-rows: var(--app-h);
     height: var(--app-h);
-    background: var(--bg);
+    background: var(--side);
   }
   &[data-queue-open="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 240px 1fr 340px;
+    grid-template-columns: var(--side-w) 1fr 400px;
   }
   &:is([data-view="now"], [data-view="lyrics"]) .app {
     grid-template-columns: 1fr 400px;
@@ -344,7 +305,7 @@
     overflow: hidden;
   }
   /* The sidebar and the top row are one frame; the page lies on it as a sheet, its corner
-     14 px where the two meet (shell/sheet.rs). Now playing has the whole window. */
+     14 px where the two meet. The song's page has the whole window. */
   &:not([data-view="now"], [data-view="lyrics"]) .main {
     isolation: isolate;
     background: var(--side);
@@ -357,171 +318,196 @@
     border: solid var(--hairline);
     border-width: 1px 0 0 1px;
     border-top-left-radius: 14px;
-    background: var(--bg);
+    background: var(--panel);
   }
 
-  /* Sidebar: the pages (icon and label in text2, text1 and 600 on the current one, which
-     rests on `selected`), the library's chips and lists. */
+  /* Sidebar: the pages, the liked songs, the library's three tabs and their lists, Settings and
+     the account. Icons and tiles stand on one line, which is the rail's middle too, so folding
+     only takes the words. A row's ground lies 12 px in from its sides. */
   .sidebar {
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    /* Its colour runs to the window's top; its items start under the row. */
-    padding: calc(var(--top-h) + 4px) 8px calc(var(--bar-clear) + 8px);
+    padding: calc(var(--top-h) + 8px) 0 var(--bar-clear);
     background: var(--side);
+    color: var(--text2);
     overflow: hidden;
+    white-space: nowrap;
   }
   .side-nav {
     display: grid;
-    gap: 2px;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .side-item {
+  :is(.side-item, .side-list li) {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
     width: 100%;
     height: 40px;
-    padding: 0 12px;
+    padding-left: 22px;
+    font-weight: 600;
+  }
+  .side-item::before {
+    content: "";
+    position: absolute;
+    inset: 2px 12px;
     border-radius: 10px;
-    color: var(--text2);
-    font-size: 14px;
     transition: background-color var(--t-hover) ease;
   }
-  .side-item svg {
-    width: 20px;
-    height: 20px;
-    flex: none;
+  .side-item > * {
+    position: relative;
   }
-  button.side-item:hover {
+  .side-item > svg {
+    flex: none;
+    margin-right: 5px;
+    transition: translate var(--t-panel) var(--ease-drawer);
+  }
+  button.side-item:hover::before {
     background: var(--hover);
   }
-  button.side-item:active {
+  button.side-item:active::before {
     background: var(--pressed);
   }
   .side-item[aria-current="page"] {
-    position: relative;
-    background: var(--selected);
     color: var(--text);
-    font-weight: 600;
   }
   .side-item[aria-current="page"]::before {
-    content: "";
-    position: absolute;
-    left: 4px;
-    height: 16px;
-    border-radius: 1.5px;
-    /* A border keeps the mark visible in forced colours. */
-    border-left: 3px solid currentColor;
-  }
-  .side-item.muted {
-    color: var(--text2);
+    background: var(--tone);
   }
   .side-rule {
     display: block;
     height: 1px; /* taste-skill-ignore: the app's own UI */
-    margin: 8px 14px;
+    margin: 8px 22px 6px;
     background: var(--hairline);
   }
-  .chips {
-    display: flex;
-    gap: 6px;
-    padding: 8px 8px 6px;
+  :is(.tile, .side-list img) {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin-right: 10px;
+    border-radius: 3px;
   }
-  .chip {
-    padding: 5px 12px;
-    border-radius: 999px;
-    box-shadow: inset 0 0 0 1px var(--hairline); /* taste-skill-ignore: the app's own UI */
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text2);
-    transition:
-      background-color var(--t-hover) ease,
-      transform var(--t-release) var(--spring-release);
-  }
-  .chip:hover {
-    background: var(--hover);
-  }
-  .chip:active {
-    transform: scale(var(--press-scale));
-    transition:
-      background-color var(--t-hover) ease,
-      transform var(--t-press) var(--ease-out);
-  }
-  /* The shown one is the solid pill (sidebar.slint SideChips). */
-  .chip[aria-selected="true"] {
-    background: var(--solid);
-    box-shadow: none; /* taste-skill-ignore: the app's own UI */
-    color: var(--on-solid);
-  }
-  .chip[aria-selected="true"]:hover {
-    background: var(--solid-hover);
-  }
-  .side-list {
+  .tile {
     display: grid;
-    gap: 2px;
-    animation: fade-in var(--t-page) var(--ease-out);
+    place-items: center;
+    background: var(--tone);
+    color: var(--text);
   }
-  .side-list li {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 40px;
-    padding: 0 10px;
-    color: var(--text2);
+  .sc-liked {
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #ff3b55, #8f0f28); /* taste-skill-ignore: the app's Liked songs tile */
+    color: #fff;
   }
-  .side-list img {
-    width: 32px;
-    height: 32px;
-    border-radius: 4px;
+  .sc-liked svg {
+    fill: currentColor;
   }
   .side-list img.round {
     border-radius: 50%;
   }
+  .chips {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex: none;
+    height: 40px;
+    margin: 6px 20px 3px 22px;
+  }
+  .chip {
+    height: 100%;
+    font-size: 12px;
+    font-weight: 600;
+    transition: color var(--t-hover) ease;
+  }
+  .sort {
+    margin-left: auto;
+  }
+  /* Tabs, here, over Up next and on a page: the shown one in the first ink over a short line. */
+  :is(.chip, .tab) span,
+  .page-tabs span:first-child {
+    position: relative;
+  }
+  :is(.chip, .tab) span::after,
+  .page-tabs span:first-child::after {
+    content: "";
+    position: absolute;
+    inset: auto -8px -8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--text);
+    transform: scaleX(0);
+    transition: transform 200ms var(--ease-out);
+  }
+  .chip span::after {
+    inset-inline: -4px;
+  }
+  :is(.chip, .tab)[aria-selected="true"] span::after,
+  .page-tabs span:first-child::after {
+    transform: none;
+  }
+  :is(.chip, .tab):is(:hover, [aria-selected="true"]) {
+    color: var(--text);
+  }
+  .side-list {
+    display: grid;
+    animation: fade-in var(--t-page) var(--ease-out);
+  }
   .side-foot {
-    margin-top: auto;
+    position: absolute;
+    inset: auto 0 var(--bar-clear);
+    padding-bottom: 8px;
+    background: var(--side);
   }
   .account {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 4px 6px;
-    font-weight: 700;
+    height: 48px;
+    padding: 0 20px 0 18px;
+    line-height: 18px;
   }
-  .avatar {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
+  .account img {
+    flex: none;
+    margin-right: 5px;
     border-radius: 50%;
-    background: color-mix(in srgb, #e0e0e0 calc(var(--light) * 100%), #3a3a3a);
-    font-size: 13px;
+    transition: translate var(--t-panel) var(--ease-drawer);
+  }
+  .account span {
+    display: grid;
+    flex: 1;
+  }
+  .account b {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .account small {
+    font-size: 12px;
   }
 
-  /* The search field, in the title bar's row at the page's edge: 36 px, 600 px at most, its
-     end 48 px clear of the window buttons. */
+  /* The search field, in the top row at the page's edge: 460 px at most, its end 48 px clear of
+     the window buttons (or in the page beside Up next). */
   .topbar {
     display: flex;
     align-items: center;
     height: var(--top-h);
-    padding: 0 40px;
+    padding: 0 186px 0 176px;
+  }
+  &[data-queue-open="true"] .topbar {
+    padding-right: 28px;
   }
   .field {
     display: flex;
     align-items: center;
-    gap: 12px;
-    width: min(600px, 100% - 186px);
+    width: min(460px, 100%);
     height: 36px;
-    padding: 0 8px 0 16px;
-    border-radius: 999px;
-    background: var(--g-search);
+    padding: 0 12px 0 27px;
+    border-radius: 10px;
+    --field: color-mix(in srgb, #ffffff calc(var(--light) * 100%), #222223);
+    background: var(--field);
     box-shadow: inset 0 0 0 1px var(--g-edge); /* taste-skill-ignore: the app's own UI */
     color: var(--text3);
-    transition:
-      box-shadow var(--t-hover) ease,
-      background-color var(--t-hover) ease;
+    transition: box-shadow var(--t-hover) ease;
   }
   .field:hover {
-    background: color-mix(in srgb, #f7f7f9de calc(var(--light) * 100%), #28282cd6);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, #00000038 calc(var(--light) * 100%), #ffffff40); /* taste-skill-ignore: the app's own UI */
   }
   .field:focus-within {
@@ -529,11 +515,14 @@
   }
   .field svg {
     flex: none;
+    width: 18px;
+    margin-right: 26px;
   }
   .field input {
     flex: 1;
     min-width: 0;
     height: 100%;
+    padding: 0;
     border: 0;
     background: none;
     color: var(--text);
@@ -551,14 +540,15 @@
   }
   .keys {
     display: flex;
-    gap: 4px;
+    gap: 5px;
   }
   .keys kbd {
-    padding: 1px 6px;
-    border-radius: 4px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, #efefef calc(var(--light) * 100%), #393939);
     box-shadow: inset 0 0 0 1px var(--hairline); /* taste-skill-ignore: the app's own UI */
-    font: 11px/18px var(--font-ui);
-    color: var(--text3);
+    font: 600 12px/22px var(--font-ui);
+    color: var(--text2);
   }
 
   /* Pages */
@@ -568,19 +558,55 @@
     overflow: hidden;
   }
   .page-title {
-    margin-bottom: 24px;
+    margin-bottom: 14px;
     font-family: var(--font);
-    font-size: 40px;
+    font-size: 28px;
     font-weight: 700;
   }
   .page-h {
-    margin-bottom: 16px;
+    margin-bottom: 14px;
     font-family: var(--font);
-    font-size: 24px;
+    font-size: 18px;
     font-weight: 700;
+    line-height: 24px;
+  }
+  .page-h small {
+    margin-left: 10px;
+    color: var(--text2);
+    font: 600 13px var(--font-ui);
+    letter-spacing: 0;
   }
   .page-h:not(:first-child, .page-title + .page-h) {
-    margin-top: 36px;
+    margin-top: 28px;
+  }
+  /* A page's tabs and its filters, only drawn. */
+  :is(.page-tabs, .page-pills) {
+    display: flex;
+    gap: 32px;
+    margin-bottom: 30px;
+    overflow: clip;
+    overflow-clip-margin: 10px;
+    color: var(--text2);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .page-tabs span:first-child {
+    color: var(--text);
+  }
+  .page .page-tabs + * {
+    margin-top: 0;
+  }
+  .page-pills {
+    gap: 6px;
+  }
+  .page-pills span {
+    padding: 7px 14px;
+    border-radius: 18px;
+    background: var(--card-bg);
+  }
+  .page-pills span:first-child {
+    background: var(--solid);
+    color: var(--on-solid);
   }
   .page > * {
     animation: page-in var(--t-page) var(--ease-out) both;
@@ -592,25 +618,12 @@
   }
   .songs {
     display: grid;
-    max-width: 720px;
-  }
-  .moods {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-  .mood {
-    padding: 10px 18px;
-    border-radius: 10px;
-    background: var(--card-bg);
-    font-weight: 600;
   }
 
-  /* Home's first row (home.slint HomeTop): from an 800 px page the card takes 52 % of the row
-     (536 to 960 px) and the Shortcuts the rest, 24 px apart, both 224 px high; under that the
-     Shortcuts go under the card, which takes the page's width. The page is the `home`
-     container: its width less its padding, the row's. */
-  .home {
+  /* Home's first row: from a 1056 px page the card and the Shortcuts side by side, 24 px apart
+     and equally high; under that the Shortcuts go under the card, with their name. Every page is
+     a `home` container. */
+  .page {
     container: home / inline-size;
   }
   .home-top {
@@ -618,53 +631,29 @@
     gap: 24px;
   }
 
-  /* Home's Now playing card (pages/home/hero.slint Band): 224 px high, 16 px corners, the art
-     edge to edge at its left end. Its ground is Now playing's field (fields.css) with the
-     field's middle under the card's (the slice of its bands from 37 % to 63 % down the page),
-     and over it, from the art's edge, the card's own colour settles in: the field's mean held
-     to a floor (--f?-band, BandInk.floored) at 40 % on the art's edge, 74 % 106 px on, 94 % at
-     296 px and whole at 476 px, so the art's light spills from its edge and the text sits on
-     the floored colour. Text white (dark) or the field's first ink (light), the second level
-     at 75 % or 70 %. The covers' 1 px edge round it and along the art. */
+  /* Home's card: the art edge to edge at its left end, then the song's own colour from the art
+     to the card's end. Its height, the art's too, goes by the window's. */
   .band {
-    --art: 224px;
-    --w-top: color-mix(in srgb, color-mix(in srgb, var(--fl-mid) 67%, var(--fl-top)) calc(var(--light) * 100%), color-mix(in srgb, var(--fd-mid) 67%, var(--fd-top)));
-    --w-mid: color-mix(in srgb, var(--fl-mid) calc(var(--light) * 100%), var(--fd-mid));
-    --w-low: color-mix(in srgb, color-mix(in srgb, var(--fl-mid) 82%, var(--fl-low)) calc(var(--light) * 100%), color-mix(in srgb, var(--fd-mid) 82%, var(--fd-low)));
-    --w-band: color-mix(in srgb, var(--fl-band) calc(var(--light) * 100%), var(--fd-band));
+    --art: 264px;
+    --w-band: color-mix(in srgb, var(--fl-lead) calc(var(--light) * 100%), var(--fd-lead));
+    --w-low: color-mix(in srgb, var(--fl-tail) calc(var(--light) * 100%), var(--fd-tail));
     --b-text: color-mix(in srgb, var(--fl-ink1) calc(var(--light) * 100%), #ffffff);
     --b-text2: color-mix(in srgb, #000000b3 calc(var(--light) * 100%), #ffffffbf);
     --b-edge: color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff14);
-    --b-row: color-mix(in srgb, #0000000d calc(var(--light) * 100%), #ffffff14);
-    --b-round: color-mix(in srgb, #00000012 calc(var(--light) * 100%), #ffffff26);
-    --b-round-hover: color-mix(in srgb, #00000021 calc(var(--light) * 100%), #ffffff40);
-    --b-round-pressed: color-mix(in srgb, #0000002e calc(var(--light) * 100%), #ffffff4d);
-    --b-tonal: color-mix(in srgb, #00000017 calc(var(--light) * 100%), #ffffff2e);
-    --b-tonal-hover: color-mix(in srgb, #00000026 calc(var(--light) * 100%), #ffffff40);
+    --b-round: color-mix(in srgb, #00000014 calc(var(--light) * 100%), #ffffff26);
     container: band / inline-size;
     position: relative;
-    display: grid;
-    grid-template-columns: var(--art) minmax(0, 1fr);
-    column-gap: 28px;
+    display: flex;
+    gap: 28px;
     height: var(--art);
+    padding-right: 28px;
     border-radius: 16px;
     overflow: clip;
-    /* taste-skill-ignore: the app's cover field */
-    background:
-      linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--w-band) 40%, transparent) var(--art),
-        color-mix(in srgb, var(--w-band) 74%, transparent) calc(var(--art) + 106px),
-        color-mix(in srgb, var(--w-band) 94%, transparent) calc(var(--art) + 296px),
-        var(--w-band) calc(var(--art) + 476px)
-      ),
-      linear-gradient(var(--w-top), var(--w-mid) 69%, var(--w-low));
+    background: linear-gradient(90deg, var(--w-band) var(--art), var(--w-low)); /* taste-skill-ignore: the app's cover field */
     color: var(--b-text);
     transition:
-      --w-top var(--t-colour) ease,
-      --w-mid var(--t-colour) ease,
-      --w-low var(--t-colour) ease,
-      --w-band var(--t-colour) ease;
+      --w-band var(--t-colour) ease,
+      --w-low var(--t-colour) ease;
   }
   .band::after {
     content: "";
@@ -675,7 +664,7 @@
     pointer-events: none;
   }
   .band-art {
-    position: relative;
+    flex: none;
     width: var(--art);
     height: var(--art);
     border-right: 1px solid var(--b-edge);
@@ -684,106 +673,70 @@
     width: 100%;
     height: 100%;
   }
-  /* The title, the artists, one line and the actions, 18 px from the card's top and foot. */
+  /* Where it plays from, the title, the artist with the album and year, how much is left, and
+     the actions at the foot, 18 px from the card's top and foot. */
   .band-text {
     display: flex;
     flex-direction: column;
+    flex: 1 1 0;
     min-width: 0;
-    margin-right: 24px;
     padding: 18px 0;
+    font-size: 13px;
+    line-height: 20px;
   }
-  /* 40 px on one line; where that doesn't hold it, 32 px on up to two (replica.ts measures). */
-  .band-title {
+  :is(.band-from, .band-left, .band-meta) {
     overflow: hidden;
-    font-family: var(--font);
-    font-size: 40px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 48px;
+    color: var(--b-text2);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .band-title[data-fit="m"] {
+  /* (Two buttons of words: 24 px to press, in the room of their line.) */
+  .band-from,
+  .band-next button:not(.row) {
+    margin-block: -2px;
+    padding-block: 2px;
+  }
+  .band-from {
+    align-self: start;
+    max-width: 100%;
+  }
+  .band-from:hover {
+    color: var(--b-text);
+  }
+  .band-title {
     display: -webkit-box;
-    font-size: 32px;
-    line-height: 36px;
-    white-space: normal;
+    flex: none;
+    margin: 2px 0 4px;
+    overflow: hidden;
+    font-family: var(--font);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    line-height: 1.25;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  .band-meta {
-    margin-top: 4px;
-    overflow: hidden;
-    color: var(--b-text2);
-    font-size: 16px;
-    line-height: 22px;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .band-title[data-fit="m"] + .band-meta {
-    margin-top: 0;
+  .band-meta i {
+    display: inline-block;
+    width: 20px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: color-mix(in srgb, #ffffffb3 calc(var(--light) * 100%), #0000004d);
+    color: var(--b-text);
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 600;
+    text-align: center;
   }
   .band-meta b {
     color: var(--b-text);
     font-weight: 600;
   }
-  /* The line: "Next" or "From" in the second level, then a 22 px cover or the source's glyph,
-     the name and a chevron at the end; hovered, a faint fill. */
-  .band-line {
-    display: none;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    height: 28px;
-    margin: auto -8px 8px;
-    padding: 0 8px;
-    border-radius: 8px;
-    font-weight: 600;
-    transition: background-color var(--t-hover) ease;
+  [data-band-album]:not(:empty)::before {
+    content: " · ";
   }
-  .band-line:hover {
-    background: var(--b-row);
-  }
-  .band-line .bl-lead {
-    flex: none;
-    color: var(--b-text2);
-  }
-  .band-line img {
-    flex: none;
-    width: 22px;
-    height: 22px;
-    border-radius: 3px;
-  }
-  .band-line svg {
-    flex: none;
-  }
-  .band-line > svg:last-child {
-    width: 14px;
-    height: 14px;
-    margin-left: auto;
-  }
-  .bl-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .bl-name span {
-    color: var(--b-text2);
-    font-weight: 400;
-  }
-  .line-next:not([hidden]) {
-    display: flex;
-  }
-  &[data-queue-open="true"] .line-next {
-    display: none;
-  }
-  &[data-queue-open="true"][data-playing="false"] .line-from {
-    display: flex;
-  }
-  /* The actions at the foot: Resume while paused (or, playing in a card with the room, where
-     the song plays from), then the four round ones, as many as fit (the row is clipped to one
-     line, with room round it for the focus rings). */
+  /* Resume or Pause, the radio and the menu, as many as fit (the row is clipped to one line,
+     with room round it for the focus rings). */
   .band-row {
     display: flex;
     flex-wrap: wrap;
@@ -793,38 +746,15 @@
     margin: auto -6px -6px;
     padding: 6px;
     overflow: hidden;
-  }
-  .band-line ~ .band-row {
-    margin-top: 0;
+    font-size: 14px;
   }
   .band .pill {
     flex: none;
-    padding: 0 20px 0 14px;
+    padding: 0 20px 0 16px;
   }
   .band .pill.solid {
     background: color-mix(in srgb, #0f0f0f calc(var(--light) * 100%), #ffffff);
     color: color-mix(in srgb, #ffffff calc(var(--light) * 100%), #0f0f0f);
-  }
-  &[data-playing="true"] .band-resume {
-    display: none;
-  }
-  .band-row .band-source {
-    display: none;
-    max-width: 300px;
-    padding-right: 14px;
-    background: var(--b-tonal);
-  }
-  .band-source:hover {
-    background: var(--b-tonal-hover);
-  }
-  .band-source span {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .band-source svg {
-    flex: none;
   }
   .band-round {
     display: grid;
@@ -834,67 +764,90 @@
     height: 40px;
     border-radius: 50%;
     background: var(--b-round);
-    transition:
-      background-color var(--t-hover) ease,
-      transform var(--t-release) var(--spring-release);
-  }
-  .band-round:hover {
-    background: var(--b-round-hover);
-  }
-  .band-round:active {
-    background: var(--b-round-pressed);
-    transform: scale(var(--press-scale));
-    transition:
-      background-color var(--t-hover) ease,
-      transform var(--t-press) var(--ease-out);
-  }
-  .band-round[aria-disabled="true"] {
     cursor: default;
   }
-  .band-round.like[aria-pressed="true"] svg {
-    fill: currentColor;
+  /* The three songs after it, while Up next is closed and the card has the room. */
+  .band-next {
+    display: none;
+    flex: none;
+    width: 31.4cqw;
+    padding-top: 28px;
+    font-size: 13px;
   }
-  /* Room for the source pill beside the four actions (its label 80 px at least); without
-     it, where the song plays from is the line, with Up next open. */
-  @container band (width >= 624px) {
-    &[data-playing="true"] .band-source {
-      display: inline-flex;
+  .band-next p {
+    display: flex;
+    justify-content: space-between;
+    line-height: 20px;
+  }
+  .band-next p span {
+    color: var(--b-text2);
+    font-weight: 600;
+  }
+  .band-next button:not(.row) {
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .band-next .row {
+    --text2: var(--b-text2);
+    --text3: var(--b-text2);
+    height: 60px;
+    margin-inline: -8px;
+    padding-right: 8px;
+    width: calc(100% + 16px);
+  }
+  .band-next :is(.row-cover, img) {
+    width: 40px;
+    height: 40px;
+  }
+  @container band (width >= 660px) {
+    .band-next {
+      display: block;
+    }
+    /* Beside them the song has a narrow column: a smaller title, the album under the artist,
+       and Resume down to its icon. */
+    &:not([data-queue-open="true"]) .band-text:has(+ .band-next:not([hidden])) {
+      & .band-title {
+        font-size: 23px;
+        line-height: 28px;
+      }
+      & [data-band-album] {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        &::before {
+          content: none;
+        }
+      }
+      & .pill {
+        justify-content: start;
+        gap: 20px;
+        width: 40px;
+        padding: 0 11px;
+        overflow: hidden;
+        & svg {
+          flex: none;
+        }
+      }
     }
   }
-  @container band (width < 624px) {
-    &[data-queue-open="true"] .line-from {
-      display: flex;
-    }
+  &[data-queue-open="true"] .band-next {
+    display: none;
   }
-  /* A compact card (under 588 px) ends its text 20 px in. */
-  @container band (width < 588px) {
-    .band-text {
-      margin-right: 20px;
+  @container band (width >= 700px) {
+    &[data-queue-open="true"] .band-title {
+      font-size: 32px;
     }
   }
 
-  /* Home's Shortcuts (home.slint ShortcutGrid): tiles on the card colour, the cover's square
-     at the left (Liked songs its red tile and heart), the title and its line. Beside the card
-     they fill its height in the fewest rows that hold them; this list of ten takes four rows
-     of 50 px tiles, the title alone, in columns of 184 px or more. Under an 800 px page they go
-     under the card as 64 px tiles in columns of 240 px or more, two rows at most. What doesn't
-     fit is behind the last tile, "N more" (its count, pile and names are the ones for the tiles
-     shown). */
+  /* Home's Shortcuts: the cover, the title and its line, with no ground of their own. Under the
+     card they have their name, and go by the page's width: two, three or four in a row. */
   .shortcuts {
-    --sc-cols: 1;
-    --sc-tile: 64px;
-    /* "N more"'s pile: its covers and their steps. */
-    --sc-pc: 36px;
-    --sc-ps: 8px;
+    --sc: 48px;
     display: grid;
-    grid-template-columns: repeat(var(--sc-cols), minmax(0, 1fr));
-    grid-auto-rows: var(--sc-tile);
-    gap: 12px;
-    align-content: start;
-  }
-  .shortcuts > li:not(.sc-more-li):nth-child(n + 2),
-  .sc-v > :not([data-shown="1"]) {
-    display: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: var(--sc);
+    gap: 12px 24px;
   }
   .sc-tile {
     display: flex;
@@ -902,164 +855,68 @@
     gap: 12px;
     width: 100%;
     height: 100%;
-    border-radius: 8px;
-    --sc-ground: var(--card-bg);
-    background: var(--sc-ground);
-    overflow: hidden;
+    border-radius: 10px;
     transition: background-color var(--t-hover) ease;
   }
   .sc-tile:hover {
-    --sc-ground: color-mix(in srgb, var(--card-bg) 92%, var(--text));
+    background: var(--hover);
   }
   .sc-tile:active {
-    --sc-ground: color-mix(in srgb, var(--card-bg) 86%, var(--text));
-  }
-  .sc-tile[aria-disabled="true"] {
-    cursor: default;
+    background: var(--pressed);
   }
   .sc-art {
     flex: none;
-    width: var(--sc-tile);
-    height: var(--sc-tile);
-  }
-  .sc-liked {
-    display: grid;
-    place-items: center;
-    background: linear-gradient(135deg, #ff3b55, #b5122f); /* taste-skill-ignore: the app's Liked songs tile */
-    color: #fff;
-  }
-  .sc-liked svg {
-    fill: currentColor;
-  }
-  /* "N more" (home.slint ShortcutMoreTile): the first three hidden covers as a pile, the
-     first in front at the bottom left, each ringed in the tile's ground; hovered, it fans out.
-     Then the count, the names and a chevron at the tile's end. */
-  .sc-pile {
-    --m: calc((var(--sc-tile) - var(--sc-pc)) / 2 - var(--sc-ps));
-    --f: 0px;
-    position: relative;
-  }
-  .sc-more:hover .sc-pile {
-    --f: 2px;
-  }
-  .sc-pile img {
-    position: absolute;
-    left: var(--m);
-    top: var(--m);
-    width: var(--sc-pc);
-    height: var(--sc-pc);
-    border-radius: 4px;
-    box-shadow: 0 0 0 2px var(--sc-ground);
-    transition: translate var(--t-hover) ease, box-shadow var(--t-hover) ease;
-  }
-  .sc-pile img:nth-child(1) {
-    z-index: 3;
-    top: calc(var(--m) + 2 * var(--sc-ps));
-    translate: calc(-1 * var(--f)) var(--f);
-  }
-  .sc-pile img:nth-child(2) {
-    z-index: 2;
-    left: calc(var(--m) + var(--sc-ps));
-    top: calc(var(--m) + var(--sc-ps));
-  }
-  .sc-pile img:nth-child(3) {
-    z-index: 1;
-    left: calc(var(--m) + 2 * var(--sc-ps));
-    translate: var(--f) calc(-1 * var(--f));
-  }
-  .sc-more .sc-text {
-    flex: 1;
-    padding-right: 0;
-  }
-  .sc-chev {
-    flex: none;
-    margin: 0 16px 0 -4px;
-    color: var(--text2);
+    width: var(--sc);
+    height: var(--sc);
+    border-radius: 10px;
   }
   .sc-text {
     display: grid;
     min-width: 0;
-    padding-right: 14px;
   }
   .sc-text :is(.t, .a) {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  @container home (width >= 492px) {
+  .sc-pin {
+    display: none;
+    grid-column: span 2;
+    align-items: center;
+    gap: 18px;
+    padding: 0 16px;
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px var(--hairline); /* taste-skill-ignore: the app's own UI */
+  }
+  .sc-pin svg {
+    flex: none;
+    color: var(--text2);
+  }
+  @container home (width >= 560px) {
     .shortcuts {
-      --sc-cols: 2;
-    }
-    .shortcuts > li:not(.sc-more-li):nth-child(-n + 3) {
-      display: block;
-    }
-    .sc-v > [data-shown="1"] {
-      display: none;
-    }
-    .sc-v > [data-shown="3"] {
-      display: inline;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
-  @container home (width >= 744px) {
-    .shortcuts {
-      --sc-cols: 3;
-    }
-    .shortcuts > li:not(.sc-more-li):nth-child(-n + 5) {
-      display: block;
-    }
-    .sc-v > [data-shown="3"] {
-      display: none;
-    }
-    .sc-v > [data-shown="5"] {
-      display: inline;
-    }
-  }
-  /* The row. Beside a 536 px card one column of tiles (three and "7 more") until the page is
-     936 px, then two (seven and "3 more"); the window is 1440 px at most, so no wider steps. */
   @container home (width >= 800px) {
+    .shortcuts {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .sc-pin {
+      display: flex;
+    }
+  }
+  @container home (width >= 1056px) {
     .home-top {
-      grid-template-columns: clamp(536px, 52%, 960px) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1.79fr) minmax(0, 1fr);
+    }
+    .sc > h3 {
+      display: none;
     }
     .shortcuts {
-      --sc-cols: 1;
-      --sc-tile: 50px;
-      --sc-pc: 28px;
-      --sc-ps: 6px;
-      gap: 8px;
+      --sc: 54px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px 20px;
     }
-    .shortcuts .a {
-      display: none;
-    }
-    .shortcuts > li:not(.sc-more-li):nth-child(-n + 3) {
-      display: block;
-    }
-    .shortcuts > li:not(.sc-more-li):nth-child(n + 4) {
-      display: none;
-    }
-    .sc-v > [data-shown] {
-      display: none;
-    }
-    .sc-v > [data-shown="3"] {
-      display: inline;
-    }
-  }
-  @container home (width >= 936px) {
-    .shortcuts {
-      --sc-cols: 2;
-    }
-    .shortcuts > li:not(.sc-more-li):nth-child(-n + 7) {
-      display: block;
-    }
-    .sc-v > [data-shown="3"] {
-      display: none;
-    }
-    .sc-v > [data-shown="7"] {
-      display: inline;
-    }
-  }
-
-  &[data-queue-open="true"] .cards {
-    grid-template-columns: repeat(4, 1fr);
   }
 
   /* Pill: solid (white on dark, black on light) or tonal; a press gives and springs back. */
@@ -1108,7 +965,7 @@
     display: none;
   }
   &[data-playing="true"] .pill .i-pause {
-    display: block;
+    display: revert;
   }
   .row-text,
   .bar-text {
@@ -1128,18 +985,22 @@
     font-size: 12px;
   }
 
-  /* Cards: the cover darkens a little on hover, a round play button rises in on it. */
+  /* Cards: whole covers, 20 px apart, as many as the row holds; the cover darkens a little on
+     hover, a round play button rises in on it. */
   .cards {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(min(152px, 50% - 10px), 1fr));
     gap: 20px;
   }
-  /* Library's grid at the app's Card size, Standard (content/grid.slint CardGrid): as many
-     176 px columns as the page holds, 20 px apart, two at least, the cards sharing what's
-     left (five in the 1440 px window, four beside Up next). */
-  .library .cards {
-    grid-template-columns: repeat(auto-fill, minmax(min(176px, 50% - 10px), 1fr));
-    gap: 20px;
+  .explore .cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(180px, 50% - 10px), 1fr));
+  }
+  .lib {
+    display: grid;
+    gap: 28px 40px;
+  }
+  .lib > :last-child {
+    order: -1;
   }
   .card {
     display: grid;
@@ -1206,40 +1067,36 @@
   }
 
   /* Search results */
-  .search .row {
-    max-width: 720px;
-  }
   .empty {
     color: var(--text2);
     font-size: 16px;
   }
   .library .empty {
-    margin-bottom: 8px;
     font-size: 14px;
   }
 
   /* ---------- Now playing ---------- */
-  /* The page sits on the cover's field (follow/backdrop.rs): its colours as soft bands down
-     the whole page, at its top, 55 % down and its foot, the same in the cover view and the
-     lyrics view, so the Lyrics toggle changes no ground: only the cover glides and the lines
-     fade in (t-lyrics). It runs under the stage and round the floating Up next card, and
-     fades in from the window's ground as the page enters. */
+  /* The page sits on the cover's light: strongest behind the album and the first words, falling
+     off to the corners and to the bar, the same in the cover view and the lyrics view, so the
+     Lyrics toggle changes no ground: only the cover glides and the lines fade in (t-lyrics). It
+     runs under the stage and round the floating Up next card, and fades in as the page enters. */
   .stage {
-    /* now_playing.slint sleeve(): keep a fifth of the stage until the lines have 576 px,
-       then grow to 32%, at most 440 px. Reserve two title lines, artist and album above
+    /* Keep a fifth of the stage until the lines have 576 px, then grow to 32 % (a quarter
+       with Up next closed), at most 440 px. Reserve two title lines, artist and album above
        the bar even for shorter credits, so changing songs never moves the sleeve. */
     --np-pad: 40px;
     --side: 64px;
     --cover-cap: 440px;
-    --fl-caption: calc(24px + 2 * 33px + 4px + 24px + 20px);
+    --fl-caption: calc(20px + 2 * 30px + 24px + 20px + 58px);
     --fl-room: calc(100cqh - var(--bar-clear) - 56px - 2 * 24px - var(--fl-caption));
     --fl-available: max(20cqw, 100cqw - 2 * var(--np-pad) - 64px - 576px);
-    --fl-cover: max(160px, min(var(--fl-room), 440px, 32cqw, var(--fl-available)));
-    --fl-lw: min(100cqw - 2 * var(--np-pad) - var(--fl-cover) - 64px, 720px);
+    --fl-cover: max(160px, min(var(--fl-room), 440px, var(--fl-part, 32cqw), var(--fl-available)));
     /* On a maximised window, centre on the window as the 400 px panel fits into
-       the margin (fl-push). The art, gap and lyrics together span at most 1224 px. */
-    --fl-extra: clamp(0px, 100cqw - 1224px - 400px, 400px);
-    --fl-x: max(var(--np-pad), (100cqw + var(--fl-extra) - var(--fl-cover) - 64px - var(--fl-lw)) / 2);
+       the margin. The art, gap and lyrics together span at most 1080 px. */
+    --fl-extra: clamp(0px, 100cqw - 1080px - 400px, 400px);
+    /* (Centred as the app does it: by a usual line's 512 px, the longest reaching further.) */
+    --fl-x: max(var(--np-pad), (100cqw + var(--fl-extra) - var(--fl-cover) - 64px - 512px) / 2);
+    --fl-lw: min(100cqw - var(--fl-extra) - var(--np-pad) - var(--fl-x) - var(--fl-cover) - 64px, 576px);
     container: stage / size;
     position: relative;
     height: 100%;
@@ -1253,7 +1110,10 @@
     position: absolute;
     inset: 0;
     display: none;
-    background: linear-gradient(var(--w-top), var(--w-mid) 55%, var(--w-low)); /* taste-skill-ignore: the app's cover field */
+    /* taste-skill-ignore: the app's cover light */
+    background:
+      radial-gradient(72% 80% at 42% 45%, var(--w-mid), color-mix(in srgb, var(--w-mid) 72%, transparent) 32%, color-mix(in srgb, var(--w-mid) 24%, transparent) 68%, transparent),
+      linear-gradient(var(--w-top), var(--w-low));
     transition:
       --w-top var(--t-colour) ease,
       --w-mid var(--t-colour) ease,
@@ -1263,106 +1123,38 @@
   &:is([data-view="now"], [data-view="lyrics"]) .stage-wash {
     display: block;
   }
-  /* The header row is the title bar's (36 px controls, 6 px down): Back at its start,
-     "Playing from" centred in the stage, the lyrics' buttons and the Lyrics pill ending 16 px
-     before the Up next card (or 12 px before the window buttons without it). */
+  /* The page's own two buttons: the way back (down, where the page came from) and the Lyrics
+     pill beside it; on, the pill is solid (white on dark, black on light) with the page's
+     colour for its ink. */
   .back {
     position: absolute;
     z-index: 2;
-    top: 6px;
-    left: 12px;
+    top: 8px;
+    left: 14px;
     width: 36px;
     height: 36px;
     color: currentColor;
   }
-  :is(.back, .np-source):hover {
+  .back:hover {
     background: var(--f-hover);
   }
-  .lyr-act:hover {
-    background: var(--g-pill-hover);
-  }
-  :is(.back, .np-source):active {
+  .back:active {
     background: var(--f-pressed);
   }
-  /* "Playing from" and the list's name (now_playing.slint, SourceButton): the label in
-     t-meta in the second ink, the name in 600 with a chevron. On a scaled window its target
-     can use the full title bar height without moving the label. Centred, it keeps
-     to the room the pill and the lyrics' buttons leave it on each side (the app's
-     tools-room), the name eliding; where that's under 96 px it goes (below, by the window's
-     width: the bar's Up next says where the songs come from). */
-  .np-source {
-    max-width: calc(100cqw - 2 * (var(--head-end) + var(--pill-w, 108px) + 12px + var(--acts-w, 0px)));
-    position: absolute;
-    z-index: 2;
-    top: 24px;
-    left: 50%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    align-content: center;
-    height: clamp(36px, var(--tgt, 36px), 48px);
-    padding: 0 12px;
-    border-radius: 10px;
-    translate: -50% -50%;
-    transition:
-      background-color var(--t-hover) ease,
-      scale var(--t-release) var(--spring-release);
-  }
-  .np-source:active {
-    scale: var(--press-scale);
-    transition:
-      background-color var(--t-hover) ease,
-      scale var(--t-press) var(--ease-out);
-  }
-  .src-l {
-    color: var(--ink2);
-    font-size: 12px;
-    line-height: 15px;
-  }
-  .src-t {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    max-width: 100%;
-    font-weight: 600;
-    line-height: 18px;
-    white-space: nowrap;
-  }
-  .src-n {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .src-t svg {
-    flex: none;
-    color: var(--ink2);
-  }
-  &[data-view="lyrics"][data-has-lyrics="true"][data-lyrics-on="true"] .stage {
-    --acts-w: 136px;
-  }
-  /* The pill's end, and with it the lyrics' buttons' (--head-end from the stage's right). */
-  .stage {
-    --head-end: 16px;
-  }
-  &[data-side-open="false"] .stage {
-    --head-end: 150px;
-  }
-  /* The Lyrics pill: a glass pill in the cover view (glass-pill, its 1 px edge); on, solid
-     (white on dark, black on light) with the field's colour for its ink. */
   .lyrics-pill {
     position: absolute;
     z-index: 2;
-    top: 6px;
-    right: var(--head-end);
+    top: 8px;
+    left: 58px;
     display: inline-flex;
     align-items: center;
     gap: 8px;
     height: 36px;
-    padding: 0 18px 0 14px;
+    padding: 0 16px;
     border-radius: 999px;
-    background: var(--g-pill);
-    box-shadow: inset 0 0 0 1px var(--g-pill-edge); /* taste-skill-ignore: the app's own glass pill */
+    background: var(--tonal);
     color: var(--ink1);
+    font-size: 13px;
     font-weight: 600;
     transition:
       background-color var(--t-hover) ease,
@@ -1370,10 +1162,9 @@
       transform var(--t-release) var(--spring-release);
   }
   .lyrics-pill:hover {
-    background: var(--g-pill-hover);
+    background: var(--f-pressed);
   }
   .lyrics-pill:active {
-    background: var(--g-pill-pressed);
     transform: scale(var(--press-scale));
     transition:
       background-color var(--t-hover) ease,
@@ -1381,17 +1172,13 @@
   }
   &[data-has-lyrics="true"] .lyrics-pill[aria-pressed="true"] {
     background: var(--solid);
-    box-shadow: none;
     color: var(--f-ground);
   }
   &[data-has-lyrics="true"] .lyrics-pill[aria-pressed="true"]:hover {
     background: var(--solid-hover);
   }
-  &[data-has-lyrics="true"] .lyrics-pill[aria-pressed="true"]:active {
-    background: color-mix(in srgb, #474747 calc(var(--light) * 100%), #d4d4d4);
-  }
   /* No lyrics: the pill stays tonal and says so. (The app sets it in the second ink; on the
-     pill's tonal fill over a deep field that fell just under AA, so here it keeps the first.) */
+     pill's tonal fill over a deep ground that fell just under AA, so here it keeps the first.) */
   .pill-none,
   &[data-has-lyrics="false"] .pill-has {
     display: none;
@@ -1403,109 +1190,68 @@
   &[data-lyrics-on="false"] .lyr {
     display: none;
   }
-  /* Translate, Immersive mode and the ⋯, 8 px apart and 12 px left of the pill, while the
-     lyrics show. */
+  /* Translate, full screen and the menu: a capsule under the song's words. (In a narrow window,
+     below, two of them stand beside the pill.) */
   .lyr-acts {
-    position: absolute;
-    z-index: 2;
-    top: 6px;
-    right: calc(var(--head-end) + var(--pill-w, 108px) + 12px);
     display: flex;
-    gap: 8px;
-    opacity: 0;
-    visibility: hidden;
-    transition:
-      opacity calc(var(--t-lyrics) / 2) var(--ease-in-out),
-      visibility 0s linear calc(var(--t-lyrics) / 2);
-  }
-  &[data-view="lyrics"][data-has-lyrics="true"][data-lyrics-on="true"] .lyr-acts {
-    opacity: 1;
-    visibility: visible;
-    transition:
-      opacity calc(var(--t-lyrics) / 2) var(--ease-in-out) calc(var(--t-lyrics) / 2),
-      visibility 0s;
-  }
-  .lyr-act {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--g-pill);
-    box-shadow: inset 0 0 0 1px var(--g-pill-edge); /* taste-skill-ignore: the app's own glass pill */
+    align-items: center;
+    justify-content: space-evenly;
+    width: 140px;
+    height: 44px;
+    margin-top: 14px;
+    border-radius: 22px;
+    background: var(--tone);
     color: var(--ink1);
   }
-  .lyr-act svg[fill="currentColor"] {
-    scale: 0.8;
+  .head-acts {
+    display: none;
+    position: absolute;
+    top: 16px;
+    left: 136px;
+    gap: 24px;
+    padding-left: 12px;
+    border-left: 1px solid var(--f-pressed);
   }
 
-  /* The cover and its words: centred (the cover view), or in a column
-     beside the lines (the lyrics view). The switch glides them (replica.ts, FLIP). As
-     now_playing.slint lays out the 1040 x 754 stage beside the side panel: the cover at
-     nowplaying-cover (440 px), centred with its text in the room under the 56 px header,
-     the room for a two-line title kept. With the panel hidden the cover grows with the
-     stage, to 0.32 of its width between 440 and 560 px (cover-cap): 461 px of 1440. */
+  /* The cover and its words: centred (the cover view), or in a column beside the lines (the
+     lyrics view). The switch glides them (replica.ts, FLIP). In the cover view the cover is
+     440 px, 80 px down, or what the room leaves it. */
   .np {
     position: absolute;
     z-index: 1;
     left: 50%;
     top: 80px;
-    width: max(160px, min(var(--cover-cap), 100cqw - 2 * var(--side), 100cqh - 230px - var(--bar-clear)));
+    width: max(160px, min(var(--cover-cap), 100cqw - 2 * var(--side), 100cqh - 270px - var(--bar-clear)));
     transform: translateX(-50%);
   }
-  &[data-side-open="false"] .np {
-    top: 70px;
-  }
   &[data-side-open="false"] .stage {
-    --cover-cap: clamp(440px, 32cqw, 560px);
+    --fl-part: 24cqw;
     --fl-extra: 0px;
   }
   .np-cover {
     width: 100%;
     height: auto;
     aspect-ratio: 1;
-    border-radius: 20px;
+    border-radius: 14px;
     box-shadow: /* taste-skill-ignore: the app's own UI */
       0 0 0 1px color-mix(in srgb, #0000001a calc(var(--light) * 100%), #ffffff14),
-      0 16px 48px color-mix(in srgb, #00000033 calc(var(--light) * 100%), #00000099);
+      0 8px 28px color-mix(in srgb, #00000026 calc(var(--light) * 100%), #00000066);
   }
   .np-text {
-    margin-top: 16px;
+    margin-top: 20px;
   }
-  /* The title wraps to a second line and ends there; the buttons stay at the cover's right
-     edge, level with its first line. */
-  .np-row {
-    position: relative;
-    display: flex;
-    align-items: start;
-    gap: 12px;
-  }
+  /* The title wraps to a second line and ends there. */
   .np-title {
-    flex: 1;
-    min-width: 0;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
     font-family: var(--font);
-    font-size: 32px;
+    font-size: 23px;
     font-weight: 700;
     letter-spacing: -0.02em;
-    line-height: 1.2;
-  }
-  .np-actions {
-    display: flex;
-    align-items: center;
-    gap: 0;
-    margin-top: 1px;
-    transition: opacity var(--t-lyrics) var(--ease-in-out);
-  }
-  .np-actions .fp-tip {
-    right: 0;
-  }
-  .np-actions [aria-disabled="true"] {
-    cursor: default;
+    line-height: 30px;
   }
   /* The artists, then the album. Elide the album title before the year. */
   .np-artist,
@@ -1515,15 +1261,15 @@
     text-overflow: ellipsis;
   }
   .np-artist {
-    margin-top: 8px;
-    font-size: 16px;
+    margin-top: 2px;
+    font-size: 15px;
     font-weight: 600;
     line-height: 22px;
   }
   .np-album {
     display: flex;
     color: var(--ink2);
-    font-size: 14px;
+    font-size: 13px;
     line-height: 20px;
   }
   .np-album > :last-child {
@@ -1539,27 +1285,9 @@
     display: none;
   }
 
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-actions {
-    opacity: 0;
-    visibility: hidden;
-  }
-  /* The song's buttons on the field wear its inks, as now_playing.slint tints them: the
-     second ink, the first for a liked heart; its overlays under the pointer. */
-  .np-actions .fp-ib {
-    color: var(--ink2);
-  }
-  .np-actions .like[aria-pressed="true"] {
-    color: var(--ink1);
-  }
-  .np-actions .fp-ib:hover {
-    background: var(--f-hover);
-  }
-  .np-actions .fp-ib:active {
-    background: var(--f-pressed);
-  }
   /* Centre the sleeve with its caption in the room below the 56 px header. At the
      1040 px stage beside Up next this leaves a 320 px sleeve and 576 px of lyrics.
-     With the panel hidden at 1440 px, 440 px of art and 720 px of lines centre together. */
+     With the panel hidden at 1440 px, 346 px of art and 576 px of lines centre together. */
   &[data-view="lyrics"][data-has-lyrics="true"] .np {
     left: 0;
     top: 0;
@@ -1567,30 +1295,8 @@
     width: var(--fl-cover);
     transform: none;
   }
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-text {
-    margin-top: 24px;
-  }
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-title {
-    font-size: 24px;
-    line-height: 1.375;
-    white-space: normal;
-  }
-  /* The song's buttons fade out over the title's row; they no longer take its width. */
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-actions {
-    position: absolute;
-    top: 0;
-    right: 0;
-  }
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-artist {
-    margin-top: 4px;
-    line-height: 24px;
-  }
-  &[data-view="lyrics"][data-has-lyrics="true"] .np-cover {
-    border-radius: 16px;
-  }
-
-  /* The lines: one bold weight, so a line never re-wraps when it becomes current. Their
-     panel starts under the header row (now_playing.slint fl-top, 56 px) and is a size
+  /* The lines: one weight, so a line never re-wraps when it becomes current. Their
+     panel starts under the header row (56 px) and is a size
      container: the room under the last line is half its height (cqh). As the app's
      LyricsView: the hover tile extends s3 past the lines on either side. */
   .lyrics {
@@ -1622,28 +1328,26 @@
       opacity calc(var(--t-lyrics) / 2) var(--ease-in-out) calc(var(--t-lyrics) / 2),
       visibility 0s;
   }
-  /* As the app's SyncedLines: the first line's top 24 px down (s5)
-     and half the panel below the last (src/demo/follow.ts keeps to that range). The
-     lines are size * 0.18 apart with no extra room between verses: the app adds a gap only
-     for an empty line in the lyrics, and the demo's have none. */
+  /* The first line's top 24 px down and half the panel below the last (src/demo/follow.ts
+     keeps to that range). A line every two of its sizes, with no extra room between verses:
+     the app adds a gap only for an empty line in the lyrics, and the demo's have none. */
   .lines {
     display: grid;
-    gap: calc(var(--lyric) * 0.18);
+    gap: calc(var(--lyric) * 0.3);
     padding-top: 24px;
     padding-bottom: 50cqh;
     transition: transform var(--t-follow) var(--ease-out);
   }
-  /* LyricLine: the view's size (--lyric) in the display face with its tracking, a sixth of
-     the type above and below, s3 at the sides. The row (--lyric-row) is Manrope's own height
-     (1.366 em), which the app's render rounds up to the physical pixel at 125 %: 32.8 px at
-     24 px, a line every 45.1 px; 36 px at 26 px, every 49.4 px. */
+  /* A line: the view's size (--lyric) in the display face with its tracking, a sixth of the
+     type above and below, 12 px at the sides. The row (--lyric-row) is Manrope's own height
+     (1.366 em): 32.8 px at 24 px, a line every 48 px; 38.2 px at 28 px, every 56. */
   .line {
     display: block;
     padding: calc(var(--lyric) / 6) 12px;
     border-radius: 10px;
     font-family: var(--font);
     font-size: var(--lyric);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.02em;
     line-height: var(--lyric-row);
     color: var(--ink3);
@@ -1704,125 +1408,54 @@
 
   /* ---------- Up next / Related ---------- */
   .queue {
+    --w-low: color-mix(in srgb, var(--fl-side) calc(var(--light) * 100%), var(--fd-side));
+    --text2: var(--g-ink2);
+    --text3: var(--g-ink2);
+    --hover: var(--f-hover);
+    --pressed: var(--f-pressed);
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: 12px 16px var(--bar-clear);
-    background: var(--panel);
+    padding: 52px 14px var(--bar-clear);
+    border-top-left-radius: 14px;
+    background: var(--w-low);
+    box-shadow: /* taste-skill-ignore: the app's own UI */
+      inset 1px 1px 0 var(--g-edge),
+      0 0 14px color-mix(in srgb, #00000014 calc(var(--light) * 100%), #00000059);
+    color: var(--text);
     overflow: hidden;
+    transition: --w-low var(--t-colour) ease;
   }
   &:not([data-view="now"], [data-view="lyrics"]) .queue {
-    position: relative;
     animation: queue-in var(--t-panel) var(--ease-drawer);
   }
-  /* Its rows run on behind the frosted bar and dissolve into the panel's own colour over its
-     last 18 px; the panel runs down to the window's foot, as the sidebar does (app.slint). */
-  &:not([data-view="now"], [data-view="lyrics"]) .queue::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    height: calc(var(--bar-inset) + 18px);
-    background: linear-gradient(transparent, var(--panel) 18px);
-    pointer-events: none;
-  }
-  /* On Now playing, a card floating over the page as the bar does (QueuePanel card): in the
-     panel's room, under the title bar's row, the bar's inset from the window's right and above
-     the bar, its corners; frosted, a veil over the cover's field (which runs on under it) with
-     the bar's tint, the glass edge and rim, on a soft shadow; the field's inks (the faintest kept
-     to the second, for AA). Its tabs on the glass's own track and pill. Its tabs and text 16 px
-     from its edges, its rows' tiles 8 px. */
+  /* On the song's page, a card floating over it as the bar does: under the top row, the bar's
+     inset from the window's right and from the bar, its corners, on a soft shadow. */
   &:is([data-view="now"], [data-view="lyrics"]) .queue {
-    --text: var(--th-text);
-    --text2: var(--g-ink2);
-    --text3: var(--g-ink2);
-    --paint: color-mix(in srgb, var(--accent) calc(22% - 8% * var(--light)), transparent);
-    position: relative;
+    --w-low: color-mix(in srgb, var(--fl-panel) calc(var(--light) * 100%), var(--fd-panel));
     z-index: 1;
     margin: var(--top-h) var(--bar-inset) calc(var(--bar-clear) + var(--bar-inset)) 0;
-    padding: 12px 8px 8px;
+    padding: 4px 8px 8px;
     border-radius: 20px;
-    background: linear-gradient(var(--paint), var(--paint)) var(--g-sheet-now); /* taste-skill-ignore: the app's own glass */
     box-shadow: /* taste-skill-ignore: the app's own UI */
       inset 0 0 0 1px var(--g-edge),
-      0 8px 28px color-mix(in srgb, #0000001a calc(var(--light) * 100%), #0000006b);
-    color: var(--text);
-    transition: --paint var(--t-colour) ease;
+      0 6px 24px color-mix(in srgb, #0000001a calc(var(--light) * 100%), #0000004d);
   }
-  &:is([data-view="now"], [data-view="lyrics"]) .tabs {
-    background: color-mix(in srgb, #0000000d calc(var(--light) * 100%), #ffffff12);
-  }
-  &:is([data-view="now"], [data-view="lyrics"]) .tab-pill {
-    background: color-mix(in srgb, #ffffffcc calc(var(--light) * 100%), #ffffff26);
-  }
-  &:is([data-view="now"], [data-view="lyrics"]) :is(.row:hover, .clear:hover, .tab[aria-selected="false"]:hover) {
-    background: var(--f-hover);
-  }
-  /* The tabs: the pill glides from tab to tab (Curves.glide over t-morph). Three, or two
-     while the full lyrics view has the Lyrics tab step aside. */
+  /* The tabs, a third of the row each, or a half while the full lyrics view has the Lyrics tab
+     step aside; the shown one over its line. */
   .tabs {
-    --tabs: 2;
-    position: relative;
     display: grid;
+    flex: none;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
-    height: 40px;
-    padding: 4px;
-    margin: 0 8px;
-    border-radius: 999px;
-    background: var(--hover);
-  }
-  .tab-pill {
-    position: absolute;
-    left: 4px;
-    top: 4px;
-    width: calc((100% - 8px) / var(--tabs));
-    height: 32px;
-    border-radius: 999px;
-    background: var(--tab-pill);
-    transition: transform 240ms var(--ease-glide);
-  }
-  &[data-lyrics-tab="true"] .tabs {
-    --tabs: 3;
-  }
-  &[data-queue-tab="related"] .tab-pill {
-    transform: translateX(100%);
-  }
-  &[data-queue-tab="lyrics"] .tab-pill {
-    transform: translateX(200%);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tab-pill {
-      transition: none;
-    }
+    height: 44px;
   }
   .tab {
-    position: relative;
-    display: grid;
-    place-items: center;
-    height: 32px;
-    border-radius: 999px;
     color: var(--text2);
     font-weight: 600;
     text-align: center;
-    transition:
-      background-color var(--t-hover) ease,
-      color var(--t-hover) ease,
-      transform var(--t-release) var(--spring-release);
-  }
-  .tab:hover {
-    color: var(--text);
-  }
-  .tab[aria-selected="false"]:hover {
-    background: var(--hover);
-  }
-  .tab:active {
-    transform: scale(var(--press-scale));
-    transition:
-      background-color var(--t-hover) ease,
-      transform var(--t-press) var(--ease-out);
-  }
-  .tab[aria-selected="true"] {
-    color: var(--text);
+    transition: color var(--t-hover) ease;
   }
   .tab-panel {
     display: flex;
@@ -1832,38 +1465,51 @@
   }
   .from {
     display: grid;
-    grid-template-columns: 1fr auto;
-    padding: 18px 8px 12px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    padding: 8px 8px 10px;
+    font-size: 13px;
   }
   .from-l {
-    color: var(--text3);
-    font-size: 12px;
+    color: var(--text2);
+    line-height: 17px;
   }
   .from-t {
-    grid-row: 2;
-    font-weight: 700;
+    grid-area: 2 / 1;
+    overflow: hidden;
+    color: var(--text2);
+    line-height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  /* Clear (queue_panel.slint TextButton): quiet text, s3 from the panel's edge, level with the
-     header; the hover and press overlays; at 40 % with nothing up next. */
+  .from-t b {
+    margin-right: 6px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  /* Save (only drawn) and Clear: quiet words beside both lines; Clear at 40 % with nothing up
+     next. */
   .clear {
     grid-row: 1 / 3;
-    grid-column: 2;
-    align-self: center;
     height: 32px;
-    margin-right: -12px;
-    padding: 0 12px;
+    padding: 0 8px;
     border-radius: 10px;
     color: var(--text2);
     font-weight: 600;
+    line-height: 32px;
     transition:
       background-color var(--t-hover) ease,
       color var(--t-hover) ease;
   }
-  .clear:hover {
+  button.clear {
+    margin-right: -8px;
+  }
+  button.clear:hover {
     background: var(--hover);
     color: var(--text);
   }
-  .clear:active {
+  button.clear:active {
     background: var(--pressed);
   }
   .clear[aria-disabled="true"] {
@@ -1872,26 +1518,63 @@
     color: var(--text2);
     cursor: default;
   }
-  /* The song playing is pinned above the songs after it, s2 apart. */
-  [data-tab-panel="next"] .row[aria-current="true"] {
-    margin-bottom: 8px;
+  /* The song playing stands first, then a line for those before it and what comes next. */
+  .rows li:has([aria-current="true"]) {
+    order: -1;
+  }
+  .rows .row[aria-current="true"] {
+    height: 52px;
+  }
+  .earlier {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 8px;
+    color: var(--text2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .earlier::after {
+    content: "";
+    flex: 1;
+    height: 1px; /* taste-skill-ignore: the app's own UI */
+    background: color-mix(in srgb, currentColor 45%, transparent);
+  }
+  .earlier > :last-child {
+    order: 1;
   }
   .up-empty {
     display: flex;
     align-items: center;
-    height: 56px;
+    height: 48px;
     padding: 0 8px;
-    color: var(--text3);
+    color: var(--text2);
+  }
+  .auto {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 8px;
+    color: var(--text2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .auto i {
+    width: 42px;
+    height: 24px;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, currentColor 60%, transparent);
+    border-radius: 12px;
+    background: radial-gradient(circle at 11px 50%, #f5f5f5 8.5px, #0000004d 9.5px, transparent 10.5px); /* taste-skill-ignore: the app's own switch */
   }
   .similar {
-    padding: 14px 8px 10px;
-    color: var(--text3);
+    padding: 12px 8px 8px;
+    color: var(--text2);
     font-size: 12px;
+    font-weight: 600;
   }
-  /* The Lyrics tab (lyrics.slint LyricsView as a card): from 64 px down, the cover's panel s4
-     in from the panel's sides and s2 above the bar's room, r-l round; the lines at
-     t-lyric-side (20 px, a 28 px row) s5 in, their hover tile s3 further out. They dissolve
-     over 24 px at the card's edges, inside it. */
+  /* The Lyrics tab: the lines straight on the panel, at 20 px. */
   .side-tab {
     flex: 1;
     padding: 12px 0 8px;
@@ -1900,17 +1583,15 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    border-radius: 16px;
     background: var(--f-ground);
     color: var(--ink1);
     overflow: clip;
-    transition: background-color var(--t-colour) ease;
   }
   .side-lyrics {
     --lyric: 20px;
     --lyric-row: 28px;
     position: absolute;
-    inset: 0 12px;
+    inset: 0;
     overflow: clip;
     container-type: size;
     mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent); /* taste-skill-ignore: the app's own UI */
@@ -1956,15 +1637,16 @@
     overflow: auto;
     overscroll-behavior: auto;
   }
-  /* A song row (SongRow): hover and press overlays, the playing row on its light tile; over
-     the cover, a play (or pause, on the current row) under a dark veil. */
+  /* A song row: hover and press overlays, the playing row on its tone; over the cover, a play
+     (or pause, on the current row) under a dark veil. On a page it is taller and says its
+     album. */
   .row {
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
-    height: 56px;
-    padding: 0 12px 0 8px;
+    height: 48px;
+    padding: 0 12px 0 10px;
     border-radius: 10px;
     transition: background-color var(--t-hover) ease;
   }
@@ -1975,20 +1657,20 @@
     background: var(--pressed);
   }
   .row[aria-current="true"] {
-    background: var(--playing-row);
+    background: var(--tone);
   }
   .row[aria-current="true"]:hover {
-    background: color-mix(in srgb, var(--playing-row), var(--hover));
+    background: color-mix(in srgb, var(--tone), var(--hover));
   }
   .row-cover {
     position: relative;
     flex: none;
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
   }
   .row-cover img {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
     border-radius: 4px;
   }
   .cover-play {
@@ -2016,30 +1698,92 @@
   &[data-playing="true"] .row[aria-current="true"] .cover-play .i-pause {
     display: block;
   }
+  /* The song playing keeps its cover under the veil: three moving bars, or the pause it is on;
+     under the pointer, what a press does. */
+  .row[aria-current="true"] .cover-play {
+    opacity: 1;
+  }
+  .bars {
+    display: none;
+    grid-area: 1 / 1;
+    gap: 2px;
+    align-items: center;
+    height: 18px;
+    & i {
+      width: 3.5px;
+      height: 100%;
+      border-radius: 2px;
+      background: currentColor;
+      transform: scaleY(0.45);
+    }
+    & i:nth-child(2) {
+      transform: none;
+    }
+    & i:nth-child(3) {
+      transform: scaleY(0.7);
+    }
+  }
+  .row[aria-current="true"]:not(:hover, :focus-visible) {
+    & .cover-play .i-play {
+      display: none;
+    }
+    & .cover-play .i-pause {
+      display: block;
+    }
+  }
+  &[data-playing="true"] .row[aria-current="true"]:not(:hover, :focus-visible) {
+    & .cover-play .i-pause {
+      display: none;
+    }
+    & .bars {
+      display: flex;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-playing="true"] .bars:not([data-away] *) i {
+      animation: bar-dance 0.52s ease-in-out infinite alternate;
+    }
+    .bars i:nth-child(2) {
+      animation-duration: 0.67s;
+      animation-delay: -0.3s;
+    }
+    .bars i:nth-child(3) {
+      animation-duration: 0.59s;
+      animation-delay: -0.45s;
+    }
+  }
   .row-text {
     flex: 1;
-    gap: 1px;
   }
-  .row-end {
-    display: grid;
-    justify-items: end;
+  .row-album {
+    display: none;
   }
-  .row-end > * {
-    grid-area: 1 / 1;
+  .page .songs .row,
+  [data-search-result] .row {
+    height: 56px;
+    padding-left: 0;
+    & :is(.row-cover, img) {
+      width: 40px;
+      height: 40px;
+    }
+    &[aria-current="true"] {
+      margin-inline: -8px;
+      padding-left: 8px;
+      width: calc(100% + 16px);
+    }
+    @container home (width >= 700px) {
+      & .row-album {
+        display: block;
+        flex: 0 1 38%;
+        color: var(--text2);
+        font-size: 13px;
+      }
+    }
   }
   .dur {
     color: var(--text3);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-  }
-  .row .fp-mark {
-    display: none;
-  }
-  .row[aria-current="true"] .fp-mark {
-    display: block;
-  }
-  .row[aria-current="true"] .dur {
-    display: none;
   }
   /* On a hovered row's tint the faintest ink fell under AA: one step up. */
   .row:hover .dur {
@@ -2047,18 +1791,17 @@
   }
 
   /* ---------- The bar: a rounded panel floating over the window's foot ----------
-     Frosted glass (bottom_bar.slint, theme.slint glass-bar): off Now playing a translucent
-     fill over the page blurred behind it, the accent's tint over that (22 % on dark, 14 % on
-     light, fading with the song on t-colour), the glass edge and its rim, no shadow; the
-     theme's inks. On Now playing a lighter veil and the same tint over the cover's field
-     (the stage's, under it), unblurred as the app leaves it; its second ink the field's
-     (--g-ink2). The rails keep 3:1 (the third ink, the field's sung one on Now playing) where
-     the app's faint track would not. The progress keeps the accent. */
+     The song's own colour, a little apart from Up next's; on the song's page a step above its
+     foot. A 1 px edge, on light a faint shadow. The heart, shuffle and Previous stand left of
+     Play, Next, repeat and the lyrics right of it, the line with its times under them; the
+     volume, Up next and the menu at the end. The line is the ink's, its track half of it. */
   .bar {
+    --w-low: color-mix(in srgb, var(--fl-bar) calc(var(--light) * 100%), var(--fd-bar));
     --text: var(--th-text);
-    --text2: var(--th-text2);
-    --track: var(--text3);
-    --paint: color-mix(in srgb, var(--accent) calc(22% - 8% * var(--light)), transparent);
+    --text2: var(--g-ink2);
+    --hover: var(--f-hover);
+    --pressed: var(--f-pressed);
+    --track: color-mix(in srgb, currentColor 48%, transparent);
     position: absolute;
     z-index: 3;
     left: var(--bar-inset);
@@ -2066,78 +1809,50 @@
     top: 0;
     translate: 0 calc(var(--app-h) - var(--bar-clear));
     display: grid;
-    grid-template-columns: 1fr 560px 1fr;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     height: var(--bar-h);
-    padding: 0 12px 0 8px;
+    padding: 0 12px 0 14px;
     border-radius: 20px;
-    background: linear-gradient(var(--paint), var(--paint)) var(--g-bar); /* taste-skill-ignore: the app's own glass */
-    box-shadow: inset 0 0 0 1px var(--g-edge); /* taste-skill-ignore: the app's own UI */
-    backdrop-filter: var(--glass-blur);
+    background: var(--w-low);
+    box-shadow: /* taste-skill-ignore: the app's own UI */
+      inset 0 0 0 1px var(--g-edge),
+      0 2px 8px color-mix(in srgb, #00000014 calc(var(--light) * 100%), transparent);
     color: var(--text);
-    transition: --paint var(--t-colour) ease;
+    transition: --w-low var(--t-colour) ease;
   }
   &:is([data-view="now"], [data-view="lyrics"]) .bar {
-    --text2: var(--g-ink2);
-    --track: var(--ink3);
-    background: linear-gradient(var(--paint), var(--paint)) var(--g-bar-now); /* taste-skill-ignore: the app's own glass */
-    backdrop-filter: none;
-  }
-  /* The rim: a 1 px ring inside the edge, the light at its top fading by a quarter down, a
-     shade at its foot. */
-  :is(.bar, .toast)::before,
-  &:is([data-view="now"], [data-view="lyrics"], [data-sheet="true"]) .queue::before {
-    content: "";
-    position: absolute;
-    inset: 1px;
-    padding: 1px;
-    border-radius: inherit;
-    background: var(--g-rim);
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-    pointer-events: none;
+    --w-low: color-mix(in srgb, var(--fl-dock) calc(var(--light) * 100%), var(--fd-dock));
   }
   .bar :is(.fp-tip, .seek-tip) {
-    --text: var(--th-text);
     --text2: var(--th-text2);
-    color: var(--text);
   }
-  /* The tooltips: the popover glass, translucent and unblurred (BarTip, TipCard), its edge. */
   :is(.fp-tip, .seek-tip) {
     background: var(--g-popover);
     box-shadow: /* taste-skill-ignore: the app's own tooltip */
       inset 0 0 0 1px var(--g-edge),
       0 2px 8px color-mix(in srgb, #00000033 calc(var(--light) * 100%), #00000099);
   }
-  /* The song: opens Now playing (or closes it); hovered, a veil and a chevron on the cover.
-     As the app's: 24 px after the longer of the title and the artist, and never ending before
-     the sidebar's edge above it (240 px from the window's left, the bar's inset and 8 px in). */
+  /* The song: its whole column opens the song's page (or closes it). There the cover is on the
+     page, and a small tile with the way back stands for it, the words a little closer. */
   .bar-song {
     display: flex;
     align-items: center;
-    gap: 12px;
-    min-width: min(100%, calc(240px - var(--bar-inset) - 8px));
-    height: 72px;
-    padding: 0 24px 0 8px;
+    gap: 16px;
+    height: 64px;
+    margin: 14px 12px 14px 0;
     border-radius: 12px;
     justify-self: start;
-    max-width: 100%;
-    transition: background-color var(--t-hover) ease;
-  }
-  .bar-song:hover {
-    background: var(--hover);
-  }
-  .bar-song:active {
-    background: var(--pressed);
+    min-width: 0;
+    max-width: calc(100% - 12px);
+    padding-right: 16px;
   }
   .bar-cover-wrap {
     position: relative;
     flex: none;
   }
   .bar-cover {
-    width: 56px;
-    height: 56px;
+    width: 64px;
+    height: 64px;
     border-radius: 10px;
   }
   .bar-veil {
@@ -2146,41 +1861,64 @@
     display: grid;
     place-items: center;
     border-radius: 10px;
-    background: #0000002e;
+    background: #00000059;
     color: #fff;
     opacity: 0;
     transition: opacity var(--t-hover) ease;
   }
   .bar-veil svg {
     grid-area: 1 / 1;
-    stroke-width: 2px;
   }
   .bar-song:hover .bar-veil {
     opacity: 1;
   }
-  .bar-veil .i-down,
-  &:is([data-view="now"], [data-view="lyrics"]) .bar-veil .i-up {
+  .bar-veil .i-down {
     display: none;
   }
-  &:is([data-view="now"], [data-view="lyrics"]) .bar-veil .i-down {
-    display: block;
+  &:is([data-view="now"], [data-view="lyrics"]) {
+    & .bar-cover {
+      visibility: hidden;
+    }
+    & .bar-veil {
+      inset: 10px;
+      background: var(--tonal);
+      color: inherit;
+      opacity: 1;
+    }
+    & .bar-song:hover .bar-veil {
+      background: var(--f-pressed);
+    }
+    & .bar-text {
+      margin-left: -16px;
+    }
+    & .i-up {
+      display: none;
+    }
+    & .i-down {
+      display: block;
+    }
   }
   .bar-title {
-    font-weight: 600;
+    font-family: var(--font);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 24px;
   }
   .bar-artist {
     color: var(--text2);
-    font-size: 12px;
+    font-size: 13px;
+    line-height: 22px;
   }
   .bar-mid {
     display: grid;
-    gap: 4px;
+    align-content: start;
     justify-items: center;
-    padding-top: 2px;
+    padding-top: 12px;
   }
-  /* Play's tooltip names its shortcut, Space, as Lyrics' names Ctrl+L; it ends s2 above the
-     bar like the others (the button sits 11 px under the bar's top). */
-  .play-tipped .fp-tip {
+  /* Play's tooltip names its shortcut, Space, as Lyrics' names Ctrl+L; both end 8 px above the
+     bar. */
+  .transport .fp-tip {
     --tip-gap: 19px;
     left: 50%;
     translate: -50% 0;
@@ -2188,7 +1926,21 @@
   .transport {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
+  }
+  .transport .like {
+    margin-right: 12px;
+  }
+  .transport .lyr {
+    margin-left: 12px;
+  }
+  .bar .fp-play {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+  }
+  &[data-playing="true"] .bar .fp-play {
+    border-radius: 13.2px;
   }
   .repeat .one {
     position: absolute;
@@ -2204,10 +1956,11 @@
   }
   .seek {
     display: grid;
-    grid-template-columns: 44px 1fr 44px;
+    grid-template-columns: auto 1fr auto;
     align-items: center;
     gap: 12px;
-    width: 560px;
+    width: clamp(300px, 37cqw + 40px, 640px);
+    margin-top: 9px;
   }
   .time {
     color: var(--text2);
@@ -2245,7 +1998,7 @@
   .fill {
     position: absolute;
     inset: 0;
-    background: var(--accent);
+    background: currentColor;
     transform-origin: 0 50%;
   }
   .thumb {
@@ -2255,7 +2008,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: var(--accent);
+    background: currentColor;
     box-shadow: 0 0 4px #00000066; /* taste-skill-ignore: the app's own seek thumb */
     opacity: 0;
     transform: scale(0.5);
@@ -2275,8 +2028,6 @@
     bottom: calc(100% + 2px);
     padding: 4px 6px;
     border-radius: 4px;
-    background: var(--card-bg);
-    box-shadow: 0 2px 8px color-mix(in srgb, #00000033 calc(var(--light) * 100%), #00000099); /* taste-skill-ignore: the app's own tooltip */
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -2306,17 +2057,8 @@
     display: flex;
     justify-content: flex-end;
     align-items: center;
+    height: var(--bar-h);
     gap: 4px;
-  }
-  .bar-end .fp-tip {
-    --tip-gap: 34px;
-    left: 50%;
-    translate: -50% 0;
-  }
-  .bar-end .nfm .fp-tip {
-    left: auto;
-    right: 0;
-    translate: none;
   }
   .row-tip {
     grid-auto-flow: column;
@@ -2339,39 +2081,117 @@
   &[data-muted="true"] .mute .i-off {
     display: block;
   }
-  /* The volume: 88 px, the fill in text2, text1 while hovered or dragged (never the accent). */
-  .volume {
+  /* The volume: a capsule that opens up from its button while that is pointed at or focused, the
+     level's number on its knob. */
+  .vol {
     position: relative;
-    display: grid;
-    align-items: center;
-    width: 88px;
-    height: 24px;
+    margin-right: 8px;
+  }
+  .vol > .fp-ib {
+    position: relative;
+  }
+  .volume {
+    --ink: var(--th-text);
+    position: absolute;
+    inset: auto -4px -4px;
+    height: 220px;
+    border-radius: 22px;
+    background: var(--g-popover);
+    box-shadow: /* taste-skill-ignore: the app's own UI */
+      inset 0 0 0 1px var(--g-edge),
+      0 2px 10px color-mix(in srgb, #00000026 calc(var(--light) * 100%), #00000073);
+    opacity: 0;
+    transform: scaleY(0.9);
+    transform-origin: 50% 100%;
+    pointer-events: none;
+    transition:
+      opacity var(--t-fast) var(--ease-out),
+      transform var(--t-fast) var(--ease-out);
+  }
+  .vol:is(:hover, :focus-within) .volume {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
   }
   .vol-rail {
-    position: relative;
-    height: 4px;
+    position: absolute;
+    inset: 26px 20px 54px;
     border-radius: 2px;
-    background: var(--track);
+    background: color-mix(in srgb, currentColor 48%, transparent);
     overflow: hidden;
   }
   .vol-fill {
     position: absolute;
     inset: 0;
-    border-radius: 2px;
-    background: var(--text2);
-    transform: scaleX(var(--vol, 0.7));
-    transform-origin: 0 50%;
-    transition: background-color var(--t-hover) ease;
+    background: currentColor;
+    transform: scaleY(var(--vol, 0.7));
+    transform-origin: 50% 100%;
   }
-  &[data-muted="true"] .vol-fill {
-    transform: scaleX(0);
+  .vol-n {
+    position: absolute;
+    left: 8px;
+    bottom: calc(40px + 140px * var(--vol, 0.7));
+    width: 28px;
+    border-radius: 50%;
+    background: var(--solid);
+    color: var(--on-solid);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 28px;
+    text-align: center;
+    counter-reset: vol calc(100 * var(--vol, 0.7));
   }
-  .volume:hover .vol-fill,
-  .volume:active .vol-fill {
-    background: var(--text);
+  .vol-n::before {
+    content: counter(vol);
   }
-  .queue-btn {
-    margin-left: 8px;
+  &[data-muted="true"] .volume {
+    --vol: 0 !important;
+  }
+  .volume input {
+    inset: 12px 0 44px;
+    height: auto;
+    writing-mode: vertical-lr;
+    direction: rtl;
+  }
+  /* The song's menu. */
+  .more {
+    position: relative;
+  }
+  .more summary {
+    list-style: none;
+  }
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+  .more button {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 34px);
+    display: flex;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: var(--g-popover);
+    box-shadow: /* taste-skill-ignore: the app's own menu */
+      inset 0 0 0 1px var(--g-edge),
+      0 4px 16px color-mix(in srgb, #00000026 calc(var(--light) * 100%), #00000080);
+    white-space: nowrap;
+    animation: fade-in var(--t-fast) var(--ease-out);
+  }
+  .more button:hover {
+    background: color-mix(in srgb, var(--g-popover) 92%, var(--text));
+  }
+  .more button svg {
+    flex: none;
+  }
+  .more :is(b, small) {
+    display: block;
+    font-weight: 600;
+  }
+  .more small {
+    color: var(--th-text2);
+    font-size: 12px;
+    font-weight: 400;
   }
 
   /* The toast over the bar: up 8 px and in (t-toast); out quicker, down 4 px. */
@@ -2415,12 +2235,12 @@
   }
 }
 
-/* The replica at any size: featherplay's own layout rules (app.slint, now_playing.slint,
-   bottom_bar.slint, theme.slint) as container queries, so the window on the page reflows as
-   the app does from its 1440 x 852 down to its least, 480 x 600. Three containers:
+/* The replica at any size: featherplay's own layout rules as container queries, so the window
+   on the page reflows as the app does from its 1440 x 852 down to its least, 480 x 600. Three
+   containers:
    - `app`, the window's body (Window.astro's frame): the sidebar, the side panel, the pages;
-   - `stage`, Now playing (replica.css): the lyrics view stacks under 800 px;
-   - `pbar`, the player bar: what it gives up as it narrows, in the app's order.
+   - `stage`, the song's page (replica.css): the lyrics view stacks under 800 px;
+   - `pbar`, the player bar: the length of its line.
    Where there's no `app` container (a replica on a laptop's screen, the 404) nothing here but the
    stage's and the bar's rules applies, and at those fixed sizes they don't. */
 
@@ -2429,7 +2249,7 @@
    icon buttons and lyric lines under 24 px on the screen. Its own size wherever that reaches
    24 px; where the window is drawn smaller, just enough larger (--tgt, 24 px in the app's px:
    Window.astro, Yours.astro), the icons the same, a little more room between them. */
-.replica :is(.bar-end, .np-actions, .transport) .fp-ib {
+.replica :is(.bar-end, .transport) .fp-ib {
   min-width: var(--tgt, 0px);
   min-height: var(--tgt, 0px);
 }
@@ -2446,249 +2266,143 @@
 }
 @container stage (width >= 1200px) {
   .replica .lyrics {
-    --lyric: 26px;
-    --lyric-row: 36px;
+    --lyric: 28px;
+    --lyric-row: 38.2px;
+  }
+}
+/* Home's card in a low window. */
+@container app (height < 760px) {
+  .replica .band {
+    --art: 208px;
+  }
+}
+@container app (width >= 1000px) {
+  .replica .lib {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+  .replica .lib > :last-child {
+    order: 0;
   }
 }
 
 /* ---------- The window's width: sidebar, rail, drawer; the panel, or the sheet ---------- */
-/* The panels are 340 px under 1280 (theme.slint panel-wide-min). */
-@container app (width < 1280px) {
-  .replica:is([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 1fr 340px;
-  }
-}
-/* Under wide-min (1100 px) the sidebar is the 72 px icon rail. */
+/* Under 1100 px the sidebar is the 72 px rail: the icons and tiles stay where they are, a few
+   px over to its middle, without the words, and the lists move up into the tabs' place. */
 @container app (width < 1100px) {
-  .replica .app {
-    grid-template-columns: 72px 1fr;
-  }
-  .replica[data-queue-open="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 72px 1fr 340px;
-  }
-  .replica .sidebar {
-    padding-inline: 12px;
-  }
-  .replica .side-item {
-    justify-content: center;
-    gap: 0;
-    padding: 0;
-  }
-  .replica .side-item > span,
-  .replica .chips,
-  .replica .side-list,
-  .replica .side-rule,
-  .replica .account > span:last-child {
-    display: none;
-  }
-  .replica .account {
-    justify-content: center;
-    padding-inline: 0;
-  }
-  /* The rail's first row has the icon alone, centred on it; the toggle, Back and Forward stay
-     where they are beside the full sidebar, in front of the field, which is 440 px at most
-     there. Where the field would fall under 240 px the three slide left, 32 px at most. */
-  .replica .titlebar-name {
-    display: none;
-  }
-  .replica .tb-brand {
-    left: 26px;
+  .replica {
+    --side-w: 72px;
   }
   .replica .tb-side-edge {
     translate: -2.5px 0;
   }
-  .replica .tb-nav {
-    left: calc(116px - clamp(0px, 670px - 100cqw, 32px));
-  }
-  /* The field after Forward, its end 48 px clear of the window buttons (top_bar.slint). */
-  .replica .topbar {
-    padding-left: calc(172px - clamp(0px, 670px - 100cqw, 32px));
-  }
-  .replica .field {
-    width: min(440px, 100% - 146px);
-  }
-  .replica .cards {
-    grid-template-columns: repeat(4, 1fr);
+  .replica:not([data-side-over="true"]) {
+    & :is(.side-item > span:not(.tile), .side-list li > span:not(.tile), .account > :is(span, svg), .titlebar-name) {
+      display: none;
+    }
+    & .chips {
+      display: none;
+    }
+    & :is(.side-item > svg, .tb-brand, .account img) {
+      translate: 4px 0;
+    }
   }
 }
 /* Beside the forced rail the toggle opens the full sidebar over the page, which stays where it
-   is: frosted (the sheet's glass over the page, blurred), with a hairline edge and a soft
-   shadow past it (app.slint `lifted`). The title
-   bar's icon and name come back over it; the toggle, Back and Forward stay above it. */
+   is, with a soft shadow past its edge; the toggle and its row stay above it. */
 @container app (width < 1100px) {
   .replica[data-side-over="true"] .sidebar {
-    position: relative;
     z-index: 3; /* over the page, under the player bar (later, the same) */
-    width: 240px;
-    padding-inline: 8px;
-    background: var(--g-sheet);
-    backdrop-filter: var(--glass-blur);
+    width: 232px;
     box-shadow: /* taste-skill-ignore: the app's own drawer */
       1px 0 0 var(--hairline),
       0 0 32px color-mix(in srgb, #00000040 calc(var(--light) * 100%), #00000099);
   }
-  .replica[data-side-over="true"] .side-item {
-    justify-content: flex-start;
-    gap: 12px;
-    padding: 0 12px;
-  }
-  .replica[data-side-over="true"] :is(.side-item > span, .account > span:last-child) {
-    display: inline;
-    white-space: nowrap;
-  }
-  .replica[data-side-over="true"] .chips {
-    display: flex;
-  }
-  .replica[data-side-over="true"] .side-list {
-    display: grid;
-  }
-  .replica[data-side-over="true"] .side-rule {
-    display: block;
-  }
-  .replica[data-side-over="true"] .account {
-    justify-content: flex-start;
-    padding-inline: 6px;
-  }
-  .replica[data-side-over="true"] .tb-brand {
-    left: 14px;
-  }
-  .replica[data-side-over="true"] .tb-side-edge {
+  .replica[data-side-over="true"] :is(.titlebar-name, .tb-side-edge) {
     translate: 0 0;
+  }
+  .replica[data-side-over="true"] .titlebar-name {
+    display: none;
   }
   .replica[data-side-slide] .sidebar {
     transition: width var(--t-panel) var(--ease-drawer);
   }
 }
-/* (Narrower, the toggle has moved left, above, and there is no room for the name.) */
-@container app (670px <= width < 1100px) {
-  .replica[data-side-over="true"] .titlebar-name {
-    display: inline;
-    white-space: nowrap;
-  }
-}
-/* The rail the visitor chose, from wide-min up (the toggle): the forced rail's look, reached by
-   easing, so the sidebar folds and the page glides with its edge (app.slint: folding, the
-   labels are gone by 90 ms and the edge moves over 40-280 ms; unfolding, the edge moves over
-   0-240 ms and the labels come back over 160-300 ms). The field stays as wide, after Forward. */
+/* The rail the visitor chose, from 1100 px up (the toggle): reached by easing, so the sidebar
+   folds and the page glides with its edge (folding, the labels are gone by 90 ms and the edge
+   moves over 40-280 ms; unfolding, the edge moves over 0-240 ms and the labels come back over
+   160-300 ms). */
 @container app (width >= 1100px) {
-  .replica[data-rail="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 72px 1fr;
-  }
-  .replica[data-rail="true"][data-queue-open="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 72px 1fr 340px;
-  }
-  .replica[data-rail="true"] .sidebar {
-    padding-inline: 12px;
-  }
-  .replica[data-rail="true"] .side-item {
-    padding-inline-start: 14px;
-  }
-  .replica[data-rail="true"] .account {
-    padding-inline-start: 8px;
-  }
-  /* The labels keep to one line as the column narrows, and never widen it. */
-  .replica .side-nav {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .replica .side-item > span {
-    white-space: nowrap;
-  }
-  .replica .avatar {
-    flex: none;
-  }
-  .replica[data-rail="true"] :is(.side-item > span, .chips, .side-list, .side-rule, .account > span:last-child, .titlebar-name) {
-    opacity: 0;
-    visibility: hidden;
-  }
-  .replica[data-rail="true"] .tb-brand {
-    left: 26px;
-  }
-  .replica[data-rail="true"] .topbar {
-    padding-left: 172px;
+  .replica[data-rail="true"] {
+    & :is(.side-item > span:not(.tile), .side-list li > span:not(.tile), .chips, .account > :is(span, svg), .titlebar-name) {
+      opacity: 0;
+      visibility: hidden;
+    }
+    & :is(.side-item > svg, .tb-brand, .account img) {
+      translate: 4px 0;
+    }
+    & .side-list {
+      translate: 0 -49px;
+    }
   }
   /* Only while it slides (replica.ts sets data-side-slide; never with reduced motion). */
-  .replica[data-side-slide] :is(.app, .sidebar, .side-item, .account, .tb-brand, .topbar, .tb-side-edge) {
-    transition-property: grid-template-columns, padding, left, translate;
+  .replica[data-side-slide] :is(.app, .tb-nav, .side-list, .side-item > svg, .tb-brand, .account img, .tb-side-edge) {
+    transition-property: grid-template-columns, left, translate;
     transition-duration: var(--t-panel);
     transition-timing-function: var(--ease-drawer);
   }
-  .replica[data-side-slide][data-rail="true"] :is(.app, .sidebar, .side-item, .account, .tb-brand, .topbar, .tb-side-edge) {
+  .replica[data-side-slide][data-rail="true"] :is(.app, .tb-nav, .side-list, .side-item > svg, .tb-brand, .account img, .tb-side-edge) {
     transition-delay: 40ms;
   }
-  .replica[data-side-slide] :is(.side-item > span, .chips, .side-list, .side-rule, .account > span:last-child, .titlebar-name) {
+  .replica[data-side-slide] :is(.side-item > span:not(.tile), .side-list li > span:not(.tile), .chips, .account > :is(span, svg), .titlebar-name) {
     transition:
       opacity 140ms var(--ease-out) 160ms,
       visibility 0s 160ms;
   }
-  .replica[data-side-slide][data-rail="true"] :is(.side-item > span, .chips, .side-list, .side-rule, .account > span:last-child, .titlebar-name) {
+  .replica[data-side-slide][data-rail="true"] :is(.side-item > span:not(.tile), .side-list li > span:not(.tile), .chips, .account > :is(span, svg), .titlebar-name) {
     transition:
       opacity 90ms var(--ease-out),
       visibility 0s 90ms;
   }
 }
-/* Under panel-fit (952 px) neither panel fits beside the page: Now playing takes the width,
-   and Up next is a sheet over the page, above the bar, opened by the bar's button. */
+/* Under 952 px Up next has no room beside the page: the song's page takes the width, and Up
+   next is a sheet over the page, above the bar, opened by the bar's button. */
 @container app (width < 952px) {
   .replica:is([data-view="now"], [data-view="lyrics"]) .app {
     grid-template-columns: 1fr;
   }
   .replica[data-queue-open="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
-    grid-template-columns: 72px 1fr;
+    grid-template-columns: var(--side-w) 1fr;
   }
   .replica .queue {
     display: none;
   }
-  /* Without the card the lyrics' buttons and the pill end 12 px before the window buttons. */
-  .replica .stage {
-    --head-end: 150px;
-  }
   .replica[data-sheet="true"] .queue {
     position: absolute;
     z-index: 5;
-    top: var(--top-h);
+    top: calc(var(--top-h) + 4px);
     margin: 0;
     right: var(--bar-inset);
-    bottom: max(var(--bar-inset), calc(var(--bar-clear) + 8px));
+    bottom: max(var(--bar-inset), calc(var(--bar-clear) + var(--bar-inset)));
     display: flex;
     width: calc(100cqw - 2 * var(--bar-inset));
-    padding: 12px;
+    padding: 4px 8px 8px;
     border-radius: 16px;
-    background: var(--g-solid-sheet);
     box-shadow: /* taste-skill-ignore: the app's own sheet */
       inset 0 0 0 1px var(--g-edge),
       0 8px 24px color-mix(in srgb, #00000033 calc(var(--light) * 100%), #000000a6);
     animation: sheet-in var(--t-panel) var(--ease-drawer);
   }
-  /* The sheet ends above the bar. No fade into the bar or page content at its edges. */
-  .replica[data-sheet="true"] .queue::after {
-    content: none;
-  }
   .replica[data-sheet="true"] .tabs {
-    height: max(40px, var(--tgt, 0px) + 8px);
+    height: max(44px, var(--tgt, 0px));
   }
-  .replica[data-sheet="true"] :is(.tab, .tab-pill, .clear) {
+  .replica[data-sheet="true"] :is(.tab, .clear) {
     min-height: var(--tgt, 0px);
   }
   .replica[data-sheet="true"] .toast {
     z-index: 6;
   }
   .replica .page {
-    padding-inline: 24px;
-  }
-  .replica .keys {
-    display: none;
-  }
-}
-/* Without the card the pill ends 150 px in: "Playing from" has no 96 px between it and the
-   pill under 636 px, or under 908 px beside the lyrics' three buttons. */
-@container app (width < 908px) {
-  .replica[data-view="lyrics"][data-has-lyrics="true"][data-lyrics-on="true"] .np-source {
-    display: none;
-  }
-}
-@container app (width < 636px) {
-  .replica .np-source {
-    display: none;
+    padding: 24px 24px var(--bar-clear);
   }
 }
 @keyframes sheet-in {
@@ -2702,141 +2416,120 @@
     animation-name: fade-in;
   }
 }
+/* A narrow window: the lower bar, its line along the foot. */
 @container app (width < 800px) {
-  .replica .cards {
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
+  .replica {
+    --bar-h: 74px;
+    --bar-inset: 8px;
+  }
+  .replica .keys {
+    display: none;
   }
 }
-/* Under drawer-below (560 px) there's no rail: the page has the width. */
+/* Under 560 px there's no rail: the page has the width, and the sidebar comes out over it. */
 @container app (width < 560px) {
+  .replica {
+    --side-w: 0px;
+  }
   .replica .app,
   .replica[data-queue-open="true"]:not([data-view="now"], [data-view="lyrics"]) .app {
     grid-template-columns: 1fr;
   }
-  .replica .sidebar {
+  .replica .sidebar,
+  .replica .tb-brand {
     display: none;
+  }
+  .replica[data-side-over="true"] .sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
   }
   .replica:not([data-view="now"]) .main::before {
     border-left: 0;
     border-radius: 0;
   }
-  /* No sidebar: the menu button, Back and the field, from the window's left edge. */
-  .replica .tb-brand,
-  .replica .tb-side,
-  .replica .tb-fwd {
-    display: none;
-  }
-  .replica .tb-menu {
-    display: grid;
-    background: var(--field-bg, color-mix(in srgb, #f2f2f2 calc(var(--light) * 100%), #262626));
-    box-shadow: inset 0 0 0 1px var(--field-edge); /* taste-skill-ignore: the app's own UI */
-  }
-  .replica .tb-nav {
-    left: 12px;
-  }
-  .replica .topbar {
-    padding-left: 96px;
-  }
-  .replica .field {
-    width: calc(100% - 146px);
+  .replica .field input::placeholder {
+    color: transparent;
   }
   .replica .page {
-    padding-inline: 20px;
-  }
-  .replica .cards {
-    grid-template-columns: repeat(2, 1fr);
+    padding: 20px 20px var(--bar-clear);
   }
 }
 
-/* ---------- Home's card in a narrow window: under 500 px it's slim (hero.slint) ----------
-   176 px high, its art too, a 24 px title (one line or two), the artists at 14 px, 20 px from
-   its right end; the round actions fit what's left. Only a folded row's card, as wide as the
-   page, is that narrow. */
+/* ---------- Home's card in a narrow page ---------- */
 @container home (width < 500px) {
   .replica .band {
     --art: 176px;
-    column-gap: 20px;
+    gap: 16px;
+    padding-right: 16px;
   }
   .replica .band-text {
-    padding-block: 14px;
+    padding-block: 12px;
   }
-  .replica .band-title,
-  .replica .band-title[data-fit="m"] {
-    font-size: 24px;
-    line-height: 30px;
-  }
-  .replica .band-meta {
-    margin-top: 2px;
-    font-size: 14px;
-    line-height: 20px;
+  .replica .band-title {
+    margin: 0;
+    font-size: 20px;
   }
 }
 
-/* ---------- Now playing under 800 px: the lyrics view stacks ----------
-   now_playing.slint `stack`: the song as a header in the stage's top left under the back
-   button's row (the cover 128 px, 120 under 560; beside it the title on one line, the
-   artists, "album · year" and the song's buttons), and the lines fill the stage below it at
-   about the side tab's size (22 px, 20 under 560). The cover view keeps the page's pad at its
-   sides. */
+/* ---------- The song's page under 800 px: the lyrics view stacks ----------
+   The song is a header under the page's buttons (the cover 68 px, beside it the title on one
+   line, the artists, "Album, year"), and the lines fill the page below it. The cover view keeps
+   the page's pad at its sides. The capsule's buttons stand beside the pill. */
 @container stage (width < 800px) {
   .replica .np,
   .replica .lyrics {
     --np-pad: 24px;
     --side: 24px;
   }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np {
-    translate: var(--np-pad) 60px;
+  .replica .np {
+    --cover-cap: 360px;
+  }
+  .replica .lyr-acts {
+    display: none;
+  }
+  .replica[data-lyrics-on="true"][data-has-lyrics="true"] .head-acts {
     display: flex;
-    align-items: start;
-    gap: 20px;
+  }
+  .replica .lyrics-pill svg {
+    display: none;
+  }
+  .replica[data-view="lyrics"][data-has-lyrics="true"] .np {
+    translate: var(--np-pad) 56px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
     width: calc(100cqw - 2 * var(--np-pad));
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-cover {
     flex: none;
-    width: 128px;
-    border-radius: 10px;
+    width: 76px;
+    border-radius: 8px;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-text {
-    position: relative;
-    align-self: stretch;
     flex: 1;
     min-width: 0;
     margin-top: 0;
   }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-row {
-    position: static;
-  }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-title {
     display: block;
     overflow: hidden;
-    font-size: 28px;
-    line-height: normal;
+    font-size: 19px;
+    line-height: 26px;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  /* At the cover's foot, leaving the full column for the title. Keep a larger
-     touch target below the album even when the window is scaled down. */
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-actions {
-    inset: auto auto min(0px, 36px - var(--tgt, 0px)) -10px;
-    opacity: 1;
-    visibility: visible;
-  }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-actions .fp-tip {
-    left: 0;
-    right: auto;
+  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-artist {
+    margin-top: 0;
+    font-size: 14px;
+    line-height: 21px;
   }
   .replica .lyrics {
-    --lyric: 22px;
-    --lyric-row: 30px;
-    --lines-top: 216px;
+    --lyric: 23px;
+    --lyric-row: 31.4px;
+    --lines-top: 148px;
     translate: calc(var(--np-pad) - 12px) var(--lines-top);
     width: calc(100cqw - 2 * var(--np-pad) + 24px);
-  }
-}
-@container stage (width < 600px) {
-  .replica .np-source {
-    display: none;
   }
 }
 @container stage (width < 560px) {
@@ -2845,119 +2538,76 @@
     --np-pad: 20px;
     --side: 20px;
   }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-cover {
-    width: 120px;
-  }
-  .replica[data-view="lyrics"][data-has-lyrics="true"] .np-title {
-    font-size: 24px;
-  }
-  .replica .lyrics {
-    --lyric: 20px;
-    --lyric-row: 27.3px;
-    --lines-top: 208px;
-  }
 }
 
-/* ---------- The player bar: what it gives up as it narrows (bottom_bar.slint) ----------
-   The time row narrows first; then, each where keeping it would crowd the title: the
-   volume's slider, the Lyrics button, the volume's button ("squeezed": the middle column
-   keeps to its least and sits by the right-hand group), Shuffle and Repeat, Not for me, and
-   the times, when the seek line runs along the bar's foot. Widths are the bar's. */
-/* The bar’s own columns: a container can’t ask about itself, so these ask the window’s
-   (`app`), whose width is the bar’s and its two 10 px insets. */
-@container app (width < 1120px) {
-  .replica .bar {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+/* ---------- The player bar as it narrows ----------
+   The heart goes under 1040 px, keeping its place, and the line gets shorter; under 800 px only
+   Play, Next, Up next and the menu are left beside the song, and the line runs along the foot.
+   (The app opens Up next from its menu there.) A container can't ask about itself, so what
+   changes the bar's own columns asks the window's width. */
+@container app (width < 1040px) {
+  .replica .transport .like {
+    visibility: hidden;
+  }
+  .replica .seek {
+    width: min(300px, 100cqw - 528px);
   }
 }
-@container app (width < 666px) {
+@container app (width < 800px) {
+  .replica .transport > :is(.like, [data-act="shuffle"], [data-act="previous"], .repeat, .lyr),
+  .replica .vol,
+  .replica .seek .time {
+    display: none;
+  }
   .replica .bar {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    column-gap: 12px;
+    padding-left: 10px;
+    border-radius: 16px;
   }
-}
-/* Without the times (the bar under 526 px) its row comes up onto the cover's middle, one row
-   above the seek line along the foot, as the app's does. */
-@container app (width < 546px) {
-  .replica .bar {
-    padding-bottom: 12px;
-  }
-}
-@container pbar (width < 1100px) {
-  .replica .seek {
-    width: min(560px, max(280px, 100cqw - 720px));
-  }
-}
-@container pbar (width < 790px) {
-  .replica .volume {
-    display: none;
-  }
-}
-@container pbar (width < 686px) {
-  .replica .bar-end .lyr {
-    display: none;
-  }
-}
-@container pbar (width < 646px) {
-  .replica .bar-end .mute {
-    display: none;
-  }
-  .replica .seek {
-    width: 240px;
-  }
-}
-@container pbar (width < 606px) {
-  .replica .bar [data-act="shuffle"],
-  .replica .bar [data-act="repeat"] {
-    display: none;
-  }
-  .replica .seek {
-    width: 200px;
-  }
-}
-@container pbar (width < 566px) {
-  .replica .bar-end .nfm {
-    display: none;
-  }
-}
-@container pbar (width < 526px) {
-  .replica .bar-mid {
-    padding-top: 0;
-  }
-  /* Without the times the song's tile ends above the seek line along the foot, as the app's
-     does (8 px from the top, 20 px from the foot), not on it. */
   .replica .bar-song {
-    height: 60px;
+    gap: 14px;
+    height: 48px;
+    margin-block: 10px 16px;
+  }
+  .replica .bar-cover {
+    width: 48px;
+    height: 48px;
+    border-radius: 8px;
+  }
+  .replica:is([data-view="now"], [data-view="lyrics"]) {
+    & .bar-veil {
+      inset: 6px;
+    }
+    & .bar-text {
+      margin-left: -8px;
+    }
+  }
+  .replica .bar-mid {
+    padding: 12px 6px 0 0;
+  }
+  .replica .bar-end {
+    height: 68px;
   }
   .replica .seek {
     position: absolute;
-    left: 16px;
-    right: 16px;
-    bottom: 4px;
+    inset: auto 14px 0;
     display: block;
     width: auto;
-  }
-  .replica .seek .time {
-    display: none;
+    margin: 0;
   }
 }
 
 /* ---------- Glass that can't blur: opaque ----------
    Where the browser has no backdrop-filter, or the visitor asks for less transparency, the
-   frosted surfaces take their opaque bases (the app's bar-cut: the base under the same tint),
-   so nothing busy shows through their text. */
+   toast takes its opaque base, so nothing busy shows through its text. */
 @supports not (backdrop-filter: blur(1px)) {
   .replica {
-    --g-bar: color-mix(in srgb, #f9f9fb calc(var(--light) * 100%), #141418);
-    --g-sheet: var(--g-solid-sheet);
     --g-toast: var(--g-solid-sheet);
   }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .replica {
     --glass-blur: none;
-    --g-bar: color-mix(in srgb, #f9f9fb calc(var(--light) * 100%), #141418);
-    --g-sheet: var(--g-solid-sheet);
     --g-toast: var(--g-solid-sheet);
   }
 }
@@ -2980,20 +2630,19 @@
 
 /* ---------- The transport outside the window (src/scripts/below/outside.ts) ----------
    The player bar is gone for the eye, the pointer and the ear, and the room it kept goes to
-   the cover, the lines and the queue. ("Playing from", over the cover, leads nowhere then.) */
+   the cover, the lines and the queue. */
 .replica[data-transport="external"] {
   --bar-clear: 0px;
-  & :is(.bar, .np-source) {
+  & .bar {
     display: none;
   }
-  /* A phone's window is drawn small: its lines are the app's own Text size "Large" (now_playing.slint
-     hd-lyric: 24 px, 26 from 560 px on), where the page's other windows show "Medium". */
+  /* A phone's window is drawn small: its lines are the app's own Text size "Large" (24 px, 28 from 560 px on), where the page's other windows show "Medium". */
   & .lyrics {
     --lyric: 24px;
     --lyric-row: 32.8px;
     @container stage (width >= 560px) {
-      --lyric: 26px;
-      --lyric-row: 36px;
+      --lyric: 28px;
+      --lyric-row: 38.2px;
     }
   }
   /* What a choice outside shows is there in its first picture: fading in, the page and the
@@ -3020,4 +2669,12 @@
 :root[data-plain-lyrics] .replica .line {
   filter: none;
   text-shadow: none;
+}
+@keyframes bar-dance {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: none;
+  }
 }

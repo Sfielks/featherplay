@@ -121,6 +121,20 @@ export async function faded(page: Page, selector: string) {
     .toBe(0);
 }
 
+/** Waits until nothing in the element is easing or gliding any more (what repeats for ever aside), for
+ *  two looks in a row: a song's words can set off after its colours. */
+export async function rests(page: Page, selector: string) {
+  let calm = 0;
+  await expect
+    .poll(async () => {
+      const moving = await page.locator(selector).first().evaluate((el) =>
+        el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && Number(a.effect!.getComputedTiming().endTime) < 3000).length);
+      calm = moving ? 0 : calm + 1;
+      return calm;
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(1);
+}
+
 /** Waits until the page wears this song's colour: the ground behind it (src/demo/desk.ts) shows it, no
  *  fade to it or on from it is under way, and nothing else on the page is easing to its place (a line that
  *  runs to the song's end aside). Measured sooner, the ground is still the last song's. */
@@ -145,7 +159,8 @@ export async function grip(page: Page) {
   return page.locator("[data-window] [data-replica]").evaluate((e: HTMLElement) => {
     const b = e.getBoundingClientRect();
     const k = b.width / e.offsetWidth;
-    return { x: b.left + 96 * k, y: b.top + 18 * k, width: 10 * k, height: 12 * k };
+    // (Free space: past the Lyrics pill of the song's page, before the browse pages' buttons.)
+    return { x: b.left + 180 * k, y: b.top + 18 * k, width: 10 * k, height: 12 * k };
   });
 }
 

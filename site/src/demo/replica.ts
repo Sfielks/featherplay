@@ -10,6 +10,7 @@ import {
   lineNow,
   lyricsSource,
   moving,
+  songsLeft,
   type Player,
   type PlayerState,
   type QueueTab,
@@ -93,9 +94,11 @@ function songRow(template: HTMLElement | null, song: Song, current: boolean, pla
   const t = row.querySelector(".t");
   const a = row.querySelector(".a");
   const d = row.querySelector(".dur");
+  const al = row.querySelector(".row-album");
   if (t) t.textContent = song.title;
   if (a) a.textContent = song.artist;
   if (d) d.textContent = formatTime(song.durationMs);
+  if (al) al.textContent = song.album?.title ?? "";
   return row;
 }
 
@@ -263,25 +266,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   const toastText = $(root, "[data-toast-text]");
   const npCover = $(root, ".np-cover");
   const npText = $(root, ".np-text");
-  // Home's card's title: 40 px on one line where that holds it, else 32 px on up to two
-  // (hero.slint). Measured as the song changes on Home and as the card's width changes (the
-  // page shown, the window resized, Up next opened).
-  const bandTitle = $(root, "[data-resume-title]");
-  const fitTitle = () => {
-    if (!bandTitle?.clientWidth) return;
-    delete bandTitle.dataset.fit;
-    if (bandTitle.scrollWidth > bandTitle.clientWidth) bandTitle.dataset.fit = "m";
-  };
-  if (bandTitle) {
-    let titleW = -1;
-    new ResizeObserver(([e]) => {
-      const w = Math.round(e.contentRect.width);
-      if (w !== titleW) {
-        titleW = w;
-        fitTitle();
-      }
-    }).observe(bandTitle);
-  }
+  const menu = $<HTMLDetailsElement>(root, ".more")!;
 
   let last: {
     view?: View;
@@ -312,7 +297,6 @@ function bindReplica(root: HTMLElement, player: Player) {
     likedList?: string;
     toast?: number | null;
     run?: string;
-    next?: string;
     transport?: string;
   } = {};
 
@@ -369,6 +353,11 @@ function bindReplica(root: HTMLElement, player: Player) {
   // --- What the visitor does ---------------------------------------------------------
   root.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === "Escape" && menu.open) {
+      menu.open = false;
+      $(menu, "summary")!.focus();
+      return e.preventDefault();
+    }
     if (e.key === "Escape" && sheetOpener) {
       e.preventDefault();
       const opener = sheetOpener;
@@ -393,6 +382,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   root.addEventListener("click", (e) => {
     const target = (e.target as Element).closest<HTMLElement>("[data-play], [data-act], [data-page], [data-tab], [data-chip], .line");
     if (!(e.target as Element).closest('.sidebar, [data-act="sidebar"]')) closeOver();
+    if (!(e.target as Element).closest("summary")) menu.open = false;
     if (!target || !root.contains(target)) return;
     // A click on a control with a tooltip hides the tooltip until the pointer leaves.
     const tipped = target.closest<HTMLElement>(".fp-tipped");
@@ -456,7 +446,7 @@ function bindReplica(root: HTMLElement, player: Player) {
       // At zero, the button brings the sound back.
       mute: () => (s.volume === 0 ? player.setVolume(0.7) : player.toggleMute()),
       clear: () => target.getAttribute("aria-disabled") !== "true" && player.clearQueue(),
-      // "Playing from" (and Home's card's source): the demo's songs are a list of its own.
+      // "Playing from" on Home's card: the demo's songs are a list of its own.
       source: () => {
         player.setQueueTab("next");
         if (compact) return setSheet(target);
@@ -640,16 +630,16 @@ function bindReplica(root: HTMLElement, player: Player) {
         img.src = song.cover;
       }
       setAll(root, "[data-bar-title], [data-np-title], [data-resume-title]", (el) => (el.textContent = song.title));
-      // "album · year" under the artist; no line for a track without an album.
+      // "Album, year" under the artist; no line for a track without an album.
       setAll(root, "[data-np-album]", (el) => {
         el.title = albumLine(song);
         el.hidden = !song.album;
       });
       setAll(root, "[data-np-release]", (el) => (el.textContent = song.album?.title ?? ""));
-      setAll(root, "[data-np-year]", (el) => (el.textContent = song.album ? ` · ${song.album.year}` : ""));
+      setAll(root, "[data-np-year]", (el) => (el.textContent = song.album ? `, ${song.album.year}` : ""));
       setAll(root, "[data-bar-artist], [data-np-artist], [data-resume-artist]", (el) => (el.textContent = song.artist));
-      setAll(root, "[data-band-album]", (el) => (el.textContent = song.album ? ` · ${albumLine(song)}` : ""));
-      if (view === "home") fitTitle();
+      setAll(root, "[data-band-album]", (el) => (el.textContent = song.album ? `${song.album.title} · ${song.album.year}` : ""));
+      setAll(root, "[data-band-face]", (el) => (el.textContent = song.artist[0]));
       setAll(root, "[data-bar-duration]", (el) => (el.textContent = formatTime(song.durationMs)));
       setAll(root, "[data-similar]", (el) => (el.textContent = `Similar to ${song.title}`));
       setAll(root, "[data-row]", (el) =>
@@ -676,20 +666,6 @@ function bindReplica(root: HTMLElement, player: Player) {
       last.second = undefined;
       last.liked = undefined;
       setGlow(song.colour);
-    }
-
-    // Home's card: "Next" and the song after this one in the queue, or no line at its end.
-    const nextKey = `${song?.id}|${s.queueEnd}`;
-    if (nextKey !== last.next) {
-      const at = song ? songs.findIndex((x) => x.id === song.id) : -1;
-      const after = at >= 0 && at + 1 < s.queueEnd ? songs[at + 1] : null;
-      setAll(root, "[data-band-next]", (el) => (el.hidden = !after));
-      if (after) {
-        for (const img of $$<HTMLImageElement>(root, "[data-band-next-cover]")) img.src = after.cover;
-        setAll(root, "[data-band-next-title]", (el) => (el.textContent = after.title));
-        setAll(root, "[data-band-next-artist]", (el) => (el.textContent = ` · ${after.artist}`));
-      }
-      last.next = nextKey;
     }
 
     if (s.playing !== last.playing || songChanged) {
@@ -806,17 +782,8 @@ function bindReplica(root: HTMLElement, player: Player) {
     const tab: QueueTab = s.queueTab === "lyrics" && !lyricsTab ? "next" : s.queueTab;
     const tabs = `${tab}|${lyricsTab}`;
     if (tabs !== last.tabs) {
-      // The tab count changing resizes the pill: it jumps to its place rather than glide
-      // there from where the old width put it.
-      const pill = $(root, ".tab-pill");
-      const recount = last.tabs !== undefined && last.tabs.endsWith(String(!lyricsTab));
-      if (pill && recount) pill.style.transition = "none";
       root.dataset.queueTab = tab;
       root.dataset.lyricsTab = String(lyricsTab);
-      if (pill && recount) {
-        void pill.offsetWidth;
-        pill.style.transition = "";
-      }
       setAll(root, "[data-tab]", (el) => {
         el.setAttribute("aria-selected", String(el.dataset.tab === tab));
         el.tabIndex = el.dataset.tab === tab ? 0 : -1;
@@ -838,6 +805,16 @@ function bindReplica(root: HTMLElement, player: Player) {
         if (li) li.hidden = i < at || i >= s.queueEnd;
       });
       const none = at + 1 >= s.queueEnd;
+      const after = songs.slice(at + 1, s.queueEnd);
+      // How much is left, the line under the song for those before it, and Home's next three.
+      setAll(root, "[data-left]", (el) => (el.textContent = songsLeft(after, el.dataset.left)));
+      setAll(root, "[data-earlier]", (el) => {
+        el.hidden = at < 1;
+        el.firstChild!.textContent = `${at} earlier song${at > 1 ? "s" : ""}`;
+      });
+      fill($(root, "[data-band-rows]"), after.slice(0, 3).map((x) => x.id), null);
+      setAll(root, "[data-band-all]", (el) => (el.textContent = `Show all ${after.length}`));
+      setAll(root, ".band-next", (el) => (el.hidden = none));
       setAll(root, "[data-up-empty]", (el) => (el.hidden = !none));
       setAll(root, '[data-act="clear"]', (el) => el.setAttribute("aria-disabled", String(none)));
       keepFocus('[data-act="clear"]');

@@ -198,7 +198,7 @@ function inks(worst, ground, hue, dark) {
     past,
   };
 }
-function field(blurred, dark) {
+function field(blurred, dark, grounds) {
   const small = blurred.map((p) => tone(p, dark));
   const ground = quantise(mean(small, 4, 20));
   const m = toLch(ground);
@@ -207,7 +207,8 @@ function field(blurred, dark) {
   const bands = [];
   for (let k = 0; k <= 16; k++) bands.push(mix(st[0], st[1], k / 16), mix(st[1], st[2], k / 16));
   const sign = dark ? 1 : -1;
-  const worst = [...shown(grid(small)), ...bands].reduce((w, p) => (sign * luminance(p) > sign * luminance(w) ? p : w), ground);
+  // (The window's own grounds under the lines too: DRAWN, below.)
+  const worst = [...shown(grid(small)), ...bands, ...grounds].reduce((w, p) => (sign * luminance(p) > sign * luminance(w) ? p : w), ground);
   return { stops: st, card, band: floored(ground, dark), ink: inks(worst, ground, m, dark) };
 }
 // Home's Now playing card: the field's mean held to a floor (pages/home/hero.slint
@@ -221,6 +222,38 @@ function floored(c, dark) {
   if (ch < 0.03) return quantise(toSrgb({ l: clamp(l, 0.93, 0.95), c: 0, h }));
   return quantise(toSrgb({ l: clamp(l, 0.89, 0.92), c: Math.min(ch, 0.035), h }));
 }
+
+// The window's colours since the app's redraw, read from its own pictures of these songs (the
+// song's page and Home, both themes), so the demo is the app and not a second sum: the song
+// page's light, its head and foot, the Up next card and the bar on it; the bar and Up next over
+// the other pages; Home's card from the art's edge to its end.
+const DRAWN = ["glow", "head", "foot", "panel", "dock", "bar", "side", "lead", "tail"];
+const drawn = {
+  "california-lullabye": {
+    d: "5a1c0a 240a11 260a0d 3c1f1f 341515 321d1d 3a2626 471b0d 49241d",
+    l: "ffe6da f6d5dc f6d4d5 faeded f7e3e3 f7e5e5 faefef fad7cb f5d7d1",
+  },
+  "invisible-light": {
+    d: "212d65 131848 0a1240 1e2952 141f4c 1a234a 232c4f 1d2552 252e4f",
+    l: "e4eeff dce6ff d5e2fe f0f4ff e5ecff e2edff eef4ff d5e0fc d7e0f9",
+  },
+  "she-dreams-in-blue": {
+    d: "072b5b 051d42 01142f 132744 081e3d 12294c 1d3252 152d50 1c314e",
+    l: "dbedff d3e7ff cbe1fe ebf2fc dfeafb e1f2ff eef9ff d3e6fe d5e7fc",
+  },
+  "watching-seabirds-soar": {
+    d: "003c3d 002d2f 001a1c 0f3031 002729 003133 12393b 013638 03383a",
+    l: "c3fbfa b7fafb abeeee e2f7f7 cff2f2 d8f8f8 eafdfd c6edee cbecec",
+  },
+  "origami": {
+    d: "492c00 1c0f01 1e1002 342514 2c1c09 2b2212 332b1d 392809 3b2e13",
+    l: "fdeccf e9dcc5 ecdcc4 f5f0e8 f1e8d9 f0eade f6f2eb eddfc4 e9ddc8",
+  },
+  "in-this-moment": {
+    d: "35190d 321105 321c13 3f2b22 372218 372b20 3f342a 3a2a1d 3d2c1e",
+    l: "f9e4d7 fedecc fde6d8 fff9f4 fcf0e7 fef5ed fffaf5 ebe5e0 e8e8e8",
+  },
+};
 
 const hex = (c) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 
@@ -245,7 +278,8 @@ for (const [id, cover] of Object.entries(covers)) {
   for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = data[i * 4 + c];
   const small = resize(rgb, w, h, SMALL);
   blur(small, SMALL, 3, 3);
-  const [d, l] = [field(small, true), field(small, false)];
+  const lit = (t) => drawn[id][t].split(" ").slice(0, 4).map((c) => [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255));
+  const [d, l] = [field(small, true, lit("d")), field(small, false, lit("l"))];
   const vars = (f, t) =>
     [
       `--f${t}-top: ${hex(f.stops[0])};`,
@@ -257,6 +291,7 @@ for (const [id, cover] of Object.entries(covers)) {
       `--f${t}-ink1: ${hex(f.ink.current)};`,
       `--f${t}-ink2: ${hex(f.ink.next)};`,
       `--f${t}-ink3: ${hex(f.ink.past)};`,
+      ...drawn[id][t].split(" ").map((c, i) => `--f${t}-${DRAWN[i]}: #${c};`),
     ].join(" ");
   rules.push(`[data-song="${id}"] {\n  ${vars(d, "d")}\n  ${vars(l, "l")}\n}`);
 }
@@ -268,7 +303,9 @@ writeFileSync(
    follow/backdrop.rs makes it. Per theme (d dark, l light): the bands at the page's top, 55 %
    down and foot; the Up next card's and the bar's tint; the field's mean (the side tab's lyrics
    card) and Home's card's colour, the mean held to a floor; the lyrics' inks (playing, to come,
-   sung). replica.css and pieces.css mix each pair on --light. The --w- are the colours as
+   sung). Then the window's colours as the app draws them now: the song page's light, head and
+   foot, its Up next card and bar, the bar and Up next over the other pages, and Home's card from
+   the art's edge to its end. replica.css and pieces.css mix each pair on --light. The --w- are the colours as
    painted, registered so a song change fades them (they paint gradients). */
 @property --w-band { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-top { syntax: "<color>"; inherits: false; initial-value: transparent; }

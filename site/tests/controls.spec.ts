@@ -16,13 +16,19 @@ async function ready(page: Page) {
 
 }
 
+/** "Not for me", in the bar's menu. */
+async function notForMe(page: Page) {
+  await bar(page).locator(".more summary").click();
+  await bar(page).getByRole("button", { name: "Not for me" }).click();
+}
+
 test("the play button morphs into a rounded square while playing, the glyph turning", async ({ page }) => {
   await ready(page);
   const play = bar(page).locator(".fp-play");
-  await expect(play).toHaveCSS("border-top-left-radius", "24px");
+  await expect(play).toHaveCSS("border-top-left-radius", "22px");
   await play.click();
   await expect(play).toHaveAttribute("aria-label", "Pause");
-  await expect.poll(() => play.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("14.4px");
+  await expect.poll(() => play.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("13.2px");
   await expect(play.locator(".i-pause")).toHaveCSS("opacity", "1");
   await expect(play.locator(".i-play")).toHaveCSS("opacity", "0");
 });
@@ -43,13 +49,31 @@ test("Not for me skips the song, says so in a toast, and Undo brings it back", a
   await ready(page);
   const title = bar(page).locator("[data-bar-title]");
   const before = await title.textContent();
-  await bar(page).getByRole("button", { name: "Not for me" }).click();
+  await notForMe(page);
   await expect(title).not.toHaveText(before!);
   const toast = replica(page).locator("[data-toast]");
   await expect(toast).toContainText("Marked as not for me");
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(title).toHaveText(before!);
   await expect(toast).toBeHidden();
+});
+
+test("the bar's menu opens and works by keyboard, and Escape or a press elsewhere closes it", async ({ page }) => {
+  await ready(page);
+  const more = bar(page).locator(".more");
+  const button = more.locator("summary");
+  const item = more.getByRole("button", { name: "Not for me" });
+  await button.press("Enter");
+  await expect(item).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(item).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(item).toBeHidden();
+  await expect(button).toBeFocused();
+  await button.press("Enter");
+  await expect(item).toBeVisible();
+  await replica(page).locator("[data-np-title]").click();
+  await expect(item).toBeHidden();
 });
 
 test("Up next and Related are tabs; Related lists songs like this one", async ({ page }) => {
@@ -80,12 +104,12 @@ test("the sidebar's toggle folds the sidebar to its icon rail and back", async (
   await replica(page).getByRole("button", { name: "Back", exact: true }).click();
   const sidebar = replica(page).locator(".sidebar");
   const width = () => sidebar.evaluate((e: HTMLElement) => e.offsetWidth);
-  await expect.poll(width).toBe(240);
+  await expect.poll(width).toBe(232);
   await replica(page).getByRole("button", { name: "Collapse sidebar" }).click();
   await expect.poll(width).toBe(72);
   await expect(sidebar.getByRole("button", { name: "Home", exact: true }).locator("span")).toBeHidden();
   await replica(page).getByRole("button", { name: "Expand sidebar" }).click();
-  await expect.poll(width).toBe(240);
+  await expect.poll(width).toBe(232);
   await expect(sidebar.getByRole("button", { name: "Home", exact: true }).locator("span")).toBeVisible();
 });
 
@@ -100,7 +124,7 @@ test("beside the window's own rail the toggle opens the full sidebar over the pa
   const main = replica(page).locator(".main");
   const mainX = await main.evaluate((e: HTMLElement) => e.offsetLeft);
   await replica(page).getByRole("button", { name: "Expand sidebar" }).click();
-  await expect.poll(width).toBe(240);
+  await expect.poll(width).toBe(232);
   expect(await main.evaluate((e: HTMLElement) => e.offsetLeft)).toBe(mainX);
   await sidebar.getByRole("button", { name: "Stats", exact: true }).click();
   await expect(replica(page).locator('[data-pane="stats"]')).toBeVisible();
@@ -157,23 +181,25 @@ test("the lyrics toggle glides the cover to its place and fades the lines", asyn
   await expect(replica(page).locator(".lyrics")).toHaveCSS("opacity", "1");
 });
 
-test("the playing row shows the app's playing mark, travelling only while playing", async ({ page }) => {
+test("the playing row's cover shows the app's bars, moving only while playing", async ({ page }) => {
   await ready(page);
-  const mark = replica(page).locator('.queue [data-row][aria-current="true"] .fp-mark');
-  await expect(mark).toBeVisible();
-  const anim = () => mark.locator(".travel").evaluate((el) => getComputedStyle(el).animationName);
-  expect(await anim()).toBe("none");
+  const cover = replica(page).locator('.queue [data-row][aria-current="true"] .cover-play');
+  await expect(cover).toHaveCSS("opacity", "1");
+  await expect(cover.locator(".bars")).toBeHidden();
+  await expect(cover.locator(".i-pause")).toBeVisible();
   await bar(page).locator(".fp-play").click();
-  await expect.poll(anim).toBe("fp-mark-travel");
+  await expect(cover.locator(".bars")).toBeVisible();
+  await expect(cover.locator(".i-pause")).toBeHidden();
+  await expect(cover.locator(".bars i").first()).toHaveCSS("animation-name", "bar-dance");
 });
 
-test("hovering Not for me for a moment shows what it does", async ({ page }) => {
+test("hovering the microphone for a moment shows what it does", async ({ page }) => {
   await ready(page);
-  const tip = bar(page).locator(".nfm .fp-tip");
+  const tip = bar(page).locator(".lyr .fp-tip");
   // hover() can scroll the pinned window back into the fold. Move straight
   // to the visible button, as a pointer crossing the bar would.
   await page.evaluate(() => document.fonts.ready);
-  const box = (await bar(page).getByRole("button", { name: "Not for me" }).boundingBox())!;
+  const box = (await bar(page).locator("[data-lyrics-toggle]").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(tip).toHaveCSS("opacity", "1", { timeout: 2000 });
 });
@@ -183,7 +209,7 @@ test("the toast stays while the pointer rests on it, whatever the other players'
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
   await ready(page);
-  await bar(page).getByRole("button", { name: "Not for me" }).click();
+  await notForMe(page);
   const toast = replica(page).locator("[data-toast]");
   await expect(toast).toBeVisible();
   await toast.hover();
@@ -202,7 +228,7 @@ test("the toast is announced once, from one live region that's always on the pag
   await expect(live).toBeAttached();
   // The visual toasts aren't live regions themselves (one per player would repeat it).
   await expect(page.locator('[data-toast][role="status"]')).toHaveCount(0);
-  await bar(page).getByRole("button", { name: "Not for me" }).click();
+  await notForMe(page);
   await expect(live).toHaveText("Marked as not for me");
 });
 

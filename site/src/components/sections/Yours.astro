@@ -5,9 +5,10 @@
 // Choosing changes it at once. Each cover shows once and plays its release's first song.
 // Narrower screens show the same window scaled to fit. On a phone it is only looked at (the page's
 // dock is its player bar: src/scripts/below/outside.ts), the covers a row to swipe under it.
+import Icon from "../Icon.astro";
 import Segmented from "../Segmented.astro";
 import { demoStart, releases, songById } from "../../data/songs";
-import { albumLine, currentLineIndex, formatTime } from "../../demo/player";
+import { albumLine, currentLineIndex } from "../../demo/player";
 import { lineDistance } from "../../demo/lyric-lines";
 
 const song = songById(demoStart.songId)!;
@@ -92,10 +93,9 @@ import { phoneNotes } from "../../data/notes";
               </div>
               <div class="bar">
                 <div class="bar-song">
-                  <span class="bar-cover-wrap"><img class="bar-cover" src={song.cover} width="56" height="56" alt="" loading="lazy" decoding="async" /></span>
+                  <span class="bar-cover-wrap"><img class="bar-cover" src={song.cover} width="48" height="48" alt="" loading="lazy" decoding="async" /><span class="bar-veil"><Icon name="chevronDown" size={20} class="i-down" /></span></span>
                   <span class="bar-text"><span class="bar-title">{song.title}</span><span class="bar-artist">{song.artist}</span></span>
                 </div>
-                <span class="time end">{formatTime(song.durationMs)}</span>
               </div>
             </div>
           </div>
@@ -184,7 +184,7 @@ import { phoneNotes } from "../../data/notes";
   }
   /* A recessed piece of the desk for the window to stand on: a step darker than the panel in
      dark, a warm shade of the paper in light. */
-  .stage {
+  .yours > .stage {
     position: relative;
     display: grid;
     place-items: center;
@@ -253,7 +253,7 @@ import { phoneNotes } from "../../data/notes";
     .yours {
       grid-template-columns: minmax(0, 1fr);
     }
-    .stage {
+    .yours > .stage {
       margin: 0 calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad));
       padding: var(--s6) var(--s4);
       box-shadow: inset 0 1px 0 var(--panel-edge);
@@ -279,7 +279,7 @@ import { phoneNotes } from "../../data/notes";
     .picks {
       display: contents;
     }
-    .stage {
+    .yours > .stage {
       order: 1;
       display: block;
       width: clamp(210px, min(100%, (100svh - 452px) * 0.8), 380px);

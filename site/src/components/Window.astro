@@ -197,7 +197,7 @@ const song = songById(demoStart.songId)!;
   }
   /* Keep the same layers between the two layouts. Dropping them at
      either end changed the sharpness of the text on scaled displays. */
-  .window[data-pinned] :global(:is(.stage-wash, .caption, .np-cover, .np-text, .lyrics, .queue, .bar, .bar-song, .transport, .bar-end, .seek, .lyr-acts, .lyrics-pill)) {
+  .window[data-pinned] :global(:is(.stage-wash, .caption, .np-cover, .np-text, .lyrics, .queue, .bar, .bar-song, .transport, .bar-end, .seek)) {
     will-change: transform;
   }
   .window[data-morph] :global(:is(.stage-wash, .np-cover, .bar, .bar-song, .transport, .bar-end, .seek)) {
@@ -224,7 +224,7 @@ const song = songById(demoStart.songId)!;
   .window[data-morph] :global(.queue) {
     transform-origin: 100% 0;
   }
-  .window[data-morph] :global(:is(.queue, .lyrics, .lyr-acts, .lyrics-pill)) {
+  .window[data-morph] :global(:is(.queue, .lyrics)) {
     transition: none !important;
   }
   /* A sleeve carried over it: a ring, the window saying it will take it. */

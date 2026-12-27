@@ -13,6 +13,8 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (t: number) => t * t * (3 - 2 * t);
 /** How long the lyrics take, at the least, to come back once they have wrapped again. */
 const LINES_MS = 110;
+/** The bar's inset and height in a window this wide (replica.css: narrow under 800 px). */
+const barOf = (w: number) => (w < 800 ? [8, 74] : [12, 92]);
 const px = (v: number) => v.toFixed(2) + "px";
 
 export function morpher(win: WindowController) {
@@ -28,18 +30,18 @@ export function morpher(win: WindowController) {
   const lyrics = one(".lyrics");
   const list = one(".lyrics [data-lines]");
   const queue = one(".queue");
-  const actions = [one(".lyr-acts"), one(".lyrics-pill")];
   const song = one(".bar-song");
   const transport = one(".transport");
+  const play = one(".play");
   const endBar = one(".bar-end");
   const seek = one(".seek");
   const fade = [...el.querySelectorAll<HTMLElement>([
     ".app > :not(.main, .bar, .stage-wash)", ".main > :not(.stage)", ".stage > :not(.np, .back, .lyrics)",
-    ".np-text", ".titlebar > :not(.caption)", ".bar-text", ".seek", ".transport > :is(:first-child, :last-child)",
-    ".bar-end > :not(.queue-btn)",
+    ".np-text", ".titlebar > :not(.caption)", ".bar-text", ".seek",
+    ".transport > :not(.play-tipped, [data-act=next])", ".vol",
   ].join(","))];
   for (const n of fade) n.setAttribute("data-morph-fade", "");
-  const moved = [wash, caption, cover, title, lyrics, queue, bar, song, transport, endBar, seek, ...actions];
+  const moved = [wash, caption, cover, title, lyrics, queue, bar, song, transport, endBar, seek];
   let run: ReturnType<typeof measure> | undefined;
 
   const sings = () => replica.dataset.view === "lyrics" && replica.dataset.hasLyrics === "true";
@@ -69,10 +71,9 @@ export function morpher(win: WindowController) {
     }
     return {
       w: f.w, h: f.h, cover: box(cover), bar: box(bar), song: box(song),
-      transport: box(transport), end: box(endBar), seek: box(seek),
+      transport: box(transport), play: box(play), end: box(endBar), seek: box(seek),
       panel, font: parseFloat(getComputedStyle(lyrics).getPropertyValue("--lyric")),
       lyrics: sings(),
-      queue: box(queue).w,
     };
   }
 
@@ -149,26 +150,29 @@ export function morpher(win: WindowController) {
       lyrics.style.opacity = (1 - smooth(seg(u, 0.6, 0.94))).toFixed(3);
       lyrics.toggleAttribute("data-faded", Number(lyrics.style.opacity) < 0.3);
     }
-    // Keep the queue inside the closing right edge, leaving its header
-    // controls clear of the window buttons.
+    // Keep the queue inside the closing right edge.
     const shrink = 0.65 * u;
     queue.style.transform = `translateX(${px(dw)}) scale(${1 - shrink})`;
-    for (const n of actions) n.style.transform = `translateX(${px(dw + r.queue * shrink)})`;
 
-    // Stretch just the glass. Counter-scale each group about its left edge and
-    // bring the play button to the centre, the song and queue to the ends.
-    const k = (r.bar.w + dw) / r.bar.w;
-    bar.style.transform = `translateY(${px(dh)}) scaleX(${k})`;
-    bar.style.borderRadius = `${px(20 / k)} / 20px`;
+    // Stretch just the bar, between its two heights and insets (replica.css). Counter-scale
+    // each group about its corner and bring the play button to the centre, the song and the
+    // queue to the ends.
+    const [ga, ha] = barOf(a.w), [gb, hb] = barOf(b.w);
+    const gap = lerp(ga, gb, t), high = lerp(ha, hb, t);
+    const k = (W - 2 * gap) / r.bar.w, ky = high / r.bar.h;
+    bar.style.transform = `translate(${px(gap - r.bar.x)}, ${px(H - gap - high - r.bar.y)}) scale(${k}, ${ky})`;
+    bar.style.borderRadius = `${px(20 / k)} / ${px(20 / ky)}`;
     const place = (node: HTMLElement, box: typeof c, left: number) => {
-      const dx = (left - r.bar.x) / k - (box.x - r.bar.x);
+      const dx = (left - gap) / k - (box.x - r.bar.x);
+      const top = box.y - r.bar.y;
       const lift = node === transport ? 9 : 0;
-      const dy = node === seek ? 0 : (r.bar.y + r.bar.h / 2 - lift - box.y - box.h / 2) * u;
-      node.style.transform = `translate(${px(dx)}, ${px(dy)}) scaleX(${1 / k})`;
+      const dy = (node === seek ? top + high - r.bar.h : lerp(top, (high - box.h) / 2 - lift, u)) / ky - top;
+      node.style.transform = `translate(${px(dx)}, ${px(dy)}) scale(${1 / k}, ${1 / ky})`;
     };
-    place(song, r.song, r.song.x);
-    place(endBar, r.end, r.end.x + dw);
-    place(transport, r.transport, lerp(r.transport.x + dw / 2, (W - r.transport.w) / 2, u));
+    place(song, r.song, r.song.x + gap - r.bar.x);
+    place(endBar, r.end, W - gap - r.bar.w - r.bar.x + r.end.x);
+    const middle = r.play.x + r.play.w / 2 - r.transport.x;
+    place(transport, r.transport, lerp(r.transport.x + dw / 2, W / 2 - middle, u));
     place(seek, r.seek, r.seek.x + dw / 2);
     return f;
   }

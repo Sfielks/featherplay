@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./test";
-import { faded, wake, wears, withoutLyrics } from "./helpers";
+import { faded, rests, wake, wears, withoutLyrics } from "./helpers";
 import { textContrast } from "./contrast";
 import { releases, set, songs } from "../src/data/songs";
 import { albumLine, formatTime } from "../src/demo/player";
@@ -48,7 +48,7 @@ test("clicking a Home card plays it and the glow takes its colour", async ({ pag
   await expect.poll(() => rootGlow(page)).toMatch(new RegExp(`^(${mid.colour}|${esc(rgb(mid.colour))})$`, "i"));
 });
 
-test("Home's first row: the card beside the Shortcuts, no label on its art, and N more counts the rest", async ({ page }) => {
+test("Home's first row: the card beside the Shortcuts, no label on its art, and what comes next on it", async ({ page }) => {
   await page.goto("/#app");
   await wake(page);
 
@@ -66,18 +66,16 @@ test("Home's first row: the card beside the Shortcuts, no label on its art, and 
   // No "Playing" or "Paused" on the art (the app dropped it in 0.6.1): paused shows through Resume.
   await expect(r.locator(".band-art")).toHaveText("");
   await expect(r.locator(".band-resume")).toBeVisible();
-  await expect(r.locator("[data-band-next-title]")).toHaveText(second.title);
-  // Shown tiles and the count behind "N more" add up to the shortcuts (Liked songs, the
-  // playlists, the releases).
-  const all = 1 + set.playlists.length + releases.length;
-  const shown = await r.locator(".shortcuts > li:not(.sc-more-li):visible").count();
-  await expect(r.locator(".sc-more .t")).toHaveText(`${all - shown} more`, { useInnerText: true });
-  // Its square is a pile of the first hidden ones' covers, three at most.
-  await expect(r.locator(".sc-pile img:visible")).toHaveCount(Math.min(3, all - shown));
-  // Playing: Resume steps aside.
+  // The three songs after this one, and how many there are.
+  await expect(r.locator("[data-band-rows] .t")).toHaveText(songs.slice(1, 4).map((s) => s.title));
+  await expect(r.locator("[data-band-all]")).toHaveText(`Show all ${songs.length - 1}`);
+  // Every shortcut shows: Liked songs, the playlists and an album (then the app's hint to pin).
+  await expect(r.locator(".shortcuts > li:not(.sc-pin):visible")).toHaveCount(1 + set.playlists.length + 1);
+  // Playing: the same button pauses.
+  await expect(r.locator(".band-resume")).toHaveAccessibleName("Resume");
   await r.locator(".band-resume").click({ scroll: "none" });
   await expect(r).toHaveAttribute("data-playing", "true");
-  await expect(r.locator(".band-resume")).toBeHidden();
+  await expect(r.locator(".band-resume")).toHaveAccessibleName("Pause");
 });
 
 test("the lyrics view highlights the current line and clicking a line seeks to it", async ({ page }) => {
@@ -224,10 +222,11 @@ test("on Now playing, Up next hides and shows the side panel, and Playing from o
   await upNext.click();
   await expect(panel).toBeVisible();
   await expect(upNext).toHaveAttribute("aria-pressed", "true");
-  // Playing from opens the panel on Up next, from Related and with the panel hidden.
+  // Playing from, on Home's card, opens the panel on Up next, from Related and with the panel hidden.
   await r.getByRole("tab", { name: "Related" }).click();
   await upNext.click();
   await expect(panel).toBeHidden();
+  await r.locator(".back").press("Enter");
   await r.getByRole("button", { name: `Playing from ${set.source}` }).click();
   await expect(panel).toBeVisible();
   await expect(r.getByRole("tab", { name: "Up next" })).toHaveAttribute("aria-selected", "true");
@@ -347,7 +346,7 @@ test("Tab reaches every control in the replica and leaves it", async ({ page }) 
   const r = replica(page);
   const controls = await r.evaluate((root) =>
     [...root.querySelectorAll<HTMLElement>("button, a[href], input, [tabindex]")]
-      .filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.closest("[inert]"))
+      .filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && el.checkVisibility() && !el.closest("[inert]"))
       .map((el) => el.dataset.testKey ?? (el.getAttribute("aria-label") || el.textContent?.trim() || el.tagName)),
   );
   expect(controls.length).toBeGreaterThan(10);
@@ -511,7 +510,7 @@ test.describe("the lines start at the top, as in the app", () => {
     await expect.poll(async () => { const e = await end(); return Math.abs(e.shift - e.range); }).toBeLessThan(1);
   });
 
-  test("the lyrics view beside Up next has a centred 320 px sleeve, its credits and 576 px of lyrics", async ({ page }) => {
+  test("the lyrics view beside Up next has a centred 320 px sleeve, its credits and 544 px of lyrics", async ({ page }) => {
     await page.goto("/#app");
     await wake(page);
 
@@ -542,17 +541,17 @@ test.describe("the lines start at the top, as in the app", () => {
         text: rel(r.querySelector("[data-lines] .line")!).x + 12,
       };
     });
-    for (const s of m.steps) expect(s).toBeCloseTo(45.12, 0);
-    for (const [k, v] of Object.entries({ x: 40, y: 176, w: 320, h: 320 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
-    // s5 under the cover, wrapping in its width.
-    expect(m.title.y).toBeCloseTo(176 + 320 + 24, 0);
+    for (const s of m.steps) expect(s).toBeCloseTo(48, 0);
+    for (const [k, v] of Object.entries({ x: 72, y: 151, w: 320, h: 320 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
+    // 20 px under the cover, wrapping in its width.
+    expect(m.title.y).toBeCloseTo(151 + 320 + 20, 0);
     expect(m.title.w).toBeCloseTo(320, 0);
     if (opening.album) await expect(replica(page).locator("[data-np-album]")).toBeVisible();
-    expect(m.text).toBeCloseTo(424, 0);
-    expect(m.width).toBeCloseTo(576, 0);
+    expect(m.text).toBeCloseTo(72 + 320 + 64, 0);
+    expect(m.width).toBeCloseTo(544, 0);
   });
 
-  test("with the side panel hidden the lyrics view is the app's at 1440 px: the 440 px cover, 26 px lines every 49.4 px (and their romanization rows)", async ({ page }) => {
+  test("with the side panel hidden the lyrics view is the app's at 1440 px: the 346 px cover, 28 px lines every 56 px (and their romanization rows)", async ({ page }) => {
     await page.goto("/#app");
     await wake(page);
 
@@ -581,9 +580,9 @@ test.describe("the lines start at the top, as in the app", () => {
         text: rel(r.querySelector("[data-lines] .line")!).x + 12,
       };
     });
-    for (const s of m.steps) expect(s).toBeCloseTo(49.35, 0);
-    for (const [k, v] of Object.entries({ x: 108, y: 116, w: 440, h: 440 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
-    expect(m.text).toBeCloseTo(612, 0);
+    for (const s of m.steps) expect(s).toBeCloseTo(56, 0);
+    for (const [k, v] of Object.entries({ x: 259.2, y: 138.2, w: 345.6, h: 345.6 })) expect(m.cover[k as keyof typeof m.cover]).toBeCloseTo(v, 1);
+    expect(m.text).toBeCloseTo(259.2 + 345.6 + 64, 0);
   });
 
   test("on a wide screen Up next fits in the margin without moving the sleeve or lyrics", async ({ page }) => {
@@ -600,7 +599,7 @@ test.describe("the lines start at the top, as in the app", () => {
     expect(await positions()).toEqual(open);
   });
 
-  test("on a phone the song buttons sit below the credits and clear of the lyrics", async ({ page }) => {
+  test("on a phone the song's words fill their column and stay clear of the lyrics", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto("/#app");
     await wake(page);
@@ -609,12 +608,10 @@ test.describe("the lines start at the top, as in the app", () => {
     await page.locator("#after-app label", { hasText: "Lyrics" }).click();
     await expect(r).toHaveAttribute("data-view", "lyrics");
     await expect.poll(() => r.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations === 1).length)).toBe(0);
-    const actions = (await r.locator(".np-actions").boundingBox())!;
     const credits = (await r.locator(".np-text").boundingBox())!;
     const lastCredit = (await r.locator(opening.album ? ".np-album" : ".np-artist").boundingBox())!;
     const lines = (await r.locator("[data-lyrics]").boundingBox())!;
-    expect(actions.y).toBeGreaterThanOrEqual(lastCredit.y + lastCredit.height);
-    expect(actions.y + actions.height).toBeLessThan(lines.y);
+    expect(lastCredit.y + lastCredit.height).toBeLessThan(lines.y);
     expect((await r.locator(".np-title").boundingBox())!.width).toBeCloseTo(credits.width, 0);
   });
 
@@ -669,14 +666,15 @@ test("focusing a line out of view brings it into view by moving the lines, not b
 });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`Now playing's field resolves to the cover's bands in the ${scheme} theme`, async ({ page }) => {
+  test(`Now playing's field resolves to the song's own light in the ${scheme} theme`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/#app");
     const wash = replica(page).locator(".stage-wash").first();
     const image = await wash.evaluate((el) => getComputedStyle(el).backgroundImage);
     expect(image).toContain("linear-gradient");
-    // The opening song's top band (fields.css): deep in dark, near white in light.
-    expect(image).toContain(srgb(field(opening.id, scheme === "dark" ? "--fd-top" : "--fl-top")));
+    // The opening song's light over its head and foot (fields.css): deep in dark, pale in light.
+    for (const part of ["glow", "head", "foot"])
+      expect(image, part).toContain(srgb(field(opening.id, `--${scheme === "dark" ? "fd" : "fl"}-${part}`)));
   });
 }
 
@@ -733,7 +731,7 @@ test.describe("light", () => {
 });
 
 // Small text on the song-tinted grounds, in both themes: the pill saying "No lyrics", "Playing
-// from" over the cover view's wash, a hovered row's length; and the lyric card's lines (large
+// from" and what is left on the Up next panel, a hovered row's length; and the lyric card's lines (large
 // text, 3), for songs light and deep.
 for (const scheme of ["light", "dark"] as const) {
   test(`the window's small words on the song's colour, and the lyric card's lines, read at AA (${scheme})`, async ({ page }) => {
@@ -754,14 +752,14 @@ for (const scheme of ["light", "dark"] as const) {
       await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
       await expect(r).toHaveAttribute("data-song", id);
       await wears(page, songs.find((s) => s.id === id)!.colour);
-      await faded(page, "[data-window]");
+      await rests(page, "[data-window]");
       if (await r.locator(".np-album").isVisible()) {
         low(await textContrast(page, "[data-window] .np-album"), 4.5, `${id} album`);
       }
       if ((await r.getAttribute("data-has-lyrics")) === "false") {
         low(await textContrast(page, "[data-window] .lyrics-pill .pill-none"), 4.5, `${id} pill`);
-        low(await textContrast(page, "[data-window] .src-l"), 4.5, `${id} playing from`);
       }
+      low(await textContrast(page, "[data-window] :is(.from-l, .from-t span)"), 4.5, `${id} playing from`);
       const row = r.locator(".queue .row:not([aria-current='true'])").first();
       if (await row.isVisible()) {
         await row.hover();

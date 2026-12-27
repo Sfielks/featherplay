@@ -2,33 +2,35 @@
    follow/backdrop.rs makes it. Per theme (d dark, l light): the bands at the page's top, 55 %
    down and foot; the Up next card's and the bar's tint; the field's mean (the side tab's lyrics
    card) and Home's card's colour, the mean held to a floor; the lyrics' inks (playing, to come,
-   sung). replica.css and pieces.css mix each pair on --light. The --w- are the colours as
+   sung). Then the window's colours as the app draws them now: the song page's light, head and
+   foot, its Up next card and bar, the bar and Up next over the other pages, and Home's card from
+   the art's edge to its end. replica.css and pieces.css mix each pair on --light. The --w- are the colours as
    painted, registered so a song change fades them (they paint gradients). */
 @property --w-band { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-top { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-mid { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-low { syntax: "<color>"; inherits: false; initial-value: transparent; }
+[data-song="she-dreams-in-blue"] {
+  --fd-top: #303e52; --fd-mid: #1b365d; --fd-low: #1b273b; --fd-card: #0f1a29; --fd-ground: #21385a; --fd-band: #243857; --fd-ink1: #ffffff; --fd-ink2: #c3cddc; --fd-ink3: #8a93a1; --fd-glow: #072b5b; --fd-head: #051d42; --fd-foot: #01142f; --fd-panel: #132744; --fd-dock: #081e3d; --fd-bar: #12294c; --fd-side: #1d3252; --fd-lead: #152d50; --fd-tail: #1c314e;
+  --fl-top: #dbe6f5; --fl-mid: #d0e2fd; --fl-low: #e1eaf7; --fl-card: #f3f7fe; --fl-ground: #d4e3fa; --fl-band: #d4e3fa; --fl-ink1: #080d16; --fl-ink2: #3c4758; --fl-ink3: #566173; --fl-glow: #dbedff; --fl-head: #d3e7ff; --fl-foot: #cbe1fe; --fl-panel: #ebf2fc; --fl-dock: #dfeafb; --fl-bar: #e1f2ff; --fl-side: #eef9ff; --fl-lead: #d3e6fe; --fl-tail: #d5e7fc;
+}
 [data-song="california-lullabye"] {
-  --fd-top: #401c15; --fd-mid: #461c0e; --fd-low: #281010; --fd-card: #27130f; --fd-ground: #401b14; --fd-band: #4a241d; --fd-ink1: #ffffff; --fd-ink2: #c2b0ac; --fd-ink3: #887874;
-  --fl-top: #f0d1cc; --fl-mid: #f4d2c8; --fl-low: #eedcdb; --fl-card: #fff4f2; --fl-ground: #efd1cb; --fl-band: #f1d3cd; --fl-ink1: #150a08; --fl-ink2: #513b37; --fl-ink3: #6b5550;
+  --fd-top: #401c15; --fd-mid: #461c0e; --fd-low: #281010; --fd-card: #27130f; --fd-ground: #401b14; --fd-band: #4a241d; --fd-ink1: #ffffff; --fd-ink2: #c4b2ae; --fd-ink3: #8a7a76; --fd-glow: #5a1c0a; --fd-head: #240a11; --fd-foot: #260a0d; --fd-panel: #3c1f1f; --fd-dock: #341515; --fd-bar: #321d1d; --fd-side: #3a2626; --fd-lead: #471b0d; --fd-tail: #49241d;
+  --fl-top: #f0d1cc; --fl-mid: #f4d2c8; --fl-low: #eedcdb; --fl-card: #fff4f2; --fl-ground: #efd1cb; --fl-band: #f1d3cd; --fl-ink1: #150a08; --fl-ink2: #513b37; --fl-ink3: #6b5550; --fl-glow: #ffe6da; --fl-head: #f6d5dc; --fl-foot: #f6d4d5; --fl-panel: #faeded; --fl-dock: #f7e3e3; --fl-bar: #f7e5e5; --fl-side: #faefef; --fl-lead: #fad7cb; --fl-tail: #f5d7d1;
 }
 [data-song="invisible-light"] {
-  --fd-top: #1e275f; --fd-mid: #1d265e; --fd-low: #181e32; --fd-card: #14182a; --fd-ground: #1d265e; --fd-band: #262e4f; --fd-ink1: #ffffff; --fd-ink2: #aab1c9; --fd-ink3: #73798f;
-  --fl-top: #d1dbfe; --fl-mid: #d0dbfe; --fl-low: #dfe4f2; --fl-card: #f4f7fe; --fl-ground: #d0dbfe; --fl-band: #d3dbf4; --fl-ink1: #090c1a; --fl-ink2: #3b425b; --fl-ink3: #545c77;
-}
-[data-song="she-dreams-in-blue"] {
-  --fd-top: #303e52; --fd-mid: #1b365d; --fd-low: #1b273b; --fd-card: #0f1a29; --fd-ground: #21385a; --fd-band: #243857; --fd-ink1: #ffffff; --fd-ink2: #c3cddc; --fd-ink3: #8a93a1;
-  --fl-top: #dbe6f5; --fl-mid: #d0e2fd; --fl-low: #e1eaf7; --fl-card: #f3f7fe; --fl-ground: #d4e3fa; --fl-band: #d4e3fa; --fl-ink1: #080d16; --fl-ink2: #3c4758; --fl-ink3: #566173;
+  --fd-top: #1e275f; --fd-mid: #1d265e; --fd-low: #181e32; --fd-card: #14182a; --fd-ground: #1d265e; --fd-band: #262e4f; --fd-ink1: #ffffff; --fd-ink2: #aeb6cd; --fd-ink3: #767d93; --fd-glow: #212d65; --fd-head: #131848; --fd-foot: #0a1240; --fd-panel: #1e2952; --fd-dock: #141f4c; --fd-bar: #1a234a; --fd-side: #232c4f; --fd-lead: #1d2552; --fd-tail: #252e4f;
+  --fl-top: #d1dbfe; --fl-mid: #d0dbfe; --fl-low: #dfe4f2; --fl-card: #f4f7fe; --fl-ground: #d0dbfe; --fl-band: #d3dbf4; --fl-ink1: #090c1a; --fl-ink2: #3b425b; --fl-ink3: #545c77; --fl-glow: #e4eeff; --fl-head: #dce6ff; --fl-foot: #d5e2fe; --fl-panel: #f0f4ff; --fl-dock: #e5ecff; --fl-bar: #e2edff; --fl-side: #eef4ff; --fl-lead: #d5e0fc; --fl-tail: #d7e0f9;
 }
 [data-song="watching-seabirds-soar"] {
-  --fd-top: #014243; --fd-mid: #013e3f; --fd-low: #082c2d; --fd-card: #011e1f; --fd-ground: #013f40; --fd-band: #013f40; --fd-ink1: #ffffff; --fd-ink2: #b4c6c6; --fd-ink3: #7b8d8d;
-  --fl-top: #bfedec; --fl-mid: #beebeb; --fl-low: #daedee; --fl-card: #eafbfb; --fl-ground: #beebeb; --fl-band: #c7e9e8; --fl-ink1: #001111; --fl-ink2: #294d4e; --fl-ink3: #436868;
+  --fd-top: #014243; --fd-mid: #013e3f; --fd-low: #082c2d; --fd-card: #011e1f; --fd-ground: #013f40; --fd-band: #013f40; --fd-ink1: #ffffff; --fd-ink2: #b4c6c6; --fd-ink3: #7b8d8d; --fd-glow: #003c3d; --fd-head: #002d2f; --fd-foot: #001a1c; --fd-panel: #0f3031; --fd-dock: #002729; --fd-bar: #003133; --fd-side: #12393b; --fd-lead: #013638; --fd-tail: #03383a;
+  --fl-top: #bfedec; --fl-mid: #beebeb; --fl-low: #daedee; --fl-card: #eafbfb; --fl-ground: #beebeb; --fl-band: #c7e9e8; --fl-ink1: #001111; --fl-ink2: #294d4e; --fl-ink3: #436868; --fl-glow: #c3fbfa; --fl-head: #b7fafb; --fl-foot: #abeeee; --fl-panel: #e2f7f7; --fl-dock: #cff2f2; --fl-bar: #d8f8f8; --fl-side: #eafdfd; --fl-lead: #c6edee; --fl-tail: #cbecec;
 }
 [data-song="origami"] {
-  --fd-top: #322407; --fd-mid: #362705; --fd-low: #221702; --fd-card: #221805; --fd-ground: #332407; --fd-band: #3d2d11; --fd-ink1: #ffffff; --fd-ink2: #bdb6ac; --fd-ink3: #847e73;
-  --fl-top: #e2d7c3; --fl-mid: #e5d8c1; --fl-low: #e8e0d2; --fl-card: #fdf6ea; --fl-ground: #e3d7c3; --fl-band: #e8e8e8; --fl-ink1: #110c05; --fl-ink2: #484031; --fl-ink3: #63594a;
+  --fd-top: #322407; --fd-mid: #362705; --fd-low: #221702; --fd-card: #221805; --fd-ground: #332407; --fd-band: #3d2d11; --fd-ink1: #ffffff; --fd-ink2: #bcb6ab; --fd-ink3: #837d73; --fd-glow: #492c00; --fd-head: #1c0f01; --fd-foot: #1e1002; --fd-panel: #342514; --fd-dock: #2c1c09; --fd-bar: #2b2212; --fd-side: #332b1d; --fd-lead: #392809; --fd-tail: #3b2e13;
+  --fl-top: #e2d7c3; --fl-mid: #e5d8c1; --fl-low: #e8e0d2; --fl-card: #fdf6ea; --fl-ground: #e3d7c3; --fl-band: #e8e8e8; --fl-ink1: #110c05; --fl-ink2: #484031; --fl-ink3: #63594a; --fl-glow: #fdeccf; --fl-head: #e9dcc5; --fl-foot: #ecdcc4; --fl-panel: #f5f0e8; --fl-dock: #f1e8d9; --fl-bar: #f0eade; --fl-side: #f6f2eb; --fl-lead: #eddfc4; --fl-tail: #e9ddc8;
 }
 [data-song="in-this-moment"] {
-  --fd-top: #4a3021; --fd-mid: #433428; --fd-low: #3c3023; --fd-card: #251508; --fd-ground: #473527; --fd-band: #473527; --fd-ink1: #ffffff; --fd-ink2: #d8d0ca; --fd-ink3: #9e9691;
-  --fl-top: #f1ddd2; --fl-mid: #ebdfd6; --fl-low: #f7eee4; --fl-card: #fef5ee; --fl-ground: #eee0d5; --fl-band: #e8e8e8; --fl-ink1: #110c08; --fl-ink2: #4e443c; --fl-ink3: #695e56;
+  --fd-top: #4a3021; --fd-mid: #433428; --fd-low: #3c3023; --fd-card: #251508; --fd-ground: #473527; --fd-band: #473527; --fd-ink1: #ffffff; --fd-ink2: #d8d0ca; --fd-ink3: #9e9691; --fd-glow: #35190d; --fd-head: #321105; --fd-foot: #321c13; --fd-panel: #3f2b22; --fd-dock: #372218; --fd-bar: #372b20; --fd-side: #3f342a; --fd-lead: #3a2a1d; --fd-tail: #3d2c1e;
+  --fl-top: #f1ddd2; --fl-mid: #ebdfd6; --fl-low: #f7eee4; --fl-card: #fef5ee; --fl-ground: #eee0d5; --fl-band: #e8e8e8; --fl-ink1: #110c08; --fl-ink2: #4e443c; --fl-ink3: #695e56; --fl-glow: #f9e4d7; --fl-head: #fedecc; --fl-foot: #fde6d8; --fl-panel: #fff9f4; --fl-dock: #fcf0e7; --fl-bar: #fef5ed; --fl-side: #fffaf5; --fl-lead: #ebe5e0; --fl-tail: #e8e8e8;
 }

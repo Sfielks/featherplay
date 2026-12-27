@@ -1,16 +1,14 @@
 ---
-// A working copy of featherplay's window, laid out at the app's own sizes (theme.slint) on a
-// 1440x900 desktop, with the app's controls, states and motion (parts.slint, bottom_bar.slint,
-// pages/now_playing.slint, sidebar.slint). Rendered here in the state given (so without
+// A working copy of featherplay's window, laid out at the app's own sizes on a 1440x900
+// desktop, with the app's controls, states and motion. Rendered here in the state given (so without
 // script it's a still frame of the app), then bound to the shared player store by
 // src/demo/replica.ts.
 import "../styles/app-controls.css";
 import "../styles/replica.css";
 import "../sets/free/fields.css";
 import Icon from "./Icon.astro";
-import Mark from "./Mark.astro";
 import { demoStart, releases, set, songById, songs, spaced, type Song } from "../data/songs";
-import { albumLine, currentLineIndex, formatTime, lyricsSource, type View } from "../demo/player";
+import { albumLine, currentLineIndex, formatTime, lyricsSource, songsLeft, type View } from "../demo/player";
 import { lineDistance } from "../demo/lyric-lines";
 
 interface Props {
@@ -33,15 +31,12 @@ const hasLyrics = song.lyrics.length > 0;
 const at = songs.indexOf(song);
 // The side panel's Lyrics tab, there unless the full lyrics view shows the lines.
 const lyricsTab = !(view === "lyrics" && hasLyrics);
-const resume = song;
-// Home's card: what's next in the queue (the demo's list after the song).
-const next: Song | undefined = songs[at + 1];
 const summaryId = `${id}-summary`;
 // Where the lines sit without script, by the app's rule (src/demo/follow.ts followOffset): the
 // current line's centre a third of the way down the panel, between the top and the list's
 // end. A line is a sixth of its 24 px type above and below plus 32.8 px a row of words, a
-// long one wraps to two rows in the 576 px column beside the side panel (about 11.2 px a
-// character of the bold face), lines are 24 * 0.18 px apart with no extra room between
+// long one wraps to two rows in the 576 px column beside the side panel (about 11 px a
+// character of the face), lines are 24 * 0.3 px apart (a line every 48 px) with no extra room between
 // verses, and the credit under them takes 24 + 19 (replica.css, as the app's lyrics.slint).
 // The panel's height is left to CSS (cqh, the .lyrics box is a size container), so the phone
 // layout's shorter panel is right too; the script measures it all exactly once it runs.
@@ -49,13 +44,13 @@ const LYRIC = 24;
 const LINE_WIDTH = 576;
 // A Japanese character is a full em wide; its romanization is a row of its own at 0.62 of the
 // size (replica.css .ro), wrapping at about 7 px a character.
-const textW = (t: string) => [...t].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? LYRIC : 11.2), 0);
+const textW = (t: string) => [...t].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? LYRIC : 11), 0);
 const lineH = (i: number) => {
   const l = song.lyrics[i];
   const rows = Math.max(1, Math.ceil(textW(l.line) / LINE_WIDTH));
   return (2 * LYRIC) / 6 + 32.8 * rows + (l.ro ? 20.4 * Math.max(1, Math.ceil((l.ro.length * 7) / LINE_WIDTH)) : 0);
 };
-const GAP = LYRIC * 0.18;
+const GAP = LYRIC * 0.3;
 const PAD_TOP = 24;
 const lineTop = (i: number) => PAD_TOP + Array.from({ length: i }, (_, j) => lineH(j) + GAP).reduce((a, b) => a + b, 0);
 const n = song.lyrics.length;
@@ -70,22 +65,18 @@ const source = set.source;
 // The sidebar's library, under its three chips (made-up playlists of the demo's songs, each
 // shown with one song's cover, no two the same).
 const playlists: [string, Song][] = set.playlists.map(([name, id]) => [name, songById(id)!]);
-// Home's Shortcuts after Liked songs: the playlists, then each release once, those whose cover
-// no playlist shows first, so the tiles in view show no cover twice.
+// Home's Shortcuts after Liked songs: the playlists, then a release whose cover none of them
+// shows, so no cover is there twice.
 const shown = new Set(playlists.map(([, s]) => s.cover));
+const extra = releases.find((s) => !shown.has(s.cover)) ?? releases[0];
 const shortcuts = [
   ...playlists.map(([name, s]) => ({ id: s.id, title: name, line: "Playlist", cover: s.cover })),
-  ...[...releases.filter((s) => !shown.has(s.cover)), ...releases.filter((s) => shown.has(s.cover))].map((s) => ({
-    id: s.id,
-    title: s.album?.title ?? s.title,
-    line: `${!s.album ? "Single" : s.album.single ? "Single" : "Album"} · ${s.artist}`,
-    cover: s.cover,
-  })),
+  { id: extra.id, title: extra.album?.title ?? extra.title, line: `${extra.album && !extra.album.single ? "Album" : "Single"} · ${extra.artist}`, cover: extra.cover },
 ];
 const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "stats"; label: string }[] = [
   { page: "home", icon: "home", label: "Home" },
-  { page: "library", icon: "library", label: "Library" },
   { page: "explore", icon: "explore", label: "Explore" },
+  { page: "library", icon: "library", label: "Library" },
   { page: "history", icon: "history", label: "History" },
   { page: "stats", icon: "stats", label: "Stats" },
 ];
@@ -116,15 +107,13 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   <p class="visually-hidden" id={summaryId}>
     A working demo of featherplay's window, playing {set.playing}. You can play and pause, skip, like a
     song or mark it not for you, open the lyrics and click a line to jump to it, scroll the lyrics, search, browse the
-    sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, and minimise the window.
+    sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, set the volume, and minimise the window.
   </p>
 
-  <!-- featherplay's own title bar (top_bar.slint): one 48 px row over the sidebar and the page.
-       On the browse pages the sidebar's first row has the icon, the name, Back and Forward,
-       and the search field (below) sits in the row at the page's edge; on Now playing the
-       page's header row (Back, "Playing from", the lyrics' buttons and the Lyrics pill) is the
-       row. The window buttons end it, Windows' sizes. Its free space drags the window
-       (src/demo/window.ts). -->
+  <!-- featherplay's own top row, 48 px over the sidebar and the page: on the browse pages the
+       icon and the name, the sidebar's toggle, Back, Forward and Listen together, and the search
+       field (below) beside them; on the song's page only its own two buttons (below). The window
+       buttons end it, Windows' sizes. Its free space drags the window (src/demo/window.ts). -->
   <div class="titlebar">
     <span class="tb-brand" data-chrome="browse" hidden={isNow}>
       <span class="art" aria-hidden="true">
@@ -134,19 +123,20 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       <span class="titlebar-name">featherplay</span>
     </span>
     <span class="tb-nav" data-chrome="browse" hidden={isNow}>
-      <button class="tb-b tb-menu" type="button" aria-label="Menu" aria-disabled="true" tabindex="-1">
-        <Icon name="menu" size={20} />
-      </button>
-      <!-- The sidebar's toggle (sidebar_toggle.slint): text2 at rest, a frame whose divider
-           stands where the sidebar's edge is (10 of 24 beside the full sidebar, 7.5 on the rail). -->
       <button class="tb-b tb-side" type="button" data-act="sidebar" aria-label="Collapse sidebar">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
           ><path d="M5.5 5 H18.5 A1.5 1.5 0 0 1 20 6.5 V17.5 A1.5 1.5 0 0 1 18.5 19 H5.5 A1.5 1.5 0 0 1 4 17.5 V6.5 A1.5 1.5 0 0 1 5.5 5 Z"
           ></path><path class="tb-side-edge" d="M10 5 V19"></path></svg
         >
       </button>
       <button class="tb-b" type="button" data-act="back" aria-label="Back"><Icon name="back" size={20} /></button>
       <button class="tb-b tb-fwd" type="button" aria-label="Forward" aria-disabled="true" tabindex="-1"><Icon name="forward" size={20} /></button>
+      <button class="tb-b" type="button" aria-label="Listen together" aria-disabled="true" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+          ><path d="M9 4.8 a3.4 3.4 0 1 0 0.01 0 Z M2.8 19 C3.4 15.8 5.8 13.9 9 13.9 C12.2 13.9 14.6 15.8 15.2 19 M15.4 5 A3.4 3.4 0 0 1 15.4 11.4 M17.4 14.3 C19.4 15 20.7 16.7 21.2 19"
+          ></path></svg
+        >
+      </button>
     </span>
     <span class="caption">
       <button class="cap" type="button" data-act="minimise" aria-label="Minimise featherplay">
@@ -173,8 +163,8 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   </div>
 
   <div class="app">
-    <!-- Now playing's ground (now_playing.slint): the cover's field, its colours as soft bands
-         down the page, the same with the lyrics on or off, running round the Up next card. -->
+    <!-- The song page's ground: the cover's light behind the album and the first words, falling
+         off to the page's corners and to the bar, the same with the lyrics on or off. -->
     <span class="stage-wash" aria-hidden="true"></span>
     <!-- Sidebar (the browse pages) -->
     <nav class="sidebar" aria-label="featherplay" data-chrome="browse" hidden={isNow}>
@@ -198,22 +188,26 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       </ul>
       <span class="side-rule" aria-hidden="true"></span>
       <button class="side-item" type="button" data-page="library" data-liked-link aria-label="Liked songs">
-        <Icon name="heart" size={20} /><span>Liked songs</span>
+        <span class="tile sc-liked" aria-hidden="true"><Icon name="heart" size={12} /></span><span>Liked songs</span>
       </button>
       <div class="chips" role="tablist" aria-label="Your library">
         {
           ["Playlists", "Albums", "Artists"].map((c, i) => (
             <button class="chip" type="button" role="tab" data-chip={i} aria-selected={String(i === 0)} tabindex={i === 0 ? 0 : -1}>
-              {c}
+              <span>{c}</span>
             </button>
           ))
         }
+        <svg class="sort" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+          ><path d="M3 6 H21 M3 12 H12 M3 18 H12 M14.5 18 L18 13.5 L21.5 18"></path></svg
+        >
       </div>
       <ul class="side-list" data-chip-list="0">
+        <li><span class="tile" aria-hidden="true"><Icon name="plus" size={16} /></span><span>New playlist</span></li>
         {
           playlists.map(([name, s]) => (
             <li>
-              <img src={s.cover} width="32" height="32" alt="" loading="lazy" decoding="async" />
+              <img src={s.cover} width="28" height="28" alt="" loading="lazy" decoding="async" />
               <span>{name}</span>
             </li>
           ))
@@ -223,7 +217,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         {
           releases.map((s) => (
             <li>
-              <img src={s.cover} width="32" height="32" alt="" loading="lazy" decoding="async" />
+              <img src={s.cover} width="28" height="28" alt="" loading="lazy" decoding="async" />
               <span>{s.album?.title ?? s.title}</span>
             </li>
           ))
@@ -233,16 +227,18 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         {
           songs.slice(0, 5).map((s) => (
             <li>
-              <img class="round" src={s.cover} width="32" height="32" alt="" loading="lazy" decoding="async" />
+              <img class="round" src={s.cover} width="28" height="28" alt="" loading="lazy" decoding="async" />
               <span>{s.artist}</span>
             </li>
           ))
         }
       </ul>
       <div class="side-foot" aria-hidden="true">
-        <span class="side-item muted"><Icon name="gear" size={20} /><span>Settings</span></span>
         <span class="side-rule"></span>
-        <span class="account"><span class="avatar">Y</span><span>You</span></span>
+        <span class="side-item"><Icon name="gear" size={20} /><span>Settings</span></span>
+        <span class="account"
+          ><img src={songs[3].cover} width="24" height="24" alt="" loading="lazy" decoding="async" /><span><b>Listener</b><small>@listener</small></span><Icon name="chevronUp" size={16} /></span
+        >
       </div>
     </nav>
 
@@ -255,8 +251,8 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
             type="search"
             name="q"
             data-search-input
-            placeholder="Search songs, albums, artists, playlists"
-            aria-label="Search songs, albums, artists, playlists"
+            placeholder="Search songs, albums, artists"
+            aria-label="Search songs, albums, artists"
             autocomplete="off"
             spellcheck="false"
           />
@@ -264,82 +260,59 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         </label>
       </form>
 
-      <!-- Home (home.slint): one top row, the Now playing card (pages/home/hero.slint) beside the
-           Shortcuts (ShortcutGrid), both 224 px high; under an 800 px page the Shortcuts go under
-           the card. Then a shelf. -->
+      <!-- Home: the song playing on a card, beside the Shortcuts where there is room; then a shelf. -->
       <section class="page home" data-pane="home" aria-label="Home" hidden={view !== "home"}>
         <div class="home-top">
           <div class="band">
-            <!-- The art, edge to edge at the card's left end, with no label: paused shows through
-                 the solid Resume. -->
             <span class="band-art">
-              <img class="band-cover" data-resume-cover src={resume.cover} width="224" height="224" alt="" loading="lazy" decoding="async" />
+              <img class="band-cover" data-resume-cover src={song.cover} width="264" height="264" alt="" loading="lazy" decoding="async" />
             </span>
             <div class="band-text">
-              <p class="band-title" data-resume-title data-fit={resume.title.length * 22 > 310 ? "m" : undefined}>{resume.title}</p>
-              <p class="band-meta"><b data-resume-artist>{resume.artist}</b><span data-band-album>{resume.album ? ` · ${albumLine(resume)}` : ""}</span></p>
-              <!-- One line: what's next while Up next is closed (a click opens it); where the song
-                   plays from while it's open and the pill doesn't say so. -->
-              <button class="band-line line-next" type="button" data-act="source" data-band-next hidden={!next}>
-                <span class="bl-lead">Next</span>
-                <img data-band-next-cover src={next?.cover} width="22" height="22" alt="" loading="lazy" decoding="async" />
-                <span class="bl-name"><b data-band-next-title>{next?.title}</b><span data-band-next-artist>{next ? ` · ${next.artist}` : ""}</span></span>
-                <Icon name="chevronRight" size={16} />
-              </button>
-              <button class="band-line line-from" type="button" data-act="source">
-                <span class="bl-lead">From</span>
-                <Icon name="playlist" size={16} />
-                <span class="bl-name"><b>{source}</b></span>
-                <Icon name="chevronRight" size={16} />
-              </button>
+              <button class="band-from" type="button" data-act="source">Playing from {source}</button>
+              <p class="band-title" data-resume-title>{song.title}</p>
+              <p class="band-meta"><i data-band-face aria-hidden="true">{song.artist[0]}</i><b data-resume-artist>{song.artist}</b><span data-band-album>{song.album ? `${song.album.title} · ${song.album.year}` : ""}</span></p>
+              <p class="band-left" data-left=" to go">{songsLeft(songs.slice(at + 1), " to go")}</p>
               <div class="band-row">
                 <button class="pill solid band-resume" type="button" data-act="toggle">
-                  <Icon name="play" size={18} /><span>Resume</span>
+                  <Icon name="play" size={18} class="i-play" /><Icon name="pause" size={18} class="i-pause" /><span class="i-play">Resume</span><span class="i-pause">Pause</span>
                 </button>
-                <button class="pill band-source" type="button" data-act="source" aria-label={`Open ${source}`}>
-                  <Icon name="playlist" size={18} /><span>{source}</span><Icon name="chevronRight" size={16} />
-                </button>
-                <button class="band-round like" type="button" data-act="like" aria-label="Like" aria-pressed="false"><Icon name="heart" size={20} /></button>
-                <button class="band-round" type="button" aria-label="Add to playlist" aria-disabled="true" tabindex="-1"><Icon name="plus" size={20} /></button>
                 <button class="band-round" type="button" aria-label="Start radio" aria-disabled="true" tabindex="-1"><Icon name="radio" size={20} /></button>
-                <button class="band-round band-artist" type="button" aria-label="Go to artist" aria-disabled="true" tabindex="-1"><Icon name="person" size={20} /></button>
+                <button class="band-round" type="button" aria-label="More" aria-disabled="true" tabindex="-1"><Icon name="more" size={20} /></button>
               </div>
             </div>
+            <!-- What comes after it, while Up next is closed. -->
+            <div class="band-next">
+              <p><span>Up next</span><button type="button" data-act="source" data-band-all>Show all</button></p>
+              <div data-band-rows></div>
+            </div>
           </div>
-          <!-- The Shortcuts: as high as the card in the fewest rows that hold them (here, four
-               rows of 50 px tiles), the rest behind "N more": a pile of the first three hidden
-               ones' covers, the count and their names, for each number of tiles the window's
-               width shows (replica.css); no heading. -->
-          <ul class="shortcuts" aria-label="Shortcuts">
-            <li>
-              <button class="sc-tile" type="button" data-page="library" aria-label="Liked songs">
-                <span class="sc-art sc-liked" aria-hidden="true"><Icon name="heart" size={20} /></span>
-                <span class="sc-text"><span class="t">Liked songs</span><span class="a">Everything you liked</span></span>
-              </button>
-            </li>
-            {
-              shortcuts.map((t) => (
-                <li>
-                  <button class="sc-tile" type="button" data-play={t.id} aria-label={`Play ${t.title}`}>
-                    <img class="sc-art" src={t.cover} width="64" height="64" alt="" loading="lazy" decoding="async" />
-                    <span class="sc-text"><span class="t">{t.title}</span><span class="a">{t.line}</span></span>
-                  </button>
-                </li>
-              ))
-            }
-            <li class="sc-more-li">
-              <button class="sc-tile sc-more" type="button" aria-disabled="true" tabindex="-1">
-                <span class="sc-art sc-pile sc-v" aria-hidden="true">
-                  {[1, 3, 5, 7].map((shown) => <span data-shown={shown}>{shortcuts.slice(shown - 1, shown + 2).map((t) => <img src={t.cover} width="64" height="64" alt="" loading="lazy" decoding="async" />)}</span>)}
-                </span>
-                <span class="sc-text">
-                  <span class="t"><span class="sc-v">{[1, 3, 5, 7].map((shown) => <span data-shown={shown}>{shortcuts.length + 1 - shown}</span>)}</span> more</span>
-                  <span class="a sc-v">{[1, 3, 5, 7].map((shown) => <span data-shown={shown}>{shortcuts.slice(shown - 1, shown + 2).map((t) => t.title).join(", ")}</span>)}</span>
-                </span>
-                <Icon name="chevronDown" size={16} class="sc-chev" />
-              </button>
-            </li>
-          </ul>
+          <div class="sc">
+            <h3 class="page-h">Shortcuts</h3>
+            <ul class="shortcuts" aria-label="Shortcuts">
+              <li>
+                <button class="sc-tile" type="button" data-page="library" aria-label="Liked songs">
+                  <span class="sc-art sc-liked" aria-hidden="true"><Icon name="heart" size={18} /></span>
+                  <span class="sc-text"><span class="t">Liked songs</span><span class="a">Everything you liked</span></span>
+                </button>
+              </li>
+              {
+                shortcuts.map((t) => (
+                  <li>
+                    <button class="sc-tile" type="button" data-play={t.id} aria-label={`Play ${t.title}`}>
+                      <img class="sc-art" src={t.cover} width="54" height="54" alt="" loading="lazy" decoding="async" />
+                      <span class="sc-text"><span class="t">{t.title}</span><span class="a">{t.line}</span></span>
+                    </button>
+                  </li>
+                ))
+              }
+              <li class="sc-pin" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                  ><path d="M8.5 4 H15.5 M9.8 4 V10 L7 14 H17 L14.2 10 V4 M12 14 V20.5"></path></svg
+                >
+                <span class="sc-text"><span class="t">Pin what you play most</span><span class="a">Right-click a playlist, album or artist</span></span>
+              </li>
+            </ul>
+          </div>
         </div>
         <h3 class="page-h">{source}</h3>
         <ul class="cards">
@@ -362,36 +335,44 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         </ul>
       </section>
 
-      <!-- Library: the songs liked in the demo, and the playlists -->
+      <!-- Library: the playlists, and the songs liked in the demo -->
       <section class="page library" data-pane="library" aria-label="Library" hidden={view !== "library"}>
         <h3 class="page-title">Library</h3>
-        <h3 class="page-h">Liked songs</h3>
-        <div class="songs" data-liked-list></div>
-        <p class="empty" data-liked-empty>Songs you like show up here. Press the heart in the bar.</p>
-        <h3 class="page-h">Playlists</h3>
-        <ul class="cards">
-          {
-            playlists.map(([name, s]) => (
-              <li>
-                <button class="card" type="button" data-play={s.id} aria-label={`Play ${name}`}>
-                  <span class="card-cover">
-                    <img src={s.cover} width="170" height="170" alt="" loading="lazy" decoding="async" />
-                    <span class="card-play" aria-hidden="true">
-                      <Icon name="play" size={20} />
-                    </span>
-                  </span>
-                  <span class="t">{name}</span>
-                  <span class="a">Playlist</span>
-                </button>
-              </li>
-            ))
-          }
-        </ul>
+        <p class="page-tabs" aria-hidden="true">{["All", "Playlists", "Albums", "Artists", "Songs", "Podcasts"].map((s) => <span>{s}</span>)}</p>
+        <div class="lib">
+          <div>
+            <h3 class="page-h">Playlists <small>All {playlists.length}</small></h3>
+            <ul class="cards">
+              {
+                playlists.map(([name, s]) => (
+                  <li>
+                    <button class="card" type="button" data-play={s.id} aria-label={`Play ${name}`}>
+                      <span class="card-cover">
+                        <img src={s.cover} width="170" height="170" alt="" loading="lazy" decoding="async" />
+                        <span class="card-play" aria-hidden="true">
+                          <Icon name="play" size={20} />
+                        </span>
+                      </span>
+                      <span class="t">{name}</span>
+                      <span class="a">Playlist</span>
+                    </button>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+          <div>
+            <h3 class="page-h">Liked songs</h3>
+            <div class="songs" data-liked-list></div>
+            <p class="empty" data-liked-empty>Songs you like show up here. Press the heart in the bar.</p>
+          </div>
+        </div>
       </section>
 
       <!-- Explore -->
       <section class="page explore" data-pane="explore" aria-label="Explore" hidden={view !== "explore"}>
         <h3 class="page-title">Explore</h3>
+        <p class="page-tabs" aria-hidden="true">{["New releases", "Charts", "Moods & genres"].map((s) => <span>{s}</span>)}</p>
         <h3 class="page-h">New for the demo</h3>
         <ul class="cards">
           {
@@ -405,16 +386,12 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                     </span>
                   </span>
                   <span class="t">{s.title}</span>
-                  <span class="a">{s.artist}</span>
+                  <span class="a">{s.album ? `${s.artist}, ${s.album.year}` : s.artist}</span>
                 </button>
               </li>
             ))
           }
         </ul>
-        <h3 class="page-h">Moods</h3>
-        <div class="moods" aria-hidden="true">
-          {["Late night", "Rain on the roof", "Coast", "Slow mornings", "Instrumental"].map((m) => <span class="mood">{m}</span>)}
-        </div>
       </section>
 
       <!-- History: what's been played here, the latest first -->
@@ -427,6 +404,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       <!-- Stats: what's played here makes it (pages/stats.slint); the demo keeps none -->
       <section class="page stats" data-pane="stats" aria-label="Stats" hidden={view !== "stats"}>
         <h3 class="page-title">Stats</h3>
+        <p class="page-pills" aria-hidden="true">{["Month", "Week", "Year", "All time"].map((s) => <span>{s}</span>)}</p>
         <p class="empty">Your stats are made from what you play here and kept on this PC. Nothing is sent.</p>
       </section>
 
@@ -437,59 +415,32 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         <p class="empty" data-search-empty hidden>No songs match that. Try a title, an artist or a song link.</p>
       </section>
 
-      <!-- Now playing: the cover view, or the full lyrics view, on the cover's field (the
+      <!-- The song's page: the cover view, or the full lyrics view, on the cover's light (the
            ground under .app) -->
       <section class="stage" data-pane="now" aria-label={nowLabel} hidden={!isNow}>
         <button class="fp-ib back" type="button" data-act="back" aria-label="Back">
-          <Icon name="back" size={20} />
+          <Icon name="chevronDown" size={20} />
         </button>
-        <!-- Where the queue comes from, centred in the header row; it opens Up next. It elides
-             in the room the lyrics' buttons and the pill leave it, and goes under 96 px. -->
-        <button class="np-source" type="button" data-act="source">
-          <span class="src-l">Playing from</span>
-          <span class="src-t"><span class="src-n">{source}</span><Icon name="chevronRight" size={16} /></span>
-        </button>
-        <!-- Translate, Immersive mode (its menu of full screen modes) and the lyrics menu's ⋯,
-             left of the pill while the lyrics show (the demo's lyrics are in English and have
-             no other matches, and a page can't go full screen for the app: only drawn). -->
-        <span class="lyr-acts" aria-hidden="true">
-          <span class="lyr-act"><Icon name="translate" size={20} /></span>
-          <span class="lyr-act"><Icon name="immersive" size={20} /></span>
-          <span class="lyr-act"><Icon name="more" size={20} /></span>
-        </span>
         <!-- A song with no lyrics keeps the cover view, and the pill says so. -->
         <button class="lyrics-pill" type="button" data-act="lyrics" aria-pressed={String(view === "lyrics")} data-lyrics-toggle>
           <Icon name="lyrics" size={18} /><span class="pill-has">Lyrics</span><span class="pill-none">No lyrics</span>
         </button>
+        <!-- Translate, full screen and the song's menu: a capsule under its words, or beside the
+             pill in a narrow window (the demo's lyrics are in English, and a page can't go full
+             screen for the app: only drawn). -->
+        <span class="head-acts" aria-hidden="true"><Icon name="translate" size={20} /><Icon name="more" size={20} /></span>
         <div class="np">
           <img class="np-cover" data-np-cover src={song.cover} width="440" height="440" alt="" decoding="async" />
           <div class="np-text">
-            <div class="np-row">
-              <p class="np-title" data-np-title>{song.title}</p>
-              <span class="np-actions">
-                <span class="fp-tipped nfm">
-                  <button class="fp-ib" type="button" data-act="notforme" aria-label="Not for me" aria-describedby={`${id}-nfm`}>
-                    <Icon name="notForMe" size={20} />
-                  </button>
-                  <span class="fp-tip" id={`${id}-nfm`}>
-                    <b>Not for me</b><span>Skips the song and marks it as one you dislike</span>
-                  </span>
-                </span>
-                <button class="fp-ib like" type="button" data-act="like" aria-label="Like" aria-pressed="false">
-                  <Icon name="heart" size={20} />
-                </button>
-                <button class="fp-ib" type="button" data-act="more" aria-label="More" aria-disabled="true" tabindex="-1">
-                  <Icon name="more" size={20} />
-                </button>
-              </span>
-            </div>
+            <p class="np-title" data-np-title>{song.title}</p>
             <p class="np-artist" data-np-artist>{song.artist}</p>
-            <!-- "album · year"; left out for a track without an album, as the app does. -->
+            <!-- "Album, year"; left out for a track without an album, as the app does. -->
             <p class="np-album" data-np-album hidden={!song.album} title={albumLine(song)}>
-              <span data-np-release>{song.album?.title}</span><span data-np-year>{song.album && ` · ${song.album.year}`}</span>
+              <span data-np-release>{song.album?.title}</span><span data-np-year>{song.album && `, ${song.album.year}`}</span>
             </p>
             <!-- Filled only when the visitor presses "No lyrics", so a screen reader hears it. -->
             <p class="np-note" data-no-lyrics role="status"></p>
+            <span class="lyr-acts" aria-hidden="true"><Icon name="translate" size={20} /><Icon name="immersive" size={20} /><Icon name="more" size={20} /></span>
           </div>
         </div>
         <div class="lyrics" data-lyrics role="toolbar" aria-orientation="vertical" aria-label="Seek to a line">
@@ -521,21 +472,21 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
          The Lyrics tab steps aside while the full lyrics view shows them. -->
     <aside class="queue" id={`${id}-queue`} data-queue aria-label="Up next" hidden={!isNow}>
       <div class="tabs" role="tablist" aria-label="Up next, Related and Lyrics">
-        <span class="tab-pill" aria-hidden="true"></span>
-        <button class="tab" type="button" role="tab" id={`${id}-tab-next`} data-tab="next" aria-selected="true" aria-controls={`${id}-next`}>Up next</button>
-        <button class="tab" type="button" role="tab" id={`${id}-tab-related`} data-tab="related" aria-selected="false" aria-controls={`${id}-related`}>Related</button>
-        <button class="tab" type="button" role="tab" id={`${id}-tab-lyrics`} data-tab="lyrics" aria-selected="false" aria-controls={`${id}-lyrics`} hidden={!lyricsTab}>
-          Lyrics
-        </button>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-next`} data-tab="next" aria-selected="true" aria-controls={`${id}-next`}><span>Up next</span></button>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-related`} data-tab="related" aria-selected="false" aria-controls={`${id}-related`}><span>Related</span></button>
+        <button class="tab" type="button" role="tab" id={`${id}-tab-lyrics`} data-tab="lyrics" aria-selected="false" aria-controls={`${id}-lyrics`} hidden={!lyricsTab}><span>Lyrics</span></button>
       </div>
       <div class="tab-panel" id={`${id}-next`} role="tabpanel" aria-labelledby={`${id}-tab-next`} data-tab-panel="next">
-        <!-- "Playing from" and Clear, then the song playing, pinned, and the songs after it. -->
+        <!-- Where it plays from and how much is left, Save and Clear; then the song playing, a
+             line for those before it, and the songs after it. -->
         <div class="from">
           <span class="from-l">Playing from</span>
-          <span class="from-t">{source}</span>
+          <span class="from-t"><b>{source}</b> <span data-left="">{songsLeft(songs.slice(at + 1))}</span></span>
+          <span class="clear save" aria-hidden="true">Save</span>
           <button class="clear" type="button" data-act="clear" aria-disabled={String(at + 1 >= songs.length)}>Clear</button>
         </div>
         <ul class="rows">
+          <li class="earlier" data-earlier hidden><span></span><span>Up next</span></li>
           {
             songs.map((s, i) => (
               <li hidden={i < at}>
@@ -547,10 +498,11 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                   aria-current={s.id === song.id ? "true" : undefined}
                 >
                   <span class="row-cover">
-                    <img src={s.cover} width="40" height="40" alt="" loading="lazy" decoding="async" />
+                    <img src={s.cover} width="36" height="36" alt="" loading="lazy" decoding="async" />
                     <span class="cover-play" aria-hidden="true">
                       <Icon name="play" size={20} class="i-play" />
                       <Icon name="pause" size={20} class="i-pause" />
+                      <span class="bars"><i></i><i></i><i></i></span>
                     </span>
                   </span>
                   <span class="row-text">
@@ -558,16 +510,15 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                     <span class="t">{s.title}</span>
                     <span class="a">{s.artist}</span>
                   </span>
-                  <span class="row-end">
-                    <Mark />
-                    <span class="dur">{formatTime(s.durationMs)}</span>
-                  </span>
+                  <span class="row-album"></span>
+                  <span class="dur">{formatTime(s.durationMs)}</span>
                 </button>
               </li>
             ))
           }
         </ul>
         <p class="up-empty" data-up-empty role="status" hidden={at + 1 < songs.length}>Nothing up next</p>
+        <p class="auto" aria-hidden="true"><span>Autoplay</span><i></i></p>
       </div>
       <div class="tab-panel" id={`${id}-related`} role="tabpanel" aria-labelledby={`${id}-tab-related`} data-tab-panel="related" hidden>
         <p class="similar" data-similar>Similar to {song.title}</p>
@@ -607,7 +558,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
     <div class="bar" data-bar>
       <button class="bar-song" type="button" data-act="nowplaying">
         <span class="bar-cover-wrap">
-          <img class="bar-cover" data-bar-cover src={song.cover} width="56" height="56" alt="" decoding="async" />
+          <img class="bar-cover" data-bar-cover src={song.cover} width="64" height="64" alt="" decoding="async" />
           <span class="bar-veil" aria-hidden="true">
             <Icon name="chevronUp" size={20} class="i-up" /><Icon name="chevronDown" size={20} class="i-down" />
           </span>
@@ -620,6 +571,9 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       </button>
       <div class="bar-mid">
         <div class="transport">
+          <button class="fp-ib like" type="button" data-act="like" aria-label="Like" aria-pressed="false">
+            <Icon name="heart" size={20} />
+          </button>
           <button class="fp-ib" type="button" data-act="shuffle" aria-label="Shuffle off" aria-pressed="false">
             <Icon name="shuffle" size={20} />
           </button>
@@ -638,6 +592,19 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
           <button class="fp-ib repeat" type="button" data-act="repeat" aria-label="Repeat off" aria-pressed="false" data-repeat="off">
             <Icon name="repeat" size={20} /><span class="one" aria-hidden="true">1</span>
           </button>
+          <span class="fp-tipped lyr">
+            <button
+              class="fp-ib mic"
+              type="button"
+              data-act="lyrics"
+              data-lyrics-toggle
+              aria-label="Lyrics"
+              aria-pressed={String(view === "lyrics")}
+            >
+              <Icon name="lyrics" size={20} />
+            </button>
+            <span class="fp-tip row-tip" aria-hidden="true"><b data-lyrics-tip>{view === "lyrics" ? "Hide lyrics" : "Lyrics"}</b><span>Ctrl+L</span></span>
+          </span>
         </div>
         <div class="seek">
           <span class="time" data-bar-time>{formatTime(positionMs)}</span>
@@ -660,38 +627,24 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         </div>
       </div>
       <div class="bar-end">
-        <span class="fp-tipped lyr">
-          <button
-            class="fp-ib mic"
-            type="button"
-            data-act="lyrics"
-            data-lyrics-toggle
-            aria-label="Lyrics"
-            aria-pressed={String(view === "lyrics")}
-          >
-            <Icon name="lyrics" size={20} />
+        <!-- The volume opens over its button. -->
+        <span class="vol">
+          <span class="volume" data-volume-wrap style="--vol:0.7">
+            <span class="vol-rail"><span class="vol-fill"></span></span>
+            <span class="vol-n" aria-hidden="true"></span>
+            <input type="range" min="0" max="100" value="70" aria-label="Volume" data-volume />
+          </span>
+          <button class="fp-ib mute" type="button" data-act="mute" aria-label="Mute">
+            <Icon name="volume" size={20} class="i-on" /><Icon name="volumeOff" size={20} class="i-off" />
           </button>
-          <span class="fp-tip row-tip" aria-hidden="true"><b data-lyrics-tip>{view === "lyrics" ? "Hide lyrics" : "Lyrics"}</b><span>Ctrl+L</span></span>
-        </span>
-        <span class="fp-tipped nfm">
-          <button class="fp-ib" type="button" data-act="notforme" aria-label="Not for me" aria-describedby={`${id}-nfm-bar`}>
-            <Icon name="notForMe" size={20} />
-          </button>
-          <span class="fp-tip" id={`${id}-nfm-bar`}><b>Not for me</b><span>Skips the song and marks it as one you dislike</span></span>
-        </span>
-        <button class="fp-ib like" type="button" data-act="like" aria-label="Like" aria-pressed="false">
-          <Icon name="heart" size={20} />
-        </button>
-        <button class="fp-ib mute" type="button" data-act="mute" aria-label="Mute">
-          <Icon name="volume" size={20} class="i-on" /><Icon name="volumeOff" size={20} class="i-off" />
-        </button>
-        <span class="volume" data-volume-wrap style="--vol:0.7">
-          <span class="vol-rail"><span class="vol-fill"></span></span>
-          <input type="range" min="0" max="100" value="70" aria-label="Volume" data-volume />
         </span>
         <button class="fp-ib queue-btn" type="button" data-act="queue" aria-label="Up next" aria-controls={`${id}-queue`} aria-pressed={String(isNow)}>
           <Icon name="queue" size={20} />
         </button>
+        <details class="more">
+          <summary class="fp-ib" aria-label="More" tabindex="0"><Icon name="more" size={20} /></summary>
+          <button type="button" data-act="notforme"><Icon name="notForMe" size={20} /><span><b>Not for me</b><small>Skips the song and marks it as one you dislike</small></span></button>
+        </details>
       </div>
     </div>
 

@@ -673,7 +673,13 @@ export function lyricsSource(song: Song): string {
 
 /** Now playing's line under the artist: "album · year", or "" for a track without an album. */
 export function albumLine(song: Song): string {
-  return song.album ? `${song.album.title} · ${song.album.year}` : "";
+  return song.album ? `${song.album.title}, ${song.album.year}` : "";
+}
+
+/** How much is left: "5 songs, 16 min"; nothing with no songs. */
+export function songsLeft(left: Song[], tail = ""): string {
+  const n = left.length;
+  return n ? `${n} song${n > 1 ? "s" : ""}${tail}, ${Math.round(left.reduce((ms, s) => ms + s.durationMs, 0) / 60000)} min` : "";
 }
 
 /** The song is moving: playing, and not waiting for its sound. What draws progress runs only then. */

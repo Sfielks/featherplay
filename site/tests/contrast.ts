@@ -12,8 +12,21 @@ const lum = ([r, g, b]: Rgb) => {
 };
 const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 
-/** The contrast of each element's text (the first `max` of `selector` that show) over its ground. */
+/** The contrast of each element's text (the first `max` of `selector` that show) over its ground.
+ *  Text that moved while it was captured (the demo's cover and words glide when a song with lyrics
+ *  follows one without) was read against another place's pixels: measured again, once it rests. */
 export async function textContrast(page: Page, selector: string, max = 8): Promise<{ text: string; ratio: number }[]> {
+  const places = () =>
+    page.evaluate((sel) => [...document.querySelectorAll(sel)].map((el) => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); }).join(), selector);
+  for (let left = 8; ; left--) {
+    const before = await places();
+    const found = await measure(page, selector, max);
+    if (!left || (await places()) === before) return found;
+    await page.waitForTimeout(150);
+  }
+}
+
+async function measure(page: Page, selector: string, max: number): Promise<{ text: string; ratio: number }[]> {
   const items = await page.evaluate(
     ([sel, max]) => {
       const out: { text: string; color: string; box: { x: number; y: number; width: number; height: number } }[] = [];

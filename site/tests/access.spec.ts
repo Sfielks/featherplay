@@ -19,19 +19,23 @@ test("the keyboard can see each seek control while the waveform changes hands", 
   }
 });
 
-test("the queue's source has room to press and each panel names its tab", async ({ page }) => {
+test("Home's words to press have room and each panel names its tab", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#app");
   await wake(page);
   const app = page.locator("[data-window] [data-replica]");
-  const source = app.locator(".np-source");
-  await expect(source).toBeVisible();
-  expect((await source.boundingBox())!.height).toBeGreaterThanOrEqual(23.99);
   await app.locator(".lyrics-pill").press("Enter");
   for (const name of ["Related", "Lyrics", "Up next"]) {
     await app.getByRole("tab", { name }).press("Enter");
     await expect(app.getByRole("tabpanel", { name })).toBeVisible();
+  }
+  await app.locator('.bar [data-act="queue"]').press("Enter");
+  await app.locator(".back").press("Enter");
+  for (const words of [".band-from", "[data-band-all]"]) {
+    await expect(app.locator(words)).toBeVisible();
+    // (In the app's own pixels: the window is drawn a little smaller to fit the page.)
+    expect(await app.locator(words).evaluate((el: HTMLElement) => el.offsetHeight), words).toBeGreaterThanOrEqual(24);
   }
 });
 

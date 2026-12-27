@@ -250,7 +250,8 @@ for (const [width, height] of [[1440, 900], [1280, 720]]) {
     for (const p of [0.35, 0.5 - side, 0.5 + side, 0.65]) {
       await step(p);
       const missed = await page.locator("[data-window] .transport").evaluate((t) =>
-        ["previous", "toggle", "next"].filter((act) => {
+        // (Previous has no place in the narrow window's bar: it fades, and the test below holds it.)
+        ["toggle", "next"].filter((act) => {
           const b = t.querySelector(`[data-act="${act}"]`)!;
           const r = b.getBoundingClientRect();
           return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
@@ -320,9 +321,9 @@ test("what is in sight at the bar's end takes a press all through the resize, an
   for (const step of [0.04, 0.12, 0.2, 0.41, 0.5 - side, 0.5, 0.5 + side, 0.59, 0.8, 0.88, 0.96]) {
     await advance(step);
     const parts = await page.locator("[data-window]").evaluate((win) => [
-      ".bar-end [data-act='like']", ".bar .seek input", ".bar-text", ".bar-cover-wrap", ".queue-btn",
+      ".transport [data-act='like']", ".bar .seek input", ".bar-text", ".bar-cover-wrap", ".queue-btn",
       ".transport [data-act='previous']", ".transport [data-act='toggle']", ".transport [data-act='next']",
-      ".queue .row[aria-current=true]", ".lyrics-pill", ".np-actions [data-act='notforme']", ".lyrics .line[aria-current=true]",
+      ".queue .row[aria-current=true]", ".lyrics-pill", ".bar .more summary", ".lyrics .line[aria-current=true]",
     ].map((selector) => {
       const el = win.querySelector(selector)!;
       let shown = 1;
@@ -334,7 +335,8 @@ test("what is in sight at the bar's end takes a press all through the resize, an
       return { selector, shown, hit: reached, inBar: !!el.closest(".bar"), visible: el.checkVisibility() };
     }));
     for (const { selector, inBar, visible, shown, hit } of parts) {
-      if ((inBar || visible) && shown > 0.5) expect(hit, `${selector}, ${step}`).toBe(true);
+      // (The heart and Previous have no place in the narrow window's bar.)
+      if ((visible || inBar && !/'(like|previous)'/.test(selector)) && shown > 0.5) expect(hit, `${selector}, ${step}`).toBe(true);
       if (shown < 0.05) expect(hit, `faded ${selector}, ${step}`).toBe(false);
     }
     for (const { shown } of parts) reach.add(shown > 0.5 ? "in sight" : shown < 0.05 ? "faded" : "between");

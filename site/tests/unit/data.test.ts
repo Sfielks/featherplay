@@ -410,140 +410,63 @@ describe.each(sets)("Now playing's fields (src/sets/%s/fields.css, scripts/field
       }
     }
   });
-  it("keeps Home's card readable: its colour has the app's floor, and its text keeps AA from the art's edge on", () => {
-    // replica.css .band: the field's slice from 37 % to 63 % down, the card's colour (--f?-band,
-    // the field's mean held to its floor) over it at 49 % where the text starts (28 px past the
-    // art's edge) and whole from 476 px. Text white or #FFFFFFBF (dark), the first ink or
-    // #000000B3 (light); a hovered line is white 8 % or black 5 % over it.
+  it("keeps the words read on the song page's own ground, both themes", () => {
+    // replica.css .stage: the light (glow) over the page's head and foot; the Up next card in
+    // its Lyrics tab holds lines too.
+    for (const s of songs) {
+      const f = rule(s.id);
+      for (const t of ["fd", "fl"])
+        for (const part of ["glow", "head", "foot", "panel"]) {
+          const ground = f[`${t}-${part}`];
+          expect(ground, `${s.id} ${t}-${part}`).toMatch(/^#/);
+          expect(contrast(f[`${t}-ink1`], ground), `${s.id} ${t} playing on ${part}`).toBeGreaterThanOrEqual(7);
+          expect(contrast(f[`${t}-ink2`], ground), `${s.id} ${t} to come on ${part}`).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(f[`${t}-ink3`], ground), `${s.id} ${t} sung on ${part}`).toBeGreaterThanOrEqual(3);
+        }
+    }
+  });
+  it("keeps the player bar and Up next readable: words 4.5 on a row at rest, hovered, playing and both; icons 3 pressed", () => {
+    // replica.css .bar and .queue: one flat colour each, on the song's page (dock, panel) and
+    // over the others (bar, side). The theme's first ink and --g-ink2 (the second, in dark
+    // halfway to the first); --tone, --f-hover and --f-pressed over them.
+    const themes = {
+      fd: { first: "#ffffff", over: "#ffffff", tone: 0x1a / 255, hover: 0x1f / 255, press: 0x33 / 255 },
+      fl: { first: "#0f0f0f", over: "#000000", tone: 0x0f / 255, hover: 0x12 / 255, press: 0x2b / 255 },
+    };
+    for (const s of songs) {
+      const f = rule(s.id);
+      for (const [t, { first, over, tone, hover, press }] of Object.entries(themes)) {
+        const second = t === "fd" ? mix(f["fd-ink2"], f["fd-ink1"], 0.5) : f["fl-ink2"];
+        for (const part of ["dock", "panel", "bar", "side"]) {
+          const ground = f[`${t}-${part}`];
+          expect(ground, `${s.id} ${t}-${part}`).toMatch(/^#/);
+          const row = mix(over, ground, tone);
+          for (const ink of [first, second]) {
+            for (const under of [ground, mix(over, ground, hover), row, mix(over, row, hover)])
+              expect(contrast(ink, under), `${s.id} ${t} ${ink} on ${part} (${under})`).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(ink, mix(over, ground, press)), `${s.id} ${t} ${ink} on ${part}, pressed`).toBeGreaterThanOrEqual(3);
+          }
+        }
+      }
+    }
+  });
+  it("keeps Home's card readable from the art's edge to its end, a hovered row of what comes next too", () => {
+    // replica.css .band: from --f?-lead to --f?-tail. The first ink, and the second at 75 % of
+    // white or 70 % of black. (--f?-band, the phone's own card, holds the same.)
     const themes = [
-      ["fd", "#ffffff", "#ffffff", 0xbf / 255, 0x14 / 255],
-      ["fl", "", "#000000", 0xb3 / 255, 0x0d / 255],
+      ["fd", "#ffffff", "#ffffff", 0xbf / 255, 0x17 / 255],
+      ["fl", "", "#000000", 0xb3 / 255, 0x12 / 255],
     ] as const;
     for (const s of songs) {
       const f = rule(s.id);
-      for (const [t, first, second, alpha, hover] of themes) {
-        const band = f[`${t}-band`];
-        expect(band, `${s.id} ${t}-band`).toMatch(/^#/);
-        // A step above the Shortcut tiles (#212121 dark, #F2F2F2 light): lighter in dark, and
-        // never the tiles' grey in light.
-        expect(t === "fd" ? contrast(band, "#000000") > contrast("#212121", "#000000") : band !== "#f2f2f2", `${s.id} ${t} floor`).toBe(true);
-        const ink1 = first || f["fl-ink1"];
-        const stop = (b: string, share: number) => mix(f[`${t}-mid`], f[`${t}-${b}`], share);
-        for (const field of [stop("top", 0.67), stop("mid", 1), stop("low", 0.82)]) {
-          for (const ground of [mix(band, field, 0.49), band]) {
-            const ink2 = mix(second, ground, alpha);
-            const at = `${s.id} ${t} on ${ground}`;
-            expect(contrast(ink1, ground), at).toBeGreaterThanOrEqual(7);
-            expect(contrast(ink2, ground), at).toBeGreaterThanOrEqual(4.5);
-            const hovered = mix(second, ground, hover);
-            expect(contrast(mix(second, hovered, alpha), hovered), `${at}, hovered`).toBeGreaterThanOrEqual(4.5);
-          }
+      for (const [t, first, second, alpha, hover] of themes)
+        for (const part of ["lead", "tail", "band"]) {
+          const ground = f[`${t}-${part}`];
+          expect(ground, `${s.id} ${t}-${part}`).toMatch(/^#/);
+          expect(contrast(first || f["fl-ink1"], ground), `${s.id} ${t} ${part}`).toBeGreaterThanOrEqual(7);
+          for (const under of [ground, mix(second, ground, hover)])
+            expect(contrast(mix(second, under, alpha), under), `${s.id} ${t} ${part}, second ink on ${under}`).toBeGreaterThanOrEqual(4.5);
         }
-      }
-    }
-  });
-  // replica.css's frosted glass on Now playing (theme.slint glass-bar-now, glass-sheet-now,
-  // glass-bar-tint): a veil over the field, then the accent's tint over that. The accent is the
-  // song's hue at OKLCH lightness 0.70 (dark) or 0.50 (light), its chroma the song's x 1.1
-  // kept to 0.035-0.13.
-  const glass = [
-    ["fd", "#121216", 0x66 / 255, 0x6b / 255, 0.7, 0.22],
-    ["fl", "#ffffff", 0x7a / 255, 0x80 / 255, 0.5, 0.14],
-  ] as const;
-  const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  const gam = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-  /** The replica's --accent for a song colour, in one theme (clipped to sRGB). */
-  const accent = (hex: string, l: number) => {
-    const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
-    const [x, y, z] = [
-      Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b),
-      Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
-      Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b),
-    ];
-    const a = 1.9779984951 * x - 2.428592205 * y + 0.4505937099 * z;
-    const bb = 0.0259040371 * x + 0.7827717662 * y - 0.808675766 * z;
-    const c = Math.min(0.13, Math.max(0.035, Math.hypot(a, bb) * 1.1));
-    const h = Math.atan2(bb, a);
-    const [A, B] = [c * Math.cos(h), c * Math.sin(h)];
-    const [p, q, w] = [(l + 0.3963377774 * A + 0.2158037573 * B) ** 3, (l - 0.1055613458 * A - 0.0638541728 * B) ** 3, (l - 0.0894841775 * A - 1.291485548 * B) ** 3];
-    const rgb = [
-      4.0767416621 * p - 3.3077115913 * q + 0.2309699292 * w,
-      -1.2684380046 * p + 2.6097574011 * q - 0.3413193965 * w,
-      -0.0041960863 * p - 0.7034186147 * q + 1.707614701 * w,
-    ];
-    return "#" + rgb.map((v) => Math.round(Math.min(1, Math.max(0, gam(v))) * 255).toString(16).padStart(2, "0")).join("");
-  };
-  /** The field at `y` (0 the window's top, 1 its foot), as replica.css paints it: three bands,
-   *  the mid one 55 % down. */
-  /** --g-ink2: the field's second ink, on dark halfway to the first. */
-  const ink2 = (f: Record<string, string>, t: string) => (t === "fd" ? mix(f["fd-ink2"], f["fd-ink1"], 0.5) : f["fl-ink2"]);
-  const fieldAt = (f: Record<string, string>, t: string, y: number) =>
-    y <= 0.55 ? mix(f[`${t}-top`], f[`${t}-mid`], 1 - y / 0.55) : mix(f[`${t}-mid`], f[`${t}-low`], 1 - (y - 0.55) / 0.45);
-  it("keeps the frosted player bar on Now playing's field readable: text 4.5 hovered or not, icons 3 pressed", () => {
-    // replica.css .bar on Now playing: the field's foot under a bar 10 px from the foot of a
-    // window 600 to 852 px tall (from 0.8 down). The title in the theme's first ink, the
-    // artist, times and icons the field's second; hovered and pressed are the theme's overlays.
-    const overlays = { fd: ["#ffffff", 0x17 / 255, 0x33 / 255], fl: ["#000000", 0x12 / 255, 0x2b / 255] } as const;
-    for (const s of songs) {
-      const f = rule(s.id);
-      for (const [t, veil, bar, , l, tint] of glass) {
-        const [over, hover, press] = overlays[t];
-        const title = t === "fd" ? "#ffffff" : "#0f0f0f";
-        const tone = accent(s.colour, l);
-        for (let y = 0.8; y <= 1.0001; y += 0.02) {
-          const ground = mix(tone, mix(veil, fieldAt(f, t, y), bar), tint);
-          const at = `${s.id} ${t} on ${ground}`;
-          for (const [ink, what] of [
-            [title, "title"],
-            [ink2(f, t), "artist and times"],
-          ]) {
-            expect(contrast(ink, ground), `${at}: ${what}`).toBeGreaterThanOrEqual(4.5);
-            expect(contrast(ink, mix(over, ground, hover)), `${at}: ${what}, hovered`).toBeGreaterThanOrEqual(4.5);
-            expect(contrast(ink, mix(over, ground, press)), `${at}: ${what} as an icon, pressed`).toBeGreaterThanOrEqual(3);
-          }
-        }
-      }
-    }
-  });
-  it("keeps the frosted player bar off Now playing readable on the window's grounds: text 4.5", () => {
-    // replica.css .bar off Now playing: glass-bar over the page's ground, the sidebar or the Up
-    // next panel (what lies behind it there; blurred, those are what it averages to), then the
-    // tint. The theme's inks; the rails the third.
-    const bars = [
-      ["fd", "#141418", 0x9e / 255, ["#0f0f0f", "#030303", "#181818"], 0.7, 0.22, ["#ffffff", "#aaaaaa"], "#909090"],
-      ["fl", "#f9f9fb", 0xad / 255, ["#ffffff", "#f7f7f7"], 0.5, 0.14, ["#0f0f0f", "#606060"], "#6b6b6b"],
-    ] as const;
-    for (const s of songs) {
-      for (const [t, base, alpha, grounds, l, tint, inks, rail] of bars) {
-        for (const under of grounds) {
-          const ground = mix(accent(s.colour, l), mix(base, under, alpha), tint);
-          for (const ink of inks) expect(contrast(ink, ground), `${s.id} ${t} ${ink} on ${ground}`).toBeGreaterThanOrEqual(4.5);
-          expect(contrast(rail, ground), `${s.id} ${t} rails on ${ground}`).toBeGreaterThanOrEqual(3);
-        }
-      }
-    }
-  });
-  it("keeps Now playing's frosted Up next card readable: its two inks 4.5 on a row, hovered and playing", () => {
-    // replica.css .queue on Now playing: the field from under the title bar's row to above the
-    // bar, under the card's veil and tint. A hovered row is --f-hover over it, the playing row
-    // --playing-row under that.
-    const overlays = { fd: ["#ffffff", 0x1f / 255, 0x0f / 255], fl: ["#000000", 0x12 / 255, 0x0a / 255] } as const;
-    for (const s of songs) {
-      const f = rule(s.id);
-      for (const [t, veil, , sheet, l, tint] of glass) {
-        const [over, hover, playing] = overlays[t];
-        const title = t === "fd" ? "#ffffff" : "#0f0f0f";
-        const tone = accent(s.colour, l);
-        for (let y = 0.05; y <= 0.9; y += 0.05) {
-          const ground = mix(tone, mix(veil, fieldAt(f, t, y), sheet), tint);
-          const at = `${s.id} ${t} on ${ground}`;
-          for (const ink of [title, ink2(f, t)]) {
-            expect(contrast(ink, ground), at).toBeGreaterThanOrEqual(4.5);
-            expect(contrast(ink, mix(over, ground, hover)), `${at}, hovered`).toBeGreaterThanOrEqual(4.5);
-            expect(contrast(ink, mix(over, mix(over, ground, playing), hover)), `${at}, playing and hovered`).toBeGreaterThanOrEqual(4.5);
-          }
-        }
-      }
     }
   });
 });

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { reach } from "./helpers";
 import { songs } from "../src/data/songs";
+import { srgb } from "./set";
 
 // "Make it yours" (Yours.astro): a theme for the app's window (not the page) and a cover that
 // plays and colours the page, beside the app at its actual size. Its words keep AA in both themes.
@@ -8,6 +9,8 @@ import { songs } from "../src/data/songs";
 const yours = (page: Page) => page.locator("[data-yours]");
 const replica = (page: Page) => yours(page).locator("[data-replica]");
 
+/** The app's window ground in each theme (replica.css --side). */
+const [LIGHT, DARK] = [srgb("#f1f1ef"), srgb("#0a0a0b")];
 const bg = (page: Page, sel: string) =>
   page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
 
@@ -22,9 +25,9 @@ test("picking light or dark restyles the replica only, not the page", async ({ p
   const pageBg = await bg(page, "body");
 
   await section.getByRole("radio", { name: "Light", exact: true }).check();
-  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe("rgb(255, 255, 255)");
+  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe(LIGHT);
   // Every featherplay on the page is the same app: the hero's restyles too.
-  await expect.poll(() => bg(page, "[data-window] [data-replica]")).toBe("rgb(255, 255, 255)");
+  await expect.poll(() => bg(page, "[data-window] [data-replica]")).toBe(LIGHT);
   expect(await bg(page, "body")).toBe(pageBg);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   // The window's own art follows its theme: the light Tri-vane in the title bar (both
@@ -33,7 +36,7 @@ test("picking light or dark restyles the replica only, not the page", async ({ p
   await expect(replica(page).locator(".titlebar .only-dark")).toHaveCSS("opacity", "0");
 
   await section.getByRole("radio", { name: "Dark", exact: true }).check();
-  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe("rgb(15, 15, 15)");
+  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe(DARK);
   await expect(replica(page).locator(".titlebar .only-dark")).toHaveCSS("opacity", "1");
 });
 
@@ -46,12 +49,12 @@ test("until a theme is picked the window follows the page, and can go back to it
   await page.locator("[data-theme-toggle]").click();
   await section.scrollIntoViewIfNeeded();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe("rgb(255, 255, 255)");
+  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe(LIGHT);
 
   await section.getByRole("radio", { name: "Dark", exact: true }).check();
-  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe("rgb(15, 15, 15)");
+  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe(DARK);
   await section.getByRole("radio", { name: "Match the page" }).check();
-  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe("rgb(255, 255, 255)");
+  await expect.poll(() => bg(page, "[data-yours] [data-replica]")).toBe(LIGHT);
 });
 
 test("picking a cover plays that song and the page glow follows", async ({ page }) => {
