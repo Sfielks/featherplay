@@ -67,9 +67,9 @@ for the released interface.
 - **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
   on. This includes desktop lyrics. **Translate** sends the first eight lines, then
   the rest unless Google detects the chosen language. This includes translations
-  already in the lyrics. **Romanize** uses matching Japanese or Korean readings in
-  the lyrics when available. Otherwise it sends lines in other scripts for a reading
-  in Latin letters.
+  already in the lyrics. **Romanize** uses matching Japanese or Korean readings
+  that share a timestamp with the original lines. Otherwise, including for plain
+  lyrics, it sends lines in other scripts for a reading in Latin letters.
   featherplay keeps the answers for the last 64 songs and doesn't send those lines again. A
   line may be sent once more when its song is no longer among them or had many different
   versions. Results stay in memory for the session and are never written to disk;

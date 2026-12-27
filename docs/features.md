@@ -184,9 +184,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   song's page or in Settings > Lyrics. You can set **Translation language** before you turn
   on Translate. With both on, the pronunciation sits just under the sung words and the
   translation comes last. Desktop lyrics shows them under the current line too.
-  If at least four different Japanese or Korean lines have matching pronunciations
-  in Latin letters, **Romanize** can use them directly. Each pronunciation must fit
-  the whole line. When in doubt, featherplay keeps both lines at their own times.
+  **Romanize** can use pronunciations in Latin letters that come with timed lyrics.
+  At least four different Japanese or Korean lines must each share a timestamp with
+  a pronunciation that fits the whole line. Replies with their own times stay separate.
+  In plain lyrics without timestamps, featherplay keeps every line.
   Translations in the lyrics also stay on their own lines. **Translate** asks Google
   Translate for the lyrics in your chosen language.
   Copying and setting times keep the original lines, including uncertain replies.

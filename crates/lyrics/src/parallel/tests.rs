@@ -43,19 +43,16 @@ fn ordinary_readings_leave_unproven_answers_on_their_own_lines() {
         ("수업이 끝나요", "Sueobi kkeunnayo"),
         ("사과를 잘라요", "Sagwareul jallayo"),
     ];
-    let mut text = String::new();
-    for (a, b) in pairs {
-        text.push_str(&format!("{a}\n{b}\n"));
-    }
-    let extra = "Coffee を飲む\nTea wo nomu\n3つのケース\n4 tsu no keesu\n蓝色包裹\nLan se bao guo\nおう\nOh\nあ\nA\n今の紙\nI no go";
-    let (words, other) = plain(&(text + extra)).unwrap();
-    assert!(words.ends_with(extra));
-    for (i, (a, b)) in pairs.iter().enumerate() {
-        assert_eq!(words.lines().nth(i), Some(*a));
-        assert_eq!(other.rows[i].as_deref(), Some(*b));
-    }
-    assert_eq!(other.rows.len(), pairs.len() + extra.lines().count());
-    assert!(other.rows[pairs.len()..].iter().all(Option::is_none));
+    let mut song = pairs.to_vec();
+    song.extend([
+        ("Coffee を飲む", "Tea wo nomu"),
+        ("3つのケース", "4 tsu no keesu"),
+        ("蓝色包裹", "Lan se bao guo"),
+        ("おう", "Oh"),
+        ("あ", "A"),
+        ("今の紙", "I no go"),
+    ]);
+    check_timed(&song, pairs.len(), 0, false, 0);
     for spelling in ["kyou", "kyoo", "kyo", "kyō", "kyoh"] {
         let text = format!(
             "きょうは晴れ\n{spelling} wa hare\nかばん\nKaban\nたまご\nTamago\nさくら\nSakura"
@@ -113,79 +110,83 @@ fn replies_stay_sung_even_after_four_proven_readings() {
 }
 
 fn check_replies(song: &[(&str, &str)], proven: usize) {
-    let mut plain_text = String::new();
-    let mut words = Vec::new();
-    let mut readings = Vec::new();
-    for (i, &(call, reply)) in song.iter().enumerate() {
-        plain_text.push_str(&format!("{call}\n{reply}\n"));
-        words.push(call);
-        readings.push((i < proven).then(|| reply.to_owned()));
-        if i >= proven {
-            words.push(reply);
-            readings.push(None);
-        }
-    }
-    let expected = (proven > 0).then(|| Companion {
-        rows: readings.into(),
-    });
-    assert_eq!(
-        plain(&plain_text),
-        expected.clone().map(|c| (words.join("\n"), c))
-    );
-    for drift in [0, 140, 250] {
-        for blocks in [false, true] {
-            check_timed(song, proven, &expected, drift, blocks, 0);
-        }
+    for blocks in [false, true] {
+        check_timed(song, proven, 0, blocks, 0);
     }
 }
 
-fn check_timed(
-    song: &[(&str, &str)],
-    proven: usize,
-    expected: &Option<Companion>,
-    drift: u64,
-    blocks: bool,
-    offset: u64,
-) {
+// Only the first proven pairs share a reading. The replies that follow
+// keep their own text and time, even when an offset clamps both to zero.
+fn check_timed(song: &[(&str, &str)], proven: usize, drift: u64, blocks: bool, offset: u64) {
     let mut timed = format!("[offset:{offset}]\n");
     let mut second = String::new();
     let mut lines = Vec::new();
+    let mut readings = Vec::new();
     for (i, &(call, reply)) in song.iter().enumerate() {
-        let start = i as u64 * 1000;
-        timed.push_str(&format!("[0:{i}]{call}\n"));
+        let at = i as u64 + 1;
+        let start = at * 1000;
+        let ms = if i < proven { 0 } else { drift };
+        timed.push_str(&format!("[0:{at}.000]{call}\n"));
         let part = if blocks { &mut second } else { &mut timed };
-        part.push_str(&format!("[0:{i}.{drift:03}]{reply}\n"));
+        part.push_str(&format!("[0:{at}.{ms:03}]{reply}\n"));
         lines.push(Line {
             start: Duration::from_millis(start.saturating_sub(offset)),
             text: call.into(),
         });
+        readings.push((i < proven).then(|| reply.to_owned()));
         if i >= proven {
             lines.push(Line {
-                start: Duration::from_millis((start + drift).saturating_sub(offset)),
+                start: Duration::from_millis((start + ms).saturating_sub(offset)),
                 text: reply.into(),
             });
+            readings.push(None);
         }
     }
-    assert_eq!(edition(&(timed + &second)), (lines, expected.clone()));
+    // A missing stamp on a second pass prevents reuse of the readings.
+    let expected = (proven > 0 && (!blocks || drift == 0)).then(|| Companion {
+        rows: readings.into(),
+    });
+    assert_eq!(edition(&(timed + &second)), (lines, expected));
 }
 
 #[test]
-fn unstamped_lines_are_annotations_only_as_a_complete_set() {
-    let text: String = READINGS
-        .into_iter()
-        .chain([("파란 소포", "Paran sopo")])
-        .enumerate()
-        .map(|(i, (call, reply))| format!("[0:{i}]{call}\n{reply}\n"))
-        .collect();
-    let (lines, other) = edition(&text);
-    assert_eq!(lines.len(), 5);
-    let other = other.unwrap();
-    assert_eq!(other.rows[0].as_deref(), Some("Kaban"));
-    assert_eq!(other.rows[4].as_deref(), Some("Paran sopo"));
-    for replacement in ["", "Two\nlines"] {
-        let (same, other) = edition(&text.replacen("Kaban", replacement, 1));
-        assert_eq!(same, lines);
-        assert_eq!(other, None);
+fn rhyming_replies_without_a_shared_stamp_stay_sung() {
+    let song = [
+        ("消えた", "Mi poeta"),
+        ("見えた", "Tu poeta"),
+        ("燃えた", "Poeta"),
+        ("増えた", "Un poeta"),
+    ];
+    let text = song.map(|(a, b)| format!("{a}\n{b}")).join("\n");
+    let record = Record {
+        plain_lyrics: Some(text.clone()),
+        ..Record::default()
+    };
+    assert_eq!(record.with_companion(), Some((Lyrics::Plain(text), None)));
+    for blocks in [false, true] {
+        for drift in [1, 140, 250] {
+            check_timed(&song, 0, drift, blocks, 0);
+        }
+        let mut mixed = READINGS.to_vec();
+        mixed.push(("今なら", "Sayonara"));
+        check_timed(&mixed, 4, 140, blocks, 0);
+    }
+}
+
+#[test]
+fn only_rounding_between_hundredths_and_thousandths_can_change_a_stamp() {
+    for (a, b, kept) in [
+        ("12", "124", 4),
+        ("125", "13", 4),
+        ("12", "125", 8),
+        ("120", "121", 8),
+    ] {
+        let text: String = READINGS
+            .iter()
+            .enumerate()
+            .map(|(i, (call, reply))| format!("[0:{i}.{a}]{call}\n[0:{i}.{b}]{reply}\n"))
+            .collect();
+        assert_eq!(edition(&text).0.len(), kept);
     }
 }
 
@@ -223,24 +224,6 @@ fn unmatched_breaks_even_on_identical_clocks_never_supply_readings() {
     let (lines, other) = edition(&text);
     assert_eq!(Some(lines), original);
     assert_eq!(other, None);
-}
-
-#[test]
-fn plain_text_needs_more_than_alternating_scripts() {
-    let words = "青い小包です\n黄色い小包です\n赤い小包です\n黒い小包です";
-    let text = "青い小包です\nAoi kozutsumi desu\n黄色い小包です\nKiiroi kozutsumi desu\n赤い小包です\nAkai kozutsumi desu\n黒い小包です\nKuroi kozutsumi desu";
-    let (original, other) = plain(text).unwrap();
-    assert_eq!(original, words);
-    assert_eq!(other.rows.len(), 4);
-    assert!(plain(&"赤い小包です\nAn evening delivery\n".repeat(12)).is_none());
-    let chorus: String = words
-        .lines()
-        .map(|line| format!("{line}\nNo no\n"))
-        .collect();
-    assert!(plain(&chorus).is_none());
-    assert!(
-        plain("青い空\nCome on\n赤い月\nDance on\n遠い星\nRide on\n白い雲\nShine on").is_none()
-    );
 }
 
 #[test]
@@ -359,20 +342,20 @@ const RESPONSES: &[([&str; 4], [&str; 4])] = &[
     ),
 ];
 
-fn reply() -> impl Strategy<Value = String> {
-    let english = prop::sample::select(vec![
-        "give", "me", "no", "more", "take", "make", "go", "on", "you", "my",
-    ]);
-    let spanish = prop::sample::select(vec![
-        "dame", "una", "mano", "no", "me", "dejes", "solo", "ven", "aquí",
-    ]);
-    let syllables = || {
-        prop::collection::vec("[kgsztdnhbpmryw]?[aeiou]n?", 1..4).prop_map(|parts| parts.concat())
-    };
+fn rhyme() -> impl Strategy<Value = (&'static str, String)> {
     prop_oneof![
-        prop::collection::vec(english, 2..6).prop_map(|words| words.join(" ")),
-        prop::collection::vec(spanish, 2..6).prop_map(|words| words.join(" ")),
-        (syllables(), syllables()).prop_map(|(a, b)| format!("{a} no {b}")),
+        prop::sample::select(vec!["make", "take", "see", "do"])
+            .prop_map(|verb| ("夢でも", format!("{verb} a demo"))),
+        (
+            prop::sample::select(vec!["消えた", "見えた", "燃えた", "増えた"]),
+            prop::sample::select(vec!["mi", "tu", "un", "su"])
+        )
+            .prop_map(|(call, word)| (call, format!("{word} poeta"))),
+        (
+            prop::sample::select(vec!["今なら", "君なら", "僕なら"]),
+            "([kgsztdnhbpmr][aeiou]){1,4}"
+        )
+            .prop_map(|(call, syllables)| (call, format!("{syllables}nara"))),
     ]
 }
 
@@ -400,59 +383,18 @@ proptest! {
         prop_assert_eq!(other, None);
     }
 
-    /// Only known spellings move into the reading. An unproven reply keeps
-    /// its own words and time even across a reset or a clamping offset.
     #[test]
-    fn adding_an_edition_preserves_every_original(
-        drift in prop::collection::vec(0u32..=200, 5..40),
-        offset in -7000i32..12000,
+    fn a_rhyme_with_its_own_time_is_sung(
+        (call, answer) in rhyme(),
+        drift in 1u64..=250,
+        offset in 0u64..12000,
         blocks in any::<bool>(),
-        reverse in any::<bool>(),
-        position in 0usize..40,
-        call in prop::sample::select(vec!["君の声", "紙の箱の中", "箱の中か", "白色花", "мост"]),
-        answer in reply(),
     ) {
-        let reply = position % drift.len();
-        let mut combined = format!("[offset:{offset}]\n");
-        let mut second = String::new();
-        let mut expected = Vec::new();
-        for (i, ms) in drift.iter().enumerate() {
-            let at = i * 3 + 1;
-            let (call, response) = if reply == i {
-                (call, answer.as_str())
-            } else {
-                READINGS[i % READINGS.len()]
-            };
-            let a = format!("[00:{at}]{call} {i}\n");
-            let b = format!("[00:{at}.{ms:03}]{response} {i}\n");
-            let start = at * 1000;
-            let order = usize::from(reverse && !blocks);
-            let reading = (reply != i).then(|| format!("{response} {i}"));
-            expected.push((start, order, format!("{call} {i}"), reading));
-            if reply == i {
-                expected.push((start + *ms as usize, 1 - order, format!("{response} {i}"), None));
-            }
-            if blocks {
-                combined.push_str(&a);
-                second.push_str(&b);
-            } else if reverse {
-                combined.push_str(&b);
-                combined.push_str(&a);
-            } else {
-                combined.push_str(&a);
-                combined.push_str(&b);
-            }
-        }
-        let (lines, other) = edition(&(combined + &second));
-        expected.sort_by_key(|r| (r.0, r.1));
-        let other = other.unwrap();
-        prop_assert_eq!(lines.len(), expected.len());
-        prop_assert_eq!(other.rows.len(), expected.len());
-        for (i, (ms, _, text, reading)) in expected.into_iter().enumerate() {
-            let start = Duration::from_millis((ms as i64 - offset as i64).max(0) as u64);
-            prop_assert_eq!(&lines[i], &Line { start, text });
-            prop_assert_eq!(&other.rows[i], &reading);
-        }
+        // The text alone would pass the pronunciation check.
+        prop_assert!(japanese::Readings::default().agrees(call, &answer));
+        let mut song = READINGS.to_vec();
+        song.push((call, &answer));
+        check_timed(&song, READINGS.len(), drift, blocks, offset);
     }
 
     /// Real changes of language, no matter how regular, do not imply a
@@ -479,8 +421,6 @@ proptest! {
 
         let (calls, replies) = RESPONSES[which];
         let song: Vec<_> = calls.into_iter().zip(replies).cycle().take(calls.len() * repeats).collect();
-        check_timed(&song, 0, &None, drift, blocks, offset);
-        let untimed: String = song.iter().map(|(call, reply)| format!("{call}\n{reply}\n")).collect();
-        prop_assert!(plain(&untimed).is_none());
+        check_timed(&song, 0, drift, blocks, offset);
     }
 }

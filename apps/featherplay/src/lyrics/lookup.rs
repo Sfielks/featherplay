@@ -507,16 +507,12 @@ async fn reference(source: &Source, track: &Track, key: &Request) -> Sheet {
 /// answered, if it did, and whether LRCLIB was `out`.
 fn without_times(own: Option<Option<SongLyrics>>, out: bool) -> Sheet {
     let mut sheet = match own {
-        Some(Some(SongLyrics::Plain(p))) => {
-            let pair = parallel::plain(&p.text);
-            Sheet {
-                plain: plain(pair.as_ref().map_or(&p.text, |(text, _)| text.as_str())),
-                companion: pair.map(|(_, companion)| companion),
-                credit: p.source.unwrap_or_default(),
-                from_song: true,
-                ..Sheet::default()
-            }
-        }
+        Some(Some(SongLyrics::Plain(p))) => Sheet {
+            plain: plain(&p.text),
+            credit: p.source.unwrap_or_default(),
+            from_song: true,
+            ..Sheet::default()
+        },
         Some(None) => Sheet::default(),
         _ => return Sheet::failed(),
     };

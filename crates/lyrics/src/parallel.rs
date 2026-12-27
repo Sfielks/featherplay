@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::enrich::{has_non_latin, is_kana, is_latin};
-use crate::lrc::{Line, MAX_LINES, MAX_UNFOLDED, too_long};
+use crate::lrc::{Line, MAX_LINES};
 
 mod japanese;
 mod reading;
@@ -53,7 +53,6 @@ impl Companion {
 }
 
 const MIN_PAIRS: usize = 4;
-const CLOSE: Duration = Duration::from_millis(250);
 type Row<'a> = (Duration, &'a str);
 type Pair = (usize, Option<usize>);
 
@@ -79,17 +78,23 @@ fn script(text: &str) -> Script {
 }
 
 /// Work on indices, before offsets can clamp different stamps to zero.
-/// Only an isolated pair is eligible. A triplet or a dense passage keeps
-/// every line, without disqualifying the rest of the song.
+/// Only two lines sharing a stamp can form a pair.
 pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) -> Option<Companion> {
+    separate_by(lines, read, |_, _| false)
+}
+
+/// Only LRC carries the written precision needed to check rounding.
+pub(crate) fn separate_by<T>(
+    lines: &mut Vec<T>,
+    read: impl Fn(&T) -> (Duration, &str),
+    rounded: impl Fn(&T, &T) -> bool,
+) -> Option<Companion> {
     if !(MIN_PAIRS * 2..=MAX_LINES).contains(&lines.len()) {
         return None;
     }
     let rows: Vec<_> = lines.iter().map(read).collect();
-    let reset = rows
-        .windows(2)
-        .position(|r| r[0].0.saturating_sub(r[1].0) > CLOSE)
-        .map(|i| i + 1);
+    let same = |i: usize, j: usize| rows[i].0 == rows[j].0 || rounded(&lines[i], &lines[j]);
+    let reset = (1..rows.len()).find(|&i| rows[i - 1].0 > rows[i].0 && !same(i - 1, i));
     // Only two increasing passes can establish duplicate blanks and interludes.
     if let Some(at) = reset {
         let (a, b) = rows.split_at(at);
@@ -104,7 +109,7 @@ pub fn separate<T>(lines: &mut Vec<T>, read: impl Fn(&T) -> (Duration, &str)) ->
     order.sort_by_key(|&i| rows[i].0);
     let mut pairs = Vec::new();
     let mut complete = true;
-    for group in order.chunk_by(|&a, &b| rows[b].0 - rows[a].0 <= CLOSE) {
+    for group in order.chunk_by(|&a, &b| same(a, b)) {
         if let &[a, b] = group {
             let (i, j) = (a.min(b), a.max(b));
             if reset.is_none_or(|at| i < at && at <= j) {
@@ -161,68 +166,4 @@ fn companion(rows: &[Row], pairs: &mut Vec<Pair>) -> Option<Companion> {
         .map(|&(_, j)| j.map(|j| rows[j].1.to_string()))
         .collect();
     Some(Companion { rows })
-}
-
-/// A separate unstamped spelling immediately below each timed line. These
-/// never become sung lines, even in a file with only partial annotations.
-pub(crate) fn annotated(timed: &[(i64, &str)], below: &[(usize, &str)]) -> Option<Companion> {
-    if below.len() < MIN_PAIRS
-        || !timed.is_sorted_by_key(|r| r.0)
-        || below.iter().map(|r| r.1.len()).sum::<usize>() > MAX_UNFOLDED
-    {
-        return None;
-    }
-    let mut annotations = below.iter().copied().peekable();
-    let mut rows = Vec::with_capacity(timed.len());
-    for (i, &(_, original)) in timed.iter().enumerate() {
-        let line = annotations.next_if(|r| r.0 == i).map(|r| r.1);
-        match (script(original), line) {
-            (Script::Other, Some(s)) if !too_long(s) && script(s) == Script::Latin => {
-                rows.push(Some(s.to_owned()));
-            }
-            (Script::Other, _) | (_, Some(_)) => return None,
-            _ => rows.push(None),
-        }
-    }
-    let matches = reading::select(below.iter().map(|&(i, other)| (timed[i].1, other)))?;
-    for (&(i, _), matched) in below.iter().zip(matches) {
-        if !matched {
-            rows[i] = None;
-        }
-    }
-    Some(Companion { rows: rows.into() })
-}
-
-/// Without a common clock, alternating scripts alone could just be a duet.
-/// Keep unmatched lines in their original positions.
-pub fn plain(text: &str) -> Option<(String, Companion)> {
-    if text.len() > MAX_UNFOLDED {
-        return None;
-    }
-    let rows: Vec<_> = text
-        .lines()
-        .take(MAX_LINES + 1)
-        .map(|s| (Duration::ZERO, s))
-        .collect();
-    if !(MIN_PAIRS * 2..=MAX_LINES).contains(&rows.len()) || rows.iter().any(|r| too_long(r.1)) {
-        return None;
-    }
-    let mut pairs = Vec::new();
-    let mut i = 0;
-    while i < rows.len() {
-        if script(rows[i].1) == Script::Other
-            && rows
-                .get(i + 1)
-                .is_some_and(|r| script(r.1) == Script::Latin)
-        {
-            pairs.push((i, Some(i + 1)));
-            i += 2;
-        } else {
-            pairs.push((i, None));
-            i += 1;
-        }
-    }
-    let edition = companion(&rows, &mut pairs)?;
-    let words: Vec<_> = pairs.iter().map(|p| rows[p.0].1).collect();
-    Some((words.join("\n"), edition))
 }

@@ -28,7 +28,7 @@ use serde::Deserialize;
 
 use crate::agree;
 use crate::lrc::{self, Line, Lyrics};
-use crate::parallel::{self, Companion};
+use crate::parallel::Companion;
 use crate::title::{self, GUEST};
 
 const BASE: &str = "https://lrclib.net/api/";
@@ -103,11 +103,7 @@ impl Record {
         {
             return Some((Lyrics::Synced(lines), companion, doubled));
         }
-        let text = self.plain_text()?;
-        Some(match parallel::plain(&text) {
-            Some((words, companion)) => (Lyrics::Plain(words), Some(companion), true),
-            None => (Lyrics::Plain(text.into_owned()), None, false),
-        })
+        Some((Lyrics::Plain(self.plain_text()?.into_owned()), None, false))
     }
 
     /// The words without their timing: the plain text, or in a record that has none the words

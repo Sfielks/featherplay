@@ -554,13 +554,14 @@ pub(crate) fn parse_enhanced_lrc(text: &str) -> Option<Vec<WordLine>> {
 pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
     let mut offset_ms: i64 = 0;
     let mut found: Vec<(i64, Vec<Raw>, String)> = Vec::new();
-    let mut stamps: Vec<i64> = Vec::new();
+    let mut stamps = Vec::new();
     let mut room = lrc::Room::new();
     for raw in text.lines() {
         let rest = lrc::stamped(raw, &mut stamps, &mut offset_ms);
         let Some((&first, again)) = stamps.split_first() else {
             continue;
         };
+        let first = first.ms;
         let pieces = scan_stamped(rest, first);
         let plain = if pieces.is_empty() {
             collapse(std::iter::once(rest))
@@ -571,7 +572,8 @@ pub(crate) fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
         room.take(stamps.len(), size_of::<WordLine>() + plain.len() + words)?;
         // A line sung more than once (`[00:10.00][01:10.00]<00:10.00>…`): its words are timed
         // for the first stamp, and a copy of them moves with each of the others.
-        for &ms in again {
+        for stamp in again {
+            let ms = stamp.ms;
             let by = ms.saturating_sub(first);
             let moved = pieces
                 .iter()
@@ -655,7 +657,7 @@ fn scan_stamped(text: &str, line_start_ms: i64) -> Vec<Raw> {
             .find(['<', '>'])
             .map(|at| at + 1)
             .filter(|&close| tag[close..].starts_with('>'))
-            .and_then(|close| lrc::stamp_ms(&tag[1..close]).map(|s| (s, close)));
+            .and_then(|close| lrc::stamp(&tag[1..close]).map(|s| (s.ms, close)));
         match stamp {
             Some((stamp, close)) => {
                 buf.push_str(before);

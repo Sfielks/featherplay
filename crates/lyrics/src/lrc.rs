@@ -71,7 +71,7 @@ pub fn parse(text: &str) -> Option<Vec<Line>> {
 /// text has been separated. In particular a positive offset can clamp several
 /// different stamps to zero.
 struct Rows<'a> {
-    timed: Vec<(i64, &'a str)>,
+    timed: Vec<(Stamp, &'a str)>,
     offset_ms: i64,
     companion: Option<Companion>,
     doubled: bool,
@@ -79,24 +79,17 @@ struct Rows<'a> {
 
 fn rows(text: &str) -> Option<Rows<'_>> {
     let mut timed = Vec::new();
-    let mut annotations = Vec::new();
-    let offset_ms = each_timed(text, |stamps, words, below| {
-        if stamps.len() == 1
-            && let Some(other) = below
-        {
-            annotations.push((timed.len(), other));
-        }
-        timed.extend(stamps.iter().map(|&ms| (ms, words)));
+    let offset_ms = each_timed(text, |stamps, words| {
+        timed.extend(stamps.iter().map(|&stamp| (stamp, words)));
     })?;
     let before = timed.len();
-    let mut companion = parallel::separate(&mut timed, |&(ms, words)| {
-        (Duration::from_millis(ms as u64), words)
-    });
-    if before == timed.len() && !annotations.is_empty() {
-        companion = parallel::annotated(&timed, &annotations);
-    }
+    let companion = parallel::separate_by(
+        &mut timed,
+        |&(stamp, words)| (Duration::from_millis(stamp.ms as u64), words),
+        |a, b| a.0.rounds_to(b.0) || b.0.rounds_to(a.0),
+    );
     Some(Rows {
-        doubled: before != timed.len() || companion.is_some(),
+        doubled: before != timed.len(),
         timed,
         offset_ms,
         companion,
@@ -111,11 +104,13 @@ pub(crate) fn read(text: &str) -> Option<(Vec<Line>, Option<Companion>, bool)> {
         doubled,
     } = rows(text)?;
     // Stable, so lines sharing a stamp keep the file's order.
-    timed.sort_by_key(|(ms, _)| *ms);
+    timed.sort_by_key(|(stamp, _)| stamp.ms);
     let lines = timed
         .into_iter()
-        .map(|(ms, text)| Line {
-            start: Duration::from_millis(u64::try_from(ms.saturating_sub(offset_ms)).unwrap_or(0)),
+        .map(|(stamp, text)| Line {
+            start: Duration::from_millis(
+                u64::try_from(stamp.ms.saturating_sub(offset_ms)).unwrap_or(0),
+            ),
             text: text.to_owned(),
         })
         .collect();
@@ -124,14 +119,10 @@ pub(crate) fn read(text: &str) -> Option<(Vec<Line>, Option<Companion>, bool)> {
 
 /// Gives `line` each timed line of `text` in the file's order: its stamps and its words, once
 /// there is room for a copy per stamp. The text's offset, or `None` as `parse` has it.
-fn each_timed<'a>(
-    text: &'a str,
-    mut line: impl FnMut(&[i64], &'a str, Option<&'a str>),
-) -> Option<i64> {
+fn each_timed<'a>(text: &'a str, mut line: impl FnMut(&[Stamp], &'a str)) -> Option<i64> {
     let (mut stamps, mut offset_ms) = (Vec::new(), 0);
     let (mut room, mut any) = (Room::new(), false);
-    let mut source = text.lines();
-    while let Some(raw) = source.next() {
+    for raw in text.lines() {
         let words = stamped(raw, &mut stamps, &mut offset_ms).trim();
         if stamps.is_empty() {
             continue;
@@ -141,12 +132,7 @@ fn each_timed<'a>(
         }
         room.take(stamps.len(), size_of::<Line>() + words.len())?;
         any = true;
-        // An unstamped annotation belongs to the line immediately above it.
-        // Multiple such rows could be a free-standing verse.
-        let annotation = |s: &&str| !s.is_empty() && !s.starts_with('[');
-        let mut following = source.clone().map(str::trim).take_while(annotation);
-        let below = following.next().filter(|_| following.next().is_none());
-        line(&stamps, words, below);
+        line(&stamps, words);
     }
     any.then_some(offset_ms)
 }
@@ -169,7 +155,7 @@ pub(crate) fn words(text: &str) -> Option<String> {
 
 /// Whether `parse` gives lines.
 pub(crate) fn has_timed_line(text: &str) -> bool {
-    each_timed(text, |_, _, _| {}).is_some()
+    each_timed(text, |_, _| {}).is_some()
 }
 
 /// The first sung text after separating the editions, without copying every line.
@@ -178,21 +164,33 @@ pub(crate) fn first_words(text: &str) -> Option<&str> {
         .timed
         .into_iter()
         .filter(|(_, words)| !words.is_empty())
-        .min_by_key(|(ms, _)| *ms)
+        .min_by_key(|(stamp, _)| stamp.ms)
         .map(|(_, words)| words)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Stamp {
+    pub ms: i64,
+    digits: usize,
+}
+
+impl Stamp {
+    fn rounds_to(self, other: Self) -> bool {
+        self.digits == 3 && other.digits == 2 && (self.ms as u64 + 5) / 10 == other.ms as u64 / 10
+    }
 }
 
 /// Reads the tags at the start of one line of LRC: its time stamps into `stamps` (emptied
 /// first; left empty on a line with a metadata tag, which holds no lyrics), and an
 /// `[offset:±ms]` into `offset_ms`. Returns the text after the tags, as written.
-pub(crate) fn stamped<'a>(raw: &'a str, stamps: &mut Vec<i64>, offset_ms: &mut i64) -> &'a str {
+pub(crate) fn stamped<'a>(raw: &'a str, stamps: &mut Vec<Stamp>, offset_ms: &mut i64) -> &'a str {
     stamps.clear();
     let mut rest = raw.trim();
     while let Some(tag) = rest.strip_prefix('[') {
         let Some(end) = tag.find(']') else { break };
         let inner = &tag[..end];
-        if let Some(ms) = stamp_ms(inner) {
-            stamps.push(ms);
+        if let Some(stamp) = stamp(inner) {
+            stamps.push(stamp);
         } else if let Some(value) = inner.strip_prefix("offset:") {
             *offset_ms = value.trim().parse().unwrap_or(0);
         } else {
@@ -206,7 +204,7 @@ pub(crate) fn stamped<'a>(raw: &'a str, stamps: &mut Vec<i64>, offset_ms: &mut i
 }
 
 /// `mm:ss`, `mm:ss.x`, `mm:ss.xx`, `mm:ss.xxx` or `mm:ss:xx`, in milliseconds.
-pub(crate) fn stamp_ms(tag: &str) -> Option<i64> {
+pub(crate) fn stamp(tag: &str) -> Option<Stamp> {
     let (minutes, rest) = tag.trim().split_once(':')?;
     let (seconds, fraction) = match rest.split_once(['.', ':']) {
         Some((s, f)) => (s, f),
@@ -226,11 +224,15 @@ pub(crate) fn stamp_ms(tag: &str) -> Option<i64> {
         _ => fraction.get(..3)?.parse::<i64>().ok()?,
     };
     // A stamp too far out for milliseconds in an `i64` is no stamp.
-    minutes
+    let ms = minutes
         .checked_mul(60)?
         .checked_add(seconds)?
         .checked_mul(1000)?
-        .checked_add(frac_ms)
+        .checked_add(frac_ms)?;
+    Some(Stamp {
+        ms,
+        digits: fraction.len(),
+    })
 }
 
 #[cfg(test)]

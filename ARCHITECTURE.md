@@ -235,9 +235,11 @@ Under `apps/featherplay/src/`, start with these modules.
   The page and side panel both use `lyrics::effects`. The side panel includes that
   result in its memo key so a change of contrast or renderer updates the current line.
   `lyrics/lookup.rs` asks for the words. Before sorting, `crates/lyrics/src/parallel.rs`
-  checks for Japanese or Korean readings in Latin letters. Four different pairs establish
-  the pattern. Each reading must fit the whole line. A Japanese line needs two matched
-  kana sounds in runs or at fixed edges, a Korean line every syllable. A reading stays
+  checks for Japanese or Korean readings in Latin letters. Four different pairs must
+  share their respective timestamps before any offset. LRC allows a thousandth rounded
+  to a hundredth when the two stamps use those precisions. Plain lyrics stay intact.
+  Each reading must fit the whole line. Japanese needs two matched kana sounds in
+  runs or at fixed edges. Korean requires every syllable to match. A reading stays
   with its sheet by line number and takes precedence over remote romanization.
   Translate uses the sung lines, including any translations in the file. The two
   options have separate requests and cache answers by text. Words that show stay
