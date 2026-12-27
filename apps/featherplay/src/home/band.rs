@@ -195,7 +195,9 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
     // Keep room for the three round controls even beside the open panel.
     const BUTTONS: f32 = 3. * 40. + 2. * 8.;
     let margin = ((width - size - BUTTONS) * 0.5).clamp(8., 16.);
-    let x = size + if slim { margin } else { 28. };
+    // Zooming an already narrow window can leave less than a square cover.
+    let cover = size.min((width - 2. * margin - BUTTONS).max(0.));
+    let x = cover + if slim { margin } else { 28. };
     let y = if slim {
         12.
     } else if size < 250. {
@@ -234,6 +236,13 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         (shelves::artwork(s, item, size, Some(0.)), name, by, field)
     };
     let image = crate::controls::home_cover(s, image, size);
+    let image = if cover < size {
+        el().size(cover, size)
+            .clip_soft(0.)
+            .child(image.absolute((cover - size) * 0.5, 0.))
+    } else {
+        image
+    };
     let band = s.look.light.band;
     let (bg, secondary) = surface(t, field.map(|f| f.mean), field.filter(|f| f.grey).and(band));
     let edge = t.overlay(0.078, 0.102);
@@ -250,6 +259,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         .map(|field| (field, None));
     for (field, moving) in rest.into_iter().chain(layers) {
         if moving.is_none()
+            && cover == size
             && art::next_turn(s).is_none()
             && let Some(strip) = s.home.band_edge.view(&field.pixels, bg, width, size)
         {
@@ -268,12 +278,12 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         } else {
             layer.key("home-field")
         };
-        let at = |d: f32| (d / (width - size).max(1.)).min(1.);
+        let at = |d: f32| (d / (width - cover).max(1.)).min(1.);
         card = card.child(
             layer.child(
                 el().key("home-field-edge")
-                    .absolute(size, 0.)
-                    .size(width - size, size)
+                    .absolute(cover, 0.)
+                    .size(width - cover, size)
                     .linear_gradient(
                         FRAC_PI_2,
                         edge::FADE.map(|(d, alpha)| (at(d), bg.alpha(alpha))),
@@ -307,11 +317,11 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         card = card.child(
             area.press_group()
                 .child(image.radius(0.))
-                .child(crate::ui::parts::cover::pressed(&s.look, (size, size), 0.))
+                .child(crate::ui::parts::cover::pressed(&s.look, (cover, size), 0.))
                 .child(
                     row()
                         .absolute(0., 0.)
-                        .size(size, size)
+                        .size(cover, size)
                         .center()
                         .group_opacity(0., 1.)
                         .child(
@@ -330,11 +340,11 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         let corner = if round { size * 0.5 } else { 0. };
         let area = target(t, "home-art", &name)
             .absolute(0., 0.)
-            .size(size, size)
+            .size(cover, size)
             .fill(t.raised)
             .press_group()
             .child(if round { image } else { image.radius(0.) })
-            .child(shelves::veil(s, (size, size), corner));
+            .child(shelves::veil(s, (cover, size), corner));
         let area = if t.hover_held {
             area
         } else {
@@ -344,7 +354,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             motion::row(area).on_press(move |s: &mut State| shelves::open(s, generation, i, 0)),
         );
     }
-    card = card.child(el().absolute(size - 1., 0.).size(1., size).fill(edge));
+    card = card.child(el().absolute(cover - 1., 0.).size(1., size).fill(edge));
     let action_y = size - y - 40.;
     let mut words = el().absolute(0., 0.).size(width, size);
     if let Some(track) = current {
@@ -1283,13 +1293,19 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
     let mut rt = crate::shell::app(s).headless_runtime((480., 760.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     for w in [
-        447., 480., 755., 800., 1040., 1100., 1280., 1440., 1568., 2560.,
+        240., 320., 447., 480., 755., 800., 1040., 1100., 1280., 1440., 1568., 2560.,
     ] {
         rt.set_viewport((w, 760.), 1.);
         rt.frame(0.);
         let before = ["home-actions", "home-shortcuts"].map(|k| rt.presented(k).unwrap().0);
         let controls = ["home-toggle", "home-radio", "home-now-more"];
         let places = controls.map(|key| rt.presented(key).unwrap().0);
+        let [x, _, width, _] = rt.presented("home-now").unwrap().0;
+        let [more, _, more_width, _] = places[2];
+        assert!(
+            more + more_width <= x + width,
+            "{w}: More is outside the card"
+        );
         for player in [&idle, &paused, &playing] {
             rt.update(|s, _| s.event(UiEvent::Player(player.clone())));
             rt.frame(1. / 120.);
