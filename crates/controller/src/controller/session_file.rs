@@ -40,11 +40,9 @@ pub(super) struct Later<T>(Arc<Shared<T>>);
 pub(super) type SessionFile = Later<SessionCopy>;
 pub(super) type SettingsFile = Later<Settings>;
 /// A session which couldn't replace the stored login keeps its positions in memory.
-/// The sign-in task shares this gate with the controller and its quit path.
-#[derive(Clone)]
 pub(super) struct EpisodeFile {
     saves: Later<EpisodeMarks>,
-    enabled: Arc<Mutex<bool>>,
+    enabled: bool,
 }
 
 /// A session to save: whole, or only its position while the queue is the one last saved
@@ -109,55 +107,57 @@ impl EpisodeFile {
         );
         Self {
             saves,
-            enabled: Arc::new(Mutex::new(persistent)),
+            enabled: persistent,
         }
     }
 
     pub fn restore(&self, player: &mut Player) {
         let mut marks = featherplay_store::episodes::load(&self.saves.0.paths);
-        if !*self.enabled.lock_or_recover() {
+        if !self.enabled {
             marks.forget_signed_in();
         }
         player.restore_episode_marks(marks);
     }
 
-    pub fn enable(&self) {
-        *self.enabled.lock_or_recover() = true;
+    /// Keep a temporary session's changes in memory without replacing local positions.
+    pub fn set_login(&mut self, kept: bool, player: &mut Player) {
+        player.set_episode_owner(None);
+        if !kept {
+            self.finish(player);
+            player.forget_signed_in_episodes();
+        } else if !self.enabled {
+            self.enabled = true;
+            self.restore(player);
+        }
+        self.enabled = kept;
     }
 
-    /// Stop the previous session's writes before the credential changes. A queued
-    /// writer either finishes before the marker or finds its pending copy gone.
-    pub fn before_login(&self) -> io::Result<()> {
-        let mut enabled = self.enabled.lock_or_recover();
-        *enabled = false;
+    /// Stop queued writes before invalidating the signed-in positions at sign-out.
+    pub fn invalidate(&self) -> io::Result<()> {
         let file = &self.saves.0;
         let _writing = file.writing.lock_or_recover();
         file.waiting.lock_or_recover().take();
         featherplay_store::episodes::invalidate(&file.paths)
     }
 
-    /// Drop positions from previous logins before opening the gate for this one.
-    pub fn new_login(&self, kept: bool, player: &mut Player) {
-        let mut enabled = self.enabled.lock_or_recover();
+    pub fn signed_out(&mut self, player: &mut Player) {
+        self.enabled = true;
         player.forget_signed_in_episodes();
-        if kept && let Some(marks) = player.changed_episode_marks() {
+        if let Some(marks) = player.changed_episode_marks() {
             // Flush immediately, retaining a failed write for the next save or quit.
             let _ = self.saves.queue(marks);
             self.saves.flush();
         }
-        *enabled = kept;
     }
 
     pub fn save_later(&self, marks: EpisodeMarks) {
-        let enabled = self.enabled.lock_or_recover();
-        if *enabled {
+        if self.enabled {
             self.saves.save_later(marks);
         }
     }
 
     pub fn finish(&self, player: &mut Player) {
-        let enabled = self.enabled.lock_or_recover();
-        if *enabled {
+        if self.enabled {
             if let Some(marks) = player.changed_episode_marks() {
                 self.saves.save_now(&marks);
             } else {
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn episode_resume_unsaved_login_keeps_new_marks_in_memory_even_at_quit() {
         let (_home, paths) = home("episode-unsaved");
-        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut file = super::EpisodeFile::episodes(paths.clone(), true);
         let mut p = player();
         p.set_episode_owner(Some(""));
         start_episode(&mut p);
@@ -578,8 +578,7 @@ mod tests {
         let old = p.changed_episode_marks().unwrap();
         file.saves.save_now(&old);
         let stale = file.saves.queue(old).unwrap();
-        file.before_login().unwrap();
-        file.new_login(false, &mut p);
+        file.set_login(false, &mut p);
         stale();
         p.set_episode_owner(Some(""));
         start_episode(&mut p);
@@ -591,16 +590,16 @@ mod tests {
         p.handle(episode());
         assert_eq!(p.position(), Duration::from_secs(47));
         file.finish(&mut p);
-        assert_eq!(
-            featherplay_store::episodes::load(&paths),
-            Default::default()
-        );
+        file.set_login(true, &mut p);
+        p.set_episode_owner(Some(""));
+        start_episode(&mut p);
+        assert_eq!(p.position(), Duration::from_secs(17));
     }
 
     #[test]
     fn episode_completed_during_login_stays_finished_after_restart() {
         let (_home, paths) = home("episode-login");
-        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut file = super::EpisodeFile::episodes(paths.clone(), true);
         let mut p = player();
         p.set_episode_owner(Some(featherplay_core::player::SIGNED_OUT));
         start_episode(&mut p);
@@ -612,10 +611,9 @@ mod tests {
             Default::default()
         );
 
-        file.before_login().unwrap();
         p.handle(Input::AudioEnded);
         file.save_later(p.changed_episode_marks().unwrap());
-        file.new_login(true, &mut p);
+        file.set_login(true, &mut p);
         file.finish(&mut p);
         assert_eq!(
             featherplay_store::episodes::load(&paths),
@@ -627,7 +625,7 @@ mod tests {
     fn episode_resume_failed_clear_cannot_reveal_previous_login_after_restart() {
         use featherplay_store::episodes;
         let (_home, paths) = home("episode-clear");
-        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut file = super::EpisodeFile::episodes(paths.clone(), true);
         let mut p = player();
         p.set_episode_owner(Some(""));
         start_episode(&mut p);
@@ -635,13 +633,13 @@ mod tests {
         p.handle(Input::SetRepeat(RepeatMode::Off));
         file.saves.save_now(&p.changed_episode_marks().unwrap());
         assert_ne!(episodes::load(&paths), Default::default());
-        file.before_login().unwrap();
+        file.invalidate().unwrap();
         // Model a held file without relying on platform-specific locking.
         let path = paths.config.join("episodes.json");
         let held = paths.config.join("held");
         fs::rename(&path, &held).unwrap();
         fs::create_dir(&path).unwrap();
-        file.new_login(true, &mut p);
+        file.signed_out(&mut p);
         assert!(file.saves.failed());
         fs::remove_dir(&path).unwrap();
         fs::rename(held, path).unwrap();

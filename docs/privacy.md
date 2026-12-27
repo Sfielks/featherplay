@@ -157,7 +157,7 @@ services, the local API token and your proxy's username and password there.
 | Settings, including translation, romanization, pins, any custom proxy URL and Discord app ID. The queue and the name and ID of the playlist, album or artist you started from. Waiting scrobbles and their account names, lyrics choices and timing, blocked artists and podcast positions | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page, with the song playing now in a file of its own until it ends (stored locally, with optional ListenBrainz import and artist photo lookups as described above) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Playlist imports that aren't finished: the names of the playlists and songs in your file, what was found for them, up to 20 lines of the file that weren't songs, and a hash that tells whether you are in the same account (nobody can read your account in it). Folders in your file are left out. Each goes once all of it is in your library, or when you remove it | `%APPDATA%\featherplay\imports` | `~/.config/featherplay/imports` |
-| Covers, your account's photo, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each account and for use without one), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
+| Covers, your account's photo, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each identity and for use without an account), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs of the last 5 runs: the IDs of the songs played, settings changed, times and errors. No titles, artists or names of playlists, sound devices or speakers | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
 
 On macOS, see [the folder locations](macos.md#building).
@@ -173,16 +173,17 @@ turn on **Also stop playback and clear the queue, pins, listening
 stats, unfinished imports and old logs** when it asks.
 Last.fm and ListenBrainz stay connected until you disconnect them in Settings.
 
-Profiles under the same system account share a saved sign-in. Signing out leaves a
-different profile's replacement sign-in alone. A small file in the settings folder
-keeps this copy signed out until you save a new sign-in here.
-If the file can't be written, featherplay warns you that you may be signed in again on
-restart. If the password store can't remove the sign-in, you can **Try again**.
+Profiles under the same system account share one saved sign-in, and signing out
+removes it for all of them. If another profile saves a different account, this
+profile can show its previous lists until the first refresh.
 
-featherplay checks a one-way mark before using saved library pages and signed-in
-podcast positions, even offline. It discards these when the mark is missing or belongs
-to another sign-in. Renewing your session keeps them. Positions saved while signed out
-stay separate.
+A small file in the settings folder keeps this copy signed out until you save a
+new sign-in here. If the file can't be written, featherplay warns you that you
+may be signed in again on restart. If the password store can't remove the sign-in, you can **Try again**.
+
+If you sign in again without signing out, featherplay refreshes the lists it can
+get from the service. It keeps local details such as your hidden shortcuts, recent
+picks and podcast positions. Positions saved while signed out stay separate.
 
 On Windows, featherplay also removes the sign-in window's browser data. If Windows keeps
 the folder open, featherplay tries again in the background on a later signed-out start.

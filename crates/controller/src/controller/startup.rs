@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_audio::AudioEngine;
 use featherplay_core::player::{Input, Player};
-use featherplay_store::{Paths, SecretKey, Settings, get_secret, set_secret};
+use featherplay_store::{LibraryCache, Paths, SecretKey, Settings, get_secret, set_secret};
 use featherplay_streams::{Downloads, ResolveError, Sidecars, YtDlpResolver};
 use tokio::sync::mpsc;
 
@@ -174,26 +174,21 @@ impl Controller {
         let mut resumed = false;
         let account = account::AccountState::default();
         let settings_file = super::session_file::SettingsFile::settings(paths.clone());
-        let session = account::read_login(&paths, account.outside, opts.fixture_stream.is_some());
+        let session = account.start_login(&ui.catalog, &paths, opts.fixture_stream.is_some());
         // A dev cookie file can belong to a different account on every start.
         let persistent = !matches!(session, Some((_, false)));
-        // Signed-in files open only after restore_login has checked their owner.
-        let episode_file =
-            super::session_file::EpisodeFile::episodes(paths.clone(), session.is_none());
+        let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
         let api = match session {
             None => {
                 log!("no cookies: signed out");
                 None
             }
             Some((cookies, stored)) => {
-                if stored {
-                    account.restore_login(&ui.catalog, &paths, &episode_file, Some(&cookies));
-                }
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
                 if stored && let Ok(api) = &result {
-                    account.save_renewals(&paths, &cookies, api);
+                    account.save_renewals(&cookies, api);
                 }
                 match reconnect::outcome(result) {
                     reconnect::Outcome::Live(api) => {
@@ -481,6 +476,22 @@ impl Controller {
         crate::task::spawn_detached(async move {
             install_helpers(&resolver).await;
         });
+    }
+}
+
+impl account::AccountState {
+    /// Open the local lists before the first request, including an offline start.
+    pub(super) fn start_login(
+        &self,
+        catalog: &Catalog,
+        paths: &Paths,
+        fixtures: bool,
+    ) -> Option<(String, bool)> {
+        let session = account::read_login(paths, self.outside, fixtures);
+        if matches!(session, Some((_, true))) {
+            catalog.restore_library(Some(LibraryCache::new(paths)));
+        }
+        session
     }
 }
 

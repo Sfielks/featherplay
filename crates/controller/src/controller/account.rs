@@ -6,7 +6,7 @@
 //!   store it, the app signs in all the same and says it isn't saved for the next start
 //!   (`UiEvent::SignInNotSaved`).
 //! - Sign-out deletes the cookie secret, the sign-in window's browser profile and the
-//!   Library's cache (a new sign-in deletes that cache too). When the credential store
+//!   Library's cache. A new sign-in drops only lists the service can supply. When the store
 //!   won't delete the secret, the window says so with "Try again" (`AccountEvent::LoginLeft`,
 //!   `ForgetLogin`). A file in this profile blocks all automatic sign-ins until a new
 //!   sign-in is saved here.
@@ -380,14 +380,14 @@ impl Controller {
                 self.unreachable = None;
                 self.resumed = false;
                 // A new session starts as its own identity, and may be another account.
-                self.episode_file.new_login(kept, &mut self.player);
+                self.episode_file.set_login(kept, &mut self.player);
                 if self.settings.identity.take().is_some() {
                     self.save_settings_now();
                 }
                 self.session_file.set_login(Some(&api), kept);
                 if kept {
                     if let Some(header) = api.cookie_header() {
-                        self.account.save_renewals(&self.paths, &header, &api);
+                        self.account.save_renewals(&header, &api);
                     }
                     self.login_left(None, true);
                 }
@@ -424,8 +424,8 @@ impl Controller {
                     Err(e) => log!("checking the saved identity: {e}"),
                 }
             }
-            AccountMsg::SignedIn(Err((outs, why))) => {
-                if self.account.signed_out_since(outs) {
+            AccountMsg::SignedIn(Err((id, why))) => {
+                if self.account.login_id() != id {
                     return;
                 }
                 for apply in self.account.signing_in.take().unwrap_or_default() {

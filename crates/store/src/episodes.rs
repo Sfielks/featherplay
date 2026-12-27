@@ -40,8 +40,7 @@ pub fn save(marks: &EpisodeMarks, paths: &Paths) -> io::Result<()> {
     remove(&paths.config.join("episodes.invalid"))
 }
 
-/// Before replacing a login, make the preceding account's file unreadable to the
-/// next start, even if the app stops before the new account reaches the player.
+/// On sign-out, ignore signed-in positions even if the next write is interrupted.
 pub fn invalidate(paths: &Paths) -> io::Result<()> {
     let path = paths.config.join("episodes.json");
     if path.try_exists().is_ok_and(|exists| !exists) {

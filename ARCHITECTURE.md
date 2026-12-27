@@ -915,7 +915,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 | `{config}/lyrics.json` | The lyrics' timing (an offset, and a speed once synced by tapping: `crates/lyrics/src/tap.rs`) and the lyrics picked, per song (at most 1,000 songs). A pick without `lyricsfile` (0.11.1's) is asked about once, by its LRCLIB id, when its song next plays with word timing on; an empty one says LRCLIB has none | `crates/store/src/lyrics_choices.rs` |
 | `{config}/imports/<id>.json`, `<id>.<n>.more` | One unfinished playlist import: the songs of the file, what was found and chosen, and how far its playlist is written, and a hash of the account it belongs to (`Source::whose`), as nothing of it is searched or written in another one. The first file is written whole when it begins, when its account changes and once the second one has grown long. The second one gets a JSON line for each song or playlist that changed since writing `n`: after each answer, every 20 s of a search and before each write to the account, on `featherplay-writes` (`playlist_import::Save`). A line that was cut off is ignored; without it on the disk nothing is written to the account. A file that can't be read is set aside, and it is removed with the import or once everything is in the library |
 | `{config}/filters.json` | The blocked artists (channel id and name, at most 500), the same for every account on this PC; read leniently, removed when empty, saved on `featherplay-writes`. The rules (`ListenFilters`: main artist only, explicit with Skip explicit songs) are in `crates/core/src/filters.rs`, applied by the player's `passed_over`, with the window's copy updated by `UiEvent::Filters`; a guest in a room gets none in the player (`player_filters`), as the room's songs are the host's pick | `crates/store/src/filters.rs`, `crates/controller/src/controller/filters.rs` |
-| `{config}/episodes.json` | Up to 256 recent podcast resume positions, keyed by identity and episode. Personal playback updates them and completion clears them. Replacing the login invalidates signed-in bookmarks before saving credentials. The marker `episodes.invalid` protects against interrupted writes. | `crates/core/src/player/episodes.rs`, `crates/store/src/episodes.rs`, `crates/controller/src/controller/session_file.rs` |
+| `{config}/episodes.json` | Up to 256 recent podcast resume positions, keyed by identity and episode. Personal playback updates them and completion clears them. Only sign-out clears signed-in positions. The marker `episodes.invalid` protects against interrupted writes. | `crates/core/src/player/episodes.rs`, `crates/store/src/episodes.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/session.json` | The device-wide queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back, and of the songs put there by hand (`picked`) and next (`promised`), and with shuffle on the order they were queued in (`queued`, ignored unless it has each song once), and what "Playing from" says (`playing_from`: the label and the page). A room's songs are saved as songs with their places beside them (`room`), as 0.11.1 and before set the whole file aside for a kind they don't know. Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/session-position.json` | The index, position, radio, shuffle and repeat (`SessionPosition`) with the `queue_tag` of the `session.json` they belong to: every 10 s of playback with the queue unchanged, and within half a second of another song or a seek (once for several in a row: `CHOICE_RESTS`), only this is copied and written (after each whole save too). Read over `session.json`'s own only when the tags match and the index fits; missing, damaged or stale, it's ignored | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/scrobble-queue.json`, `{config}/listenbrainz-queue.json` | Scrobbles waiting to be sent, at most 20,000, each with the name of the account that heard it: they go to that account only, and another one that connects drops them. Those without a name (0.11.1 and before, or while the service couldn't be asked for it) belong to the login that is there. They wait for the next one when it ended, was refused, had its API key changed or was still being made; after a disconnect, or when the login before is known to be someone else's, they're dropped. `Owner` keeps that beside the login in the credential store (`lastfm-user`, `listenbrainz-user`), so a queue file another program held is gone through at the next start. An entry that can't be read is skipped | `crates/lastfm/src/offline.rs`, `crates/controller/src/scrobbler.rs` |
@@ -1000,20 +1000,17 @@ Startup and reconnect skip the login unless the file is known to be absent. A ne
 sign-in needs that file before writing to the store. Only a successful write and an
 exact read-back let it remove the file. A renewal leaves the file alone. While a new
 sign-in is checked or saved, the controller holds the old session's answers. It applies
-them only if the new session is refused.
+them if validation fails, including a lost task or a check that takes over a minute.
 
-Sign-out removes only the login this session read or saved. A refused removal offers
-**Try again** in that run. Deletion works from the last part back, so a retry after a
-failed delete can also remove a prefix that ends on a whole part.
-The controller checks the sign-out number under the same process mutex as saves and
-renewals. Profiles of one OS user share the credential. There is no cross-process lock,
-so another profile can change it between comparison and a write or deletion.
+Profiles of one system user share a saved login. Sign-out removes it for all profiles.
+A refused deletion offers **Try again**. The controller checks the retry under the
+same lock as saves so it cannot delete a later sign-in here. A reconnect overtaken
+by a renewal retries with the current login.
 
-Before granting access to cached lists and signed-in podcast positions, even offline,
-the controller checks `{cache}/library/owner` against the SHA-256 hash of the signing
-cookie. An absent or different mark invalidates signed-in positions and clears the lists
-before the new mark is written. Guest positions survive. A confirmed renewal updates
-the same owner's mark in place. If isolation fails, the lists stay in memory only.
+A new sign-in revokes old library writers and drops only lists the service can
+supply again. Local lists and podcast positions stay until sign-out. If another
+profile changes the shared login, this profile can show its previous lists until
+the first refresh.
 
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each

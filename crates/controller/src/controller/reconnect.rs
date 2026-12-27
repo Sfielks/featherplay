@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use featherplay_core::player::Input;
-use featherplay_store::{Paths, load_client_version, save_client_version};
+use featherplay_store::{LibraryCache, Paths, load_client_version, save_client_version};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 use super::{Controller, Msg, UiEvent, account};
@@ -89,7 +89,8 @@ pub(super) struct Reconnect {
     previous_session: Option<u64>,
     /// Automatic tries scheduled so far.
     scheduled: usize,
-    in_flight: bool,
+    /// Number of renewal writes when the request started.
+    in_flight: Option<u64>,
     due: Option<Instant>,
 }
 
@@ -99,7 +100,7 @@ impl Reconnect {
         let mut r = Reconnect {
             previous_session: None,
             scheduled: 0,
-            in_flight: false,
+            in_flight: None,
             due: None,
         };
         r.failed(now);
@@ -108,7 +109,7 @@ impl Reconnect {
 
     /// A connect failed at `now`: the next automatic try, if any is left.
     pub(super) fn failed(&mut self, now: Instant) {
-        self.in_flight = false;
+        self.in_flight = None;
         self.due = BACKOFF.get(self.scheduled).map(|wait| now + *wait);
         if self.due.is_some() {
             self.scheduled += 1;
@@ -117,11 +118,11 @@ impl Reconnect {
 
     /// Whether a connect may start now; it then counts as running until `failed` (or the
     /// state is dropped), and the pending automatic try is off.
-    pub(super) fn begin(&mut self) -> bool {
-        if self.in_flight {
+    pub(super) fn begin(&mut self, renewals: u64) -> bool {
+        if self.in_flight.is_some() {
             return false;
         }
-        self.in_flight = true;
+        self.in_flight = Some(renewals);
         self.due = None;
         true
     }
@@ -187,7 +188,7 @@ impl Controller {
         let Some(state) = &mut self.unreachable else {
             return;
         };
-        if !state.begin() {
+        if !state.begin(self.account.renewals()) {
             return;
         }
         log!("reconnecting with the stored session");
@@ -197,7 +198,12 @@ impl Controller {
         let paths = self.paths.clone();
         let outside = self.account.outside;
         crate::task::spawn_detached(async move {
-            let result = match account::read_login(&paths, outside, fixtures) {
+            // Wait out any renewal already writing when begin took its count.
+            let login =
+                crate::task::blocking(move || account::read_login(&paths, outside, fixtures))
+                    .await
+                    .unwrap_or_default();
+            let result = match login {
                 Some((cookies, stored)) => {
                     let result = YtMusic::connect(&cookies, &identity).await;
                     Some((result, stored.then_some(account::Cookies(cookies))))
@@ -218,7 +224,16 @@ impl Controller {
             // Signed in, out or expired meanwhile: that state stands.
             return;
         };
-        match result.map(|(reply, stored)| (outcome(reply), stored)) {
+        let Some(renewals) = state.in_flight.take() else {
+            return;
+        };
+        let reply = result.map(|(reply, stored)| (outcome(reply), stored));
+        let replace = !matches!(reply, Some((Outcome::Unreachable, _)));
+        if !self.account.accept_reconnect(renewals, replace) {
+            state.due = Some(Instant::now());
+            return;
+        }
+        match reply {
             Some((Outcome::Unreachable, _)) => {
                 state.failed(Instant::now());
                 match state.due() {
@@ -233,12 +248,9 @@ impl Controller {
             Some((Outcome::Live(api), header)) => {
                 let api = *api;
                 let header = header.as_ref().map(|h| h.0.as_str());
-                let library = self.account.restore_login(
-                    &self.ui.catalog,
-                    &self.paths,
-                    &self.episode_file,
-                    header,
-                );
+                self.ui
+                    .catalog
+                    .restore_library(header.map(|_| LibraryCache::new(&self.paths)));
                 let changed = state
                     .previous_session
                     .is_some_and(|previous| previous != api.session_number());
@@ -246,13 +258,12 @@ impl Controller {
                 keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
                 if let Some(header) = header {
-                    self.account.save_renewals(&self.paths, header, &api);
+                    self.account.save_renewals(header, &api);
                 }
                 // A dev override may have appeared while offline.
                 let stored = header.is_some();
-                if library != Some(true) || !self.session_file.persistent() {
-                    self.episode_file
-                        .new_login(library.is_some(), &mut self.player);
+                if stored != self.session_file.persistent() {
+                    self.episode_file.set_login(stored, &mut self.player);
                 }
                 self.session_file.set_login(Some(&api), stored);
                 self.api = Some(api.clone());
@@ -296,7 +307,7 @@ mod tests {
         let mut now = t0;
         while let Some(due) = r.due() {
             waits.push(due - now);
-            assert!(r.begin());
+            assert!(r.begin(0));
             now = due + Duration::from_secs(1);
             r.failed(now);
         }
@@ -313,8 +324,8 @@ mod tests {
     #[test]
     fn only_one_connect_runs_at_a_time() {
         let mut r = Reconnect::after_failure(Instant::now());
-        assert!(r.begin());
-        assert!(!r.begin(), "a second connect while one runs");
+        assert!(r.begin(0));
+        assert!(!r.begin(0), "a second connect while one runs");
         assert_eq!(r.due(), None, "no timer while a connect runs");
     }
 

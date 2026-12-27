@@ -27,14 +27,6 @@ static STORE: LazyLock<Result<(), String>> = LazyLock::new(|| {
 const SERVICE: &str = "featherplay";
 const CHUNK: usize = credentials::MAX_SECRET_BYTES;
 
-/// A stopped tail-first deletion can leave only whole leading chunks.
-pub fn remaining_login(ours: &str, stored: &str) -> bool {
-    !stored.is_empty()
-        && stored.len() < ours.len()
-        && stored.len().is_multiple_of(CHUNK)
-        && ours.starts_with(stored)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretKey {
     YtCookies,

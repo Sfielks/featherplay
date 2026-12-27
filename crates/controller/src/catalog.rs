@@ -666,19 +666,15 @@ impl Catalog {
         self.replace_session(None);
     }
 
+    #[cfg(all(test, feature = "test-support"))]
     pub(crate) fn signing_in(&self) -> bool {
         self.session.read_or_recover().pending.is_some()
     }
 
     /// The stored credential is present. Its library is available even when
     /// the connection fails and the controller reports Unreachable.
-    pub(crate) fn restore_library(&self, cache: LibraryCache) {
-        self.session.write_or_recover().cache = Some(cache);
-    }
-
-    /// Pages keep their source meanwhile, so none is asked for as a visitor.
-    pub(crate) fn withdraw_library(&self) {
-        let previous = self.session.write_or_recover().cache.take();
+    pub(crate) fn restore_library(&self, cache: Option<LibraryCache>) {
+        let previous = std::mem::replace(&mut self.session.write_or_recover().cache, cache);
         if let Some(cache) = previous {
             cache.revoke();
         }

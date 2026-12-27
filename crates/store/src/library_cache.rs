@@ -3,8 +3,8 @@
 //! "2" or "0/<page id>" for another), under `{cache}/library/<identity>/<list>.json`.
 //!
 //! It holds what the lists show (titles, ids, thumbnail URLs), never cookies or secrets.
-//! Sign-out and a new sign-in remove it all (`clear`); a session that ended, Home's feed
-//! (`forget`). Without an account there is one list, what was picked in Quick search, under
+//! Signing out removes it all. A new sign-in drops lists that can be fetched again.
+//! Expiry drops Home's feed. Without an account there is one list, Quick search picks, under
 //! `{cache}/guest` (`guest`), which no account reads and no sign-in removes.
 
 use std::fs;
@@ -93,24 +93,19 @@ impl LibraryList {
     /// Whether the list is kept on this device alone: a lost one can't be fetched again, so
     /// it's forced to the disk. The others come again with the next refresh.
     fn only_here(self) -> bool {
-        match self {
-            LibraryList::Recent
-            | LibraryList::Played
-            | LibraryList::Filled
-            | LibraryList::Hidden
-            | LibraryList::Pinned
-            | LibraryList::ArtistPages
-            | LibraryList::Picked => true,
-            LibraryList::Liked
-            | LibraryList::Songs
-            | LibraryList::Playlists
-            | LibraryList::Albums
-            | LibraryList::Artists
-            | LibraryList::Podcasts
-            | LibraryList::LikedCounts
-            | LibraryList::Home => false,
-        }
+        !Self::FETCHED.contains(&self)
     }
+
+    const FETCHED: [Self; 8] = [
+        Self::Liked,
+        Self::Songs,
+        Self::Playlists,
+        Self::Albums,
+        Self::Artists,
+        Self::Podcasts,
+        Self::LikedCounts,
+        Self::Home,
+    ];
 
     /// The file an older version kept this list's place in, read until this version saves
     /// its own: after the upgrade the list shows what it showed before rather than nothing,
@@ -158,19 +153,6 @@ impl LibraryCache {
 
     pub fn same_login(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.active, &other.active)
-    }
-
-    /// The library and signed-in podcast positions have a single owner.
-    pub fn owned_by(&self, owner: &[u8; 32]) -> bool {
-        atomic::read_cache(&self.dir.join("owner"), owner.len())
-            .ok()
-            .as_deref()
-            == Some(owner)
-    }
-
-    /// Only after clearing both, or renewing the same login.
-    pub fn set_owner(&self, owner: &[u8; 32]) -> io::Result<()> {
-        atomic::write(&self.dir.join("owner"), owner)
     }
 
     /// The list last saved for `identity`, else what an older version kept in its place
@@ -228,6 +210,15 @@ impl LibraryCache {
     /// Forgets `list` for every identity, keeping the other lists. One that can't be
     /// removed doesn't stop the others; the first error is returned.
     pub fn forget(&self, list: LibraryList) -> io::Result<()> {
+        self.forget_lists(&[list])
+    }
+
+    /// A new sign-in keeps the lists that exist only on this device.
+    pub fn forget_fetched(&self) -> io::Result<()> {
+        self.forget_lists(&LibraryList::FETCHED)
+    }
+
+    fn forget_lists(&self, lists: &[LibraryList]) -> io::Result<()> {
         let active = self.active.read_or_recover();
         if !*active {
             return Ok(());
@@ -237,10 +228,12 @@ impl LibraryCache {
             other => other?,
         };
         let mut first = Ok(());
-        let names = std::iter::once(list.file_name()).chain(list.older_file_name());
+        let names = lists
+            .iter()
+            .flat_map(|list| std::iter::once(list.file_name()).chain(list.older_file_name()));
         for dir in dirs {
-            let Ok(dir) = dir else { continue };
-            if dir.file_name() == "owner" {
+            let dir = dir?;
+            if !dir.file_type()?.is_dir() {
                 continue;
             }
             for name in names.clone() {
@@ -294,7 +287,7 @@ mod tests {
             cache.save("", list, &["a"]).unwrap();
             atomic::FORCED.get() - before
         };
-        for list in [
+        let local = [
             LibraryList::Recent,
             LibraryList::Played,
             LibraryList::Filled,
@@ -302,12 +295,35 @@ mod tests {
             LibraryList::Pinned,
             LibraryList::ArtistPages,
             LibraryList::Picked,
-        ] {
+        ];
+        for list in local {
             assert_eq!(forced(LibraryCache::new(&paths), list), 1, "{list:?}");
         }
         assert_eq!(forced(LibraryCache::guest(&paths), LibraryList::Picked), 1);
-        for list in [LibraryList::Liked, LibraryList::Home] {
+        let fetched = [
+            LibraryList::Liked,
+            LibraryList::Songs,
+            LibraryList::Playlists,
+            LibraryList::Albums,
+            LibraryList::Artists,
+            LibraryList::Podcasts,
+            LibraryList::LikedCounts,
+            LibraryList::Home,
+        ];
+        for list in fetched {
             assert_eq!(forced(LibraryCache::new(&paths), list), 0, "{list:?}");
+        }
+        let cache = LibraryCache::new(&paths);
+        cache.forget_fetched().unwrap();
+        for list in local {
+            assert_eq!(
+                cache.load::<Vec<String>>("", list),
+                Some(vec!["a".to_owned()]),
+                "{list:?}"
+            );
+        }
+        for list in fetched {
+            assert_eq!(cache.load::<Vec<String>>("", list), None, "{list:?}");
         }
         fs::remove_dir_all(&home).unwrap();
     }
