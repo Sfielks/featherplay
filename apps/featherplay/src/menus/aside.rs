@@ -344,7 +344,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_at_key(WAKE, at);
     }
     let (open, reduced) = (s.menus.aside.open && song, s.wheel.reduced.get());
-    s.menus.aside.pop.poll(open, tx, reduced || s.art.unseen) || dirty
+    s.menus.aside.pop.poll(open, tx, reduced, s.art.unseen) || dirty
 }
 
 /// A key while the focus is on the song's menu.

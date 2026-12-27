@@ -252,18 +252,23 @@ impl Pop {
         }
     }
 
-    /// Whoever opens it by the keyboard or with reduced motion has it at once.
+    /// Whoever opens it by the keyboard has it at once. With reduced motion
+    /// only its words come in.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
         if !self.shown() {
             self.rows = Rows::default();
         }
         self.news.set(Some(!at_once));
-        if at_once || reduced {
+        if at_once {
             self.opening.jump(true);
-            self.turn.step(true, 0., Tick::NONE, false);
             // A key can reopen it while a row is still fading in.
             let full = self.places.get().to;
             self.rows.reach(full, full, 1., true);
+        } else if reduced {
+            self.opening.step(true, Tick::NONE, true);
+        }
+        if at_once || reduced {
+            self.turn.step(true, 0., Tick::NONE, false);
         }
     }
 
@@ -289,20 +294,21 @@ impl Pop {
     }
 
     /// Follow what is asked for. True once it has gone, and its view can go too.
-    pub(crate) fn poll(&mut self, open: bool, tx: &mut Tx, reduced: bool) -> bool {
+    pub(crate) fn poll(&mut self, open: bool, tx: &mut Tx, reduced: bool, unseen: bool) -> bool {
         self.left = None;
         let (was, shown) = (self.at(), self.shown());
         let tick: Tick = (&*tx).into();
         if open && !self.opening.open() {
             self.turn.step(true, 0., tick, false);
         }
-        if reduced {
+        if unseen {
             self.opening.jump(open);
         } else {
-            self.opening.step(open, tick, false);
+            self.opening.step(open, tick, reduced);
         }
+        let travel = !reduced && !unseen;
         if shown || open {
-            self.turn.step(true, speed::REVEAL, tick, !reduced);
+            self.turn.step(true, speed::REVEAL, tick, travel);
         }
         let at = self.at();
         let places = self.places.get();
@@ -313,7 +319,7 @@ impl Pop {
             && !self.turn.moving()
             && !self.rows.moving();
         self.rows
-            .step(now, places.to, ink, tick.now, open, !reduced && !snap);
+            .step(now, places.to, ink, tick.now, open, travel && !snap);
         if at != was {
             self.followers.at(&at);
         }

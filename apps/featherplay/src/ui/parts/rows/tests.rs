@@ -339,7 +339,7 @@ fn keyboard_menus_have_their_rows_in_the_first_frame() {
     let _scope = HeadlessScopeGuard::enter();
     for glass in [false, true] {
         for (page, button, key, row) in [
-            ("still-playlist", "browse-sort", Key::Enter, "order-Title"),
+            ("playlist", "browse-sort", Key::Enter, "order-Title"),
             ("home", "liked-songs", Key::ContextMenu, "sidebar-play"),
             (
                 "settings/playback",
@@ -381,7 +381,7 @@ fn keyboard_menus_have_their_rows_in_the_first_frame() {
 }
 
 #[test]
-fn a_pointer_opens_the_whole_menu_when_motion_is_reduced_or_the_window_is_hidden() {
+fn only_the_words_fade_with_reduced_motion_and_nothing_waits_while_hidden() {
     let _scope = HeadlessScopeGuard::enter();
     for hidden in [false, true] {
         let mut rt = window("still-queue", (1100., 760.));
@@ -394,8 +394,26 @@ fn a_pointer_opens_the_whole_menu_when_motion_is_reduced_or_the_window_is_hidden
         });
         rt.frame(0.);
         press(&mut rt, "more");
+        let ground = rt.presented("bar-popup-ground").unwrap();
+        assert!(ground.1 > 0.99);
+        assert_eq!(ground.0, rt.presented("bar-popup").unwrap().0);
+        assert!(rt.find("more-speed").is_some());
+        if !hidden {
+            rt.frame(1. / 60.);
+            let (_, ink) = rt.presented("more-speed").unwrap();
+            assert!(ink > 0.01 && ink < 0.99, "no fade: {ink}");
+            rt.frame(0.3);
+            assert_eq!(rt.presented("bar-popup-ground"), Some(ground));
+        }
         let (_, ink) = rt.presented("more-speed").unwrap();
         assert!(ink > 0.99, "hidden {hidden}: {ink}");
+        crate::probe::press(&mut rt, Key::Escape);
+        assert!(rt.presented("bar-popup-ground").is_none());
+        rt.update(|_, tx| tx.focus("more", true));
+        rt.frame(0.);
+        crate::probe::press(&mut rt, Key::Enter);
+        assert!(rt.presented("more-speed").unwrap().1 > 0.99);
+        assert_eq!(rt.presented("bar-popup-ground"), Some(ground));
     }
 }
 

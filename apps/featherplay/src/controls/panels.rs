@@ -243,13 +243,14 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
     } else {
         "bar-popup-gone"
     };
+    // A layout read settles in the opening view. A layout callback would
+    // leave the ground at its previous size until the next frame.
+    if let Some(rect) = cx.layout(key) {
+        s.controls.pop.fits(rect);
+    }
     let mut base = menu::on(col().hit(), key, &label, open.from, wide)
         .shrink()
-        .min_h(0.)
-        .on_layout_tx(|s: &mut State, rect, tx| {
-            s.controls.pop.fits(rect);
-            tx.live_only();
-        });
+        .min_h(0.);
     if live.is_some() {
         base = base
             .modal(true, |s: &mut State| s.post().send(close))
