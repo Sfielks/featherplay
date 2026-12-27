@@ -121,6 +121,25 @@ impl Soft {
         self.open && self.there.open() && !self.moving()
     }
 
+    /// Round the last shade of a fade without landing the spring. A dialog
+    /// stays mounted alongside its scrim, and a growing menu keeps its own ink.
+    fn fade(&self, k: f32) {
+        let ink = if self.open {
+            // A new dialog starts solid. A reversal keeps its opacity.
+            if (self.glides == Glides::Dialog && k == 0.) || k > 1. - 1. / 255. {
+                1.
+            } else {
+                k.max(Arrival::LEAST)
+            }
+        } else if k <= Arrival::LEAST {
+            // The outgoing picture is inert and needs no hit target.
+            0.
+        } else {
+            k
+        };
+        self.ink.set(ink);
+    }
+
     fn draw_step(&self, clock: f64, travel: bool) {
         let k = self.there.value();
         if let (Some(from), Some(full)) = (self.from, self.rect) {
@@ -131,9 +150,7 @@ impl Soft {
             self.rows.step(at, full, there(k), clock, self.open, travel);
             return;
         }
-        // Start solid before the first tick. A reversal keeps its opacity.
-        let solid = self.glides == Glides::Dialog && self.open && k == 0.;
-        self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
+        self.fade(k);
         self.rows
             .step([0.; 4], [0.; 4], k, clock, self.open, travel);
         let left = 1. - self.way.value();
@@ -150,9 +167,7 @@ impl Soft {
             self.rows.reach(at, full, there(k), self.at_rest());
             return;
         }
-        // Start solid before the first tick. A reversal keeps its opacity.
-        let solid = self.glides == Glides::Dialog && self.open && k == 0.;
-        self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
+        self.fade(k);
         self.rows.reach([0.; 4], [0.; 4], k, self.at_rest());
         let left = 1. - self.way.value();
         self.offset.set([0., self.glides.from() * left]);
