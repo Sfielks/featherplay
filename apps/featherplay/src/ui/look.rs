@@ -742,9 +742,12 @@ impl Base {
         let on_light = band.map_or([ink, ink2, ink3], |band| {
             let worst = band.hardest();
             let grounds = [ground, worst, laid(worst, veil.alpha(a.tone))];
+            // The next lyric uses ink2 for all three rows. Leave room on a
+            // custom ground for the grain and for rounding both colours to bytes.
+            let lyric_floor = if t.named { 4.5 } else { 4.7 };
             [
                 on(4.5, ink, &grounds),
-                on(4.5, ink2, &grounds),
+                on(lyric_floor, ink2, &grounds),
                 on(if t.named { 4.5 } else { 3. }, ink3, &grounds),
             ]
         });

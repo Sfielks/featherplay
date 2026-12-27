@@ -23,15 +23,23 @@ fn every_ink_can_be_read_on_every_cover() {
         ("bright", Some(bright)),
         ("none", None),
     ];
+    crate::ui::use_text(
+        "own",
+        "extends = 'nord'\ndark = true\nground = '#6c6c6c'\ntext2 = '#aaaaaa'",
+    );
     for dark in [true, false] {
-        for colour_theme in ColourTheme::ALL {
+        for colour_theme in ColourTheme::ALL.into_iter().chain([ColourTheme::Custom]) {
             let t = Theme::new(
                 &Settings {
                     colour_theme,
+                    custom_theme: Some("own".into()),
                     ..Default::default()
                 },
                 dark,
             );
+            if colour_theme == ColourTheme::Custom {
+                assert!(t.themed && !t.named);
+            }
             if t.dark != dark {
                 continue;
             }
