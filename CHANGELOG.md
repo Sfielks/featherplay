@@ -127,8 +127,9 @@ Notable changes to featherplay, newest first. The format follows
 - The sidebar and top row frame a centred column. Home, Search, Library, artist,
   album and playlist pages all start at the same height. When nothing is playing,
   **Find music** in the floating bar opens Search.
-- The bar and **Now playing** fade together between cover colours. On wide screens
-  **Like** stays beside Shuffle and **Lyrics** beside Repeat. Long titles have more room.
+- The bar and **Now playing** fade together between cover colours. In medium and
+  wide windows, **Like** and **Lyrics** now sit equally far from **Play**, just
+  outside **Shuffle** and **Repeat**.
 - **Frosted glass** in **Settings > Look** lets the page show through the bar,
   Up next, menus and dialogs. **Reduce motion** turns off transitions.
 - Themes have a darker frame, clearer controls and more legible song text. Files with

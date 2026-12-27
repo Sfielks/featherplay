@@ -185,6 +185,12 @@ fn the_song_highlight_and_target_fit_both_names_with_the_page_open_or_closed() {
             rt.frame(0.2);
             for open in [false, true] {
                 assert_eq!(rt.state.page.is_stage(), open);
+                // A previous song's name can travel eight points to the left.
+                let [cover, _, side, _] = rect(&rt, "bar-cover");
+                assert!(
+                    cover + side + 8. <= rect(&rt, "bar-title")[0],
+                    "{width}, open {open}"
+                );
                 let ground = rt
                     .elements()
                     .into_iter()
@@ -214,13 +220,7 @@ fn the_song_highlight_and_target_fit_both_names_with_the_page_open_or_closed() {
         rt.secondary_up(beside + 8., y + h * 0.5);
         rt.frame(0.2);
         assert!(rt.find("actions-panel").is_none());
-        let key = if width < 800. {
-            "play"
-        } else if width < 1040. {
-            "shuffle"
-        } else {
-            "like"
-        };
+        let key = if width < 800. { "play" } else { "like" };
         let [left, top, _, high] = rect(&rt, key);
         assert!(target[0] + target[2] + 6. <= left);
         click(&mut rt, left - 3., top + high * 0.5);
@@ -1002,16 +1002,41 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     let mut rt = window(1568.);
     rt.state.settings.sleep_timer = true;
     let playing = rt.state.player.clone().unwrap();
-    for width in [480., 760., 800., 860., 1040., 1100., 1568., 2560.] {
+    for width in [
+        480., 760., 800., 827., 860., 940., 1039., 1040., 1100., 1568., 2560.,
+    ] {
         rt.set_viewport((width, 680.), 1.);
         rt.frame(0.);
         let places = |rt: &Runtime<State>| {
+            let rect = |key| {
+                rt.presented(key)
+                    .unwrap_or_else(|| panic!("no {key} at {width}"))
+                    .0
+            };
+            if width >= 800. {
+                let [x, _, w, _] = rect("bar-current");
+                let [left, y, wide, high] = rect("like");
+                let [right, top, length, height] = rect("bar-lyrics");
+                let [play, _, side, _] = rect("play");
+                // At fractional zoom Rune rounds each edge to 1/64 of a pixel.
+                let rounding = if rt.state.settings.zoom == 100 {
+                    0.
+                } else {
+                    0.05
+                };
+                assert_eq!([y, wide, high], [top, length, height]);
+                assert!(high >= 40. && x + w + 6. <= left + rounding, "at {width}");
+                let centre = (left + right + length) * 0.5;
+                assert!(
+                    (centre - (play + side * 0.5)).abs() <= rounding,
+                    "at {width}"
+                );
+            }
             FIXED.map(|key| {
-                let at = rt.presented(key);
-                let [x, y, w, h] = at.unwrap_or_else(|| panic!("no {key} at {width}")).0;
+                let [x, y, w, h] = rect(key);
                 match key {
                     // The song grows only as far as its names.
-                    "bar-current" => [x, y, w - rt.presented("bar-title").unwrap().0[2], h],
+                    "bar-current" => [x, y, w - rect("bar-title")[2], h],
                     // The line gives its times the room they take.
                     "seek" => [x + w * 0.5, y, 0., h],
                     _ => [x, y, w, h],
@@ -1019,6 +1044,19 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             })
         };
         let first = places(&rt);
+        if width == 800. {
+            use featherplay_controller::{catalog::Source, controller::TogetherPhase};
+            let mut compact = window(width);
+            compact.click("queue");
+            let guest = crate::rooms::tests::room(false, TogetherPhase::Open);
+            report(&mut compact, UiEvent::Together(Some(guest)));
+            assert_eq!(places(&compact), first);
+            report(&mut compact, UiEvent::Together(None));
+            compact.state.transport.catalog.set(Source::Unreachable);
+            report(&mut compact, UiEvent::Unreachable);
+            assert!(compact.find("word-offline").is_some());
+            assert_eq!(places(&compact), first);
+        }
         let tools = |rt: &Runtime<State>| {
             ["mute", "queue", "more"].map(|key| rt.presented(key).map(|p| p.0))
         };
@@ -1132,6 +1170,9 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                     report(&mut rt, failed);
                     report(&mut rt, UiEvent::Player(stopped));
                     assert!(rt.find("word-act").is_some(), "{width}");
+                    if width == 800. {
+                        assert!(shows(&rt, "Couldn't play it."));
+                    }
                     assert!(
                         rt.elements().iter().any(|e| {
                             e.path.contains("word-act")
@@ -1178,13 +1219,15 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                         rt.find(key).is_some()
                     }
             };
-            let left: Vec<_> = ALL.iter().filter(|(key, _)| !bar(key)).collect();
-            let heart = bar("like");
-            assert_eq!(heart, width >= 1040.);
+            assert_eq!(bar("like"), width >= 800.);
+            let rows = ALL.map(|(button, key)| (key, !bar(button)));
             rt.click("more");
-            assert_eq!(rt.find("more-like").is_some(), !heart);
             let mut below = f32::MIN;
-            for (_, key) in left {
+            for (key, needed) in rows {
+                if !needed {
+                    assert!(rt.find(key).is_none(), "duplicate {key} at {width}");
+                    continue;
+                }
                 let top = rt
                     .presented(key)
                     .unwrap_or_else(|| panic!("no {key}, state {state} at {width}"))
@@ -1351,7 +1394,7 @@ fn the_line_and_its_times_share_a_row() {
 }
 
 #[test]
-fn like_changes_places_once_while_more_is_open() {
+fn like_only_moves_to_more_in_the_narrow_bar() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(1039.);
     rt.set_system_reduced_motion(false);
@@ -1362,7 +1405,8 @@ fn like_changes_places_once_while_more_is_open() {
     rt.click("more");
     rt.settle_all();
     let fixed = |rt: &Runtime<State>| {
-        ["bar-title", "seek", "play", "bar-lyrics", "mute"].map(|key| rt.presented(key).unwrap().0)
+        ["bar-title", "seek", "like", "play", "bar-lyrics", "mute"]
+            .map(|key| rt.presented(key).unwrap().0)
     };
     let before = fixed(&rt);
     for width in [1040., 1039., 1040., 1039.] {
@@ -1370,8 +1414,7 @@ fn like_changes_places_once_while_more_is_open() {
         for _ in 0..3 {
             rt.frame(1. / 60.);
             assert!(rt.presented("bar-popup").is_some());
-            assert_eq!(rt.presented("like").is_some(), width >= 1040.);
-            assert_eq!(rt.presented("more-like").is_some(), width < 1040.);
+            assert!(rt.presented("more-like").is_none());
             for (now, was) in fixed(&rt).iter().zip(before) {
                 assert!(
                     now.iter().zip(was).all(|(a, b)| (a - b).abs() <= 1.),
@@ -1380,12 +1423,27 @@ fn like_changes_places_once_while_more_is_open() {
             }
         }
     }
+    for width in [800., 799., 800., 799.] {
+        rt.set_viewport((width, 680.), 1.);
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+            assert!(rt.presented("bar-popup").is_some());
+            assert_eq!(rt.presented("like").is_some(), width >= 800.);
+            assert_eq!(rt.presented("more-like").is_some(), width < 800.);
+        }
+    }
 }
 
 #[test]
 fn like_stays_put_through_quick_skips_and_back() {
     let _scope = HeadlessScopeGuard::enter();
-    for (width, room) in [(1040., 244.), (1100., 244.), (1568., 352.), (2560., 400.)] {
+    for (width, room) in [
+        (860., 154.),
+        (1040., 244.),
+        (1100., 244.),
+        (1568., 352.),
+        (2560., 400.),
+    ] {
         let mut rt = window(width);
         rt.set_system_reduced_motion(false);
         let mut short = rt.state.player.clone().unwrap();

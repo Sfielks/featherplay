@@ -307,10 +307,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `controls/words.rs` picks the words after the artist that say what is
   wrong or set, and why a control is dimmed. `controls/beside.rs` gives them their places: the
   artist is cut first, then the last words go to More. The words move when one comes or
-  goes. From 1040 points up, Like and Lyrics stand just outside Shuffle and Repeat,
-  equally far from Play. Below that, Like is in More. Lyrics stays beside Repeat
-  until the narrow bar puts it beside More. The title can reach the space just
-  before the elapsed time. The song target ends before the heart.
+  goes. From 800 points up, Like and Lyrics stand just outside Shuffle and Repeat,
+  equally far from Play. The song target ends before the heart. In a narrow bar
+  Like is in More and Lyrics stands beside More.
   The times stand beside the song's line, each with the room of the song's
   length, so the line stays where it is while the song runs.
   What the app says by itself is one card on the bar's upper edge (`messages.rs`): what it is

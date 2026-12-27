@@ -27,8 +27,6 @@ use crate::{Page, State, lyrics, rooms, search};
 pub(super) const TOOL: (f32, f32) = (36., 40.);
 /// Between the song's line and the time on either side of it.
 const BESIDE: f32 = 12.;
-/// From the middle of Play to the middle of Shuffle.
-const SHUFFLE: f32 = 92.;
 
 /// Where everything stands, from the left and the top edge of the bar.
 #[derive(Clone, Copy)]
@@ -45,43 +43,61 @@ pub(super) struct Places {
     clock: f32,
     /// The most the song's name may take.
     pub(super) name: f32,
-    /// Distance from Play to the middles of Like and Lyrics.
+    /// Where both lines of the name begin.
+    text_x: f32,
+    /// Distances from Play to each pair of buttons, by their centres.
+    skip: f32,
+    shuffle: f32,
     outside: f32,
 }
 
 impl Places {
     /// In a window of this width.
     pub(super) fn new(window: f32) -> Self {
-        // Cover, space before the title and clearance before the clock.
-        const INSETS: f32 = 114.;
+        // Ten points after the title inside the target and ten before the clock.
+        const CLEAR: f32 = 20.;
+        const INSETS: f32 = 94. + CLEAR;
+        // Keep the short retry message and its button together.
+        const LEAST: f32 = 144.;
         // A long name stops here in a large window, and its help has all of it.
         const NAMES: f32 = 400.;
         let class = Class::of(window);
         let width = (window - 2. * class.bar_gap()).max(1.);
         let line = match class {
             Class::Narrow => width - 28.,
-            // Keep at least 150 points for the name and a short retry message.
-            Class::Medium => (width - 2. * (INSETS + 150.)).min(300.),
+            // At 276 the three buttons on each side still have 40 points each.
+            Class::Medium => (width - 2. * (INSETS + LEAST)).clamp(276., 300.),
             // At 1040 the name has reached 244 points. Grow the line from
             // its 300 points without taking any of that space back.
             _ => ((2. * (width * 0.185).round()).min(600.) + 40.).min(width - 2. * (INSETS + 244.)),
         };
-        let side = (width - line) * 0.5;
-        let name = match class {
-            Class::Narrow => width - 268.,
-            _ => (side - INSETS).min(NAMES),
+        let side = ((width - line) * 0.5).floor();
+        let (text_x, name) = match class {
+            Class::Narrow => (72., width - 268.),
+            _ => {
+                // At 800 the words come eight points closer to the cover.
+                let inset = INSETS.min(side - LEAST);
+                (inset - CLEAR, (side - inset).min(NAMES))
+            }
         };
+        // Like starts six points after the song target. Share the space
+        // equally, allowing for the larger Play. Once the steps reach 44,
+        // only Like and Lyrics move further out.
+        let outside = (line * 0.5 - 14.).clamp(124., 148.);
+        let extra = (PLAY - TOOL.0) * 0.5;
+        let step = ((outside - extra) / 3.).min(44.);
         Self {
             class,
             width,
             window,
             middle: if class == Class::Narrow { 34. } else { 46. },
-            line: (side.floor(), line),
+            line: (side, line),
             clock: 0.,
             name: name.floor(),
-            // Leave six points between the song target and Like at 1040.
-            // As the line grows, the gap beside Shuffle opens from 8 to 20.
-            outside: (line * 0.5 - 14.).clamp(136., 148.),
+            text_x,
+            skip: extra + step,
+            shuffle: extra + 2. * step,
+            outside,
         }
     }
 
@@ -111,7 +127,7 @@ impl Places {
 
     /// Whether the heart stands in the bar.
     pub(super) fn likes(&self) -> bool {
-        self.class >= Class::Wide
+        !self.narrow()
     }
 
     /// A button this far from the bar's right end.
@@ -167,7 +183,7 @@ impl Places {
         let shuffle = if self.narrow() {
             self.more() + TOOL.0 * 0.5
         } else {
-            self.play().0 - SHUFFLE
+            self.play().0 - self.shuffle
         };
         [inset + side * 0.5, shuffle].map(|x| x / self.width)
     }
@@ -183,11 +199,7 @@ impl Places {
 
     /// Where the song's words begin, and their two lines.
     fn words(&self) -> (f32, f32) {
-        if self.narrow() {
-            (72., 12.)
-        } else {
-            (94., 24.)
-        }
+        (self.text_x, if self.narrow() { 12. } else { 24. })
     }
 
     /// The top of the second one.
@@ -307,10 +319,13 @@ pub(crate) struct Place {
 
 /// The side of that place, and how much closer the song's words come to it.
 pub(crate) fn place(window: f32) -> (f32, f32) {
-    if Class::of(window) == Class::Narrow {
+    let p = Places::new(window);
+    if p.narrow() {
         (36., 8.)
     } else {
-        (44., 16.)
+        // Stop at the old cover's edge, leaving room for a skip back.
+        let (side, inset) = p.cover();
+        (44., p.text_x - inset - side)
     }
 }
 
@@ -430,8 +445,8 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     // From the middle of Play, each by its own middle. A narrow bar has only
     // Next beside it.
     let wide = |x: f32| (!p.narrow()).then(|| p.beside_play(x));
-    let (shuffle, previous, repeat) = (wide(-SHUFFLE), wide(-48.), wide(SHUFFLE));
-    let next = wide(48.).unwrap_or((p.before_edge(96.), y));
+    let (shuffle, previous, repeat) = (wide(-p.shuffle), wide(-p.skip), wide(p.shuffle));
+    let next = wide(p.skip).unwrap_or((p.before_edge(96.), y));
     let mut out = Vec::new();
     let moves = s.controls.moves();
     let order = |say: Say<'_>, on, glyph| {
