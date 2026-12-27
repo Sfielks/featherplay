@@ -32,8 +32,7 @@ const CARD_FADE: f32 = 20.;
 struct Shapes {
     /// The round button it opens out of.
     button: [f32; 4],
-    /// At the window's right edge, from top to bottom. Its corners, and all its
-    /// edges but the left one, lie outside.
+    /// At the window's right edge. Only the upper left corner is in view.
     panel: ([f32; 4], [f32; 2]),
     /// Over the song, and over everything in a narrower window.
     card: ([f32; 4], [f32; 2]),
@@ -61,12 +60,13 @@ impl Shapes {
         };
         let left = next_at(w);
         let tabs = CARD_PAD + if own_bar { chrome::HEIGHT } else { gap };
-        // Any more than its corners would do.
+        // Hide the horizontal stroke but keep the curve above the tabs.
+        let above = 1.;
         let out = RADIUS + 1.;
         Self {
             button: [cx - 18., cy - 18., 36., 36.],
             panel: (
-                [w - PANEL, -out, PANEL + out, h + 2. * out],
+                [w - PANEL, -above, PANEL + out, h + above + out],
                 [w - PANEL + PANEL_PAD, tabs],
             ),
             card: (
@@ -216,14 +216,16 @@ pub(crate) fn next(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
                 .window_drag(),
         );
     }
-    let depth = s.look.pop();
+    let card = s.look.pop();
+    let depth = if compact { card } else { s.look.side_panel() };
     let ground = col()
         .key("queue-ground")
         .hit()
         .on_press(|_: &mut State, tx: &mut Tx| tx.live_only());
     let mut ground = depth.paint(ground);
-    // Keep the contact fixed. Only the broad shadow deepens as the card rises.
-    if let (Some(panel), Some(card)) = (s.look.lift().shadows[0], depth.shadows[0]) {
+    // Keep the contact and the direction fixed throughout the lift.
+    // Compact windows only ever show the card.
+    if !compact && let (Some(panel), Some(card)) = (depth.shadows[0], card.shadows[0]) {
         ground = ground.live_shadow(&f.follow(move |at| panel.color.mix(card.color, turn(at))));
     }
     let (followers, now) = f.moves();

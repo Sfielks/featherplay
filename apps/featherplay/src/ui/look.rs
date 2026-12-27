@@ -87,6 +87,8 @@ impl Depth {
     pub(crate) fn rim(self, el: El) -> El {
         if self.shadows[0].is_none() {
             el.border(1., self.top)
+        } else if self.top == self.foot {
+            el.border(0.75, self.top)
         } else {
             el.border_gradient(0.75, self.top, self.foot)
         }
@@ -176,6 +178,21 @@ impl Look {
     /// Menus, messages and the card over the player.
     pub(crate) fn pop(&self) -> Depth {
         self.depth(1., [2., 4., -0.5, 0.32, 0.12], [10., 24., -4., 0.42, 0.16])
+    }
+
+    /// Up next casts across the page. Its long vertical edge catches the
+    /// same light all the way down, even beside a dark cover.
+    pub(crate) fn side_panel(&self) -> Depth {
+        let mut panel = self.pop();
+        if let [Some(far), Some(near)] = &mut panel.shadows {
+            let dark = self.light.band.is_some_and(|band| band.dark());
+            far.x = -7.;
+            near.x = -1.;
+            far.color = far.color.alpha(if dark { 0.40 } else { 0.12 });
+            panel.top = panel.top.alpha(if dark { 0.09 } else { 0.06 });
+            panel.foot = panel.top;
+        }
+        panel
     }
 
     pub(crate) fn menu(&self, base: El) -> El {
@@ -798,6 +815,40 @@ pub(crate) fn laid(ground: Color, veil: Color) -> Color {
 mod tests {
     use super::*;
     use featherplay_store::{Accent, AccentColour, ColourTheme, Settings};
+
+    #[test]
+    fn the_side_panel_has_one_even_edge_and_casts_only_outwards() {
+        for colour_theme in [
+            ColourTheme::Default,
+            ColourTheme::HighContrastDark,
+            ColourTheme::HighContrastLight,
+        ] {
+            for dark in [true, false] {
+                let settings = Settings {
+                    colour_theme,
+                    ..Settings::default()
+                };
+                let look = Look::new(&Theme::new(&settings, dark));
+                let panel = look.side_panel().paint(rune::el());
+                assert_eq!(panel.border_bottom_color(), None);
+                let paint = panel.vis.cold.rare_get();
+                if let Some(edge) = look.edge {
+                    assert_eq!(panel.vis.border(), edge);
+                    assert!(paint.is_none_or(|p| p.shadows.is_empty()));
+                } else {
+                    let paint = paint.unwrap();
+                    assert!(paint.shadow_outside);
+                    let [far, near] = &paint.shadows[..] else {
+                        panic!("expected two shadows")
+                    };
+                    assert!(far.x < near.x && near.x < 0.);
+                    assert!(
+                        near.blur < far.blur && far.blur <= look.pop().shadows[0].unwrap().blur
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn depth_keeps_the_corners_and_leaves_glass_clear() {
