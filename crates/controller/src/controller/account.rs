@@ -5,9 +5,10 @@
 //!   without a restart (`self.api`, `Source::Live`, `UiEvent::Account`). When Windows won't
 //!   store it, the app signs in all the same and says it isn't saved for the next start
 //!   (`UiEvent::SignInNotSaved`).
-//! - Sign-out deletes the cookie secret, the sign-in window's browser profile and the
-//!   Library's cache. A new sign-in drops only lists the service can supply. When the store
-//!   won't delete the secret, the window says so with "Try again" (`AccountEvent::LoginLeft`,
+//! - Sign-out marks this profile as signed out, starts deleting the cookie secret, then
+//!   clears the library cache and the sign-in window's browser profile. The next sign-in
+//!   retries the clear. Without a sign-out it drops only lists the service can supply.
+//!   When the store won't delete the secret, the window offers "Try again" (`AccountEvent::LoginLeft`,
 //!   `ForgetLogin`). A file in this profile blocks all automatic sign-ins until a new
 //!   sign-in is saved here.
 //! - Identities (the account menu): the session acts as one of the identities its cookie

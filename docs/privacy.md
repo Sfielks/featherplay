@@ -178,14 +178,20 @@ removes it for all of them. If another profile saves a different account, this
 profile can show its previous lists until the first refresh.
 
 A small file in the settings folder keeps this copy signed out until you save a
-new sign-in here. If a library file was in use at sign-out, the next sign-in
-removes it. If the marker can't be written, featherplay warns you that you
-may be signed in again on restart. If the password store can't remove the sign-in, you can **Try again**
-until a new sign-in may have replaced it.
+new sign-in here. If a library file was in use at sign-out, featherplay tries to
+remove it again at the next sign-in. If the file is still in use, that sign-in
+lasts only until featherplay closes.
+
+If featherplay can't write the small file, it warns you that you may be signed
+in again on restart. In that case, restarting can also leave any library files
+still in use at sign-out for the next account. If the password store can't remove
+the sign-in, you can **Try again** until a new sign-in may have replaced it.
 
 If you sign in again without signing out, featherplay refreshes the lists it can
 get from the service. It keeps local details such as your hidden shortcuts, recent
-picks and podcast positions. Positions saved while signed out stay separate.
+picks and podcast positions. If your session expires and someone signs in with
+another account without signing out first, they can see this copy's local lists.
+Positions saved while signed out stay separate.
 
 On Windows, featherplay also removes the sign-in window's browser data. If Windows keeps
 the folder open, featherplay tries again in the background on a later signed-out start.

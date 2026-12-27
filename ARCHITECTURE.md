@@ -394,9 +394,9 @@ Under `apps/featherplay/src/`, start with these modules.
   how much of the page comes through, and holds the test that small text can be read on it.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
   glass. A menu or list is in place from the start. Its background grows from the button
-  or row that opened it. In a scrolling menu, Enter can take the opening selection
-  from its first frame. After focus moves, Enter or Space first reveals a row that was outside the
-  visible area on the last frame. A screen reader can still activate a row by name.
+  or row that opened it. In a scrolling menu or sheet, Enter can take the opening
+  selection from its first frame. If a row has scrolled out of view, Enter or Space
+  reveals it first. A screen reader can still activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
   and fades in. On the way out a picture stays until the blur has faded. One live value
   moves the surface and its blur together, so a view is needed only at either end.
@@ -962,8 +962,8 @@ carry `APP_ID` through `rune::set_app_id` in `apps/featherplay/src/launch.rs`.
 
 Edits to local lists run through `LibraryCache::update` on the ordered writer.
 A missing or damaged file starts empty. If a read fails for another reason,
-that edit leaves the file alone and the next edit reads it again. A pin that failed
-that way goes to the disk with the next one.
+that edit leaves the file alone and the next edit reads it again. The window brings
+along pins and hidden shortcuts that missed a save on the next edit of their list.
 
 Quick search keeps the guest's five picks in `{cache}/guest/`, separate from each
 identity's `picked.json`. Older versions shared `{cache}/quick-search.json` across logins
@@ -1006,10 +1006,12 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-out clears the library and writes `clear` to `{config}/signed-out` before changing
-the login. The next sign-in that passes its check clears the library again, in case a
-file was in use. If that fails, the session stays off the disk. Sign-in itself writes an
-empty marker, so a failed save never asks for a clear.
+Sign-out tries to write `clear` to `{config}/signed-out`, starts deleting the saved
+login, then clears the library. If the clear fails, the controller remembers until
+it succeeds or the app closes. The next sign-in that passes its check clears the
+library if the marker says `clear` or the controller remembers a failure. If that
+fails, the session stays off the disk. Sign-in itself writes an empty marker, so a
+failed save never asks for a clear.
 Startup and reconnect skip the login unless the file is known to be absent. A new
 sign-in needs that file before writing to the store. Only a successful write and an
 exact read-back let it remove the file. A renewal leaves the file alone. While a new
@@ -1022,10 +1024,10 @@ same lock as saves and withdraws the offer as soon as a save may have replaced
 the login, even if the store can't confirm it. A reconnect overtaken
 by a renewal retries with the current login.
 
-A new sign-in revokes old library writers and drops only lists the service can
-supply again. Local lists and podcast positions stay until sign-out. If another
-profile changes the shared login, this profile can show its previous lists until
-the first refresh.
+A new sign-in revokes old library writers. Without a sign-out it drops only lists
+the service can supply again. Local lists and podcast positions stay until sign-out.
+If another profile changes the shared login, this profile can show its previous
+lists until the first refresh.
 
 Last.fm, ListenBrainz and the local API's token can be taken away while an answer or a
 write for them is under way. `crates/controller/src/controller/attempts.rs` numbers each
