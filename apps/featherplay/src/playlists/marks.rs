@@ -12,7 +12,7 @@ use super::*;
 
 /// The service tells of a change 10 to 25 s late. For a question asked within this time, what
 /// was done here counts.
-const LATE: Duration = Duration::from_secs(60);
+pub(crate) const LATE: Duration = Duration::from_secs(60);
 /// No question is open for longer.
 const KEPT: Duration = Duration::from_secs(600);
 /// The most songs that are asked about, one read each. More get no marks.

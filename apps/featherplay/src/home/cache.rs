@@ -88,6 +88,7 @@ impl Cache {
 
     pub(super) fn preview(&self, s: &State, source: Arc<Source>) {
         let cache = self.clone();
+        let asked = std::time::Instant::now();
         let generation = s.home.generation;
         let post = s.post();
         task::blocking_detached(&s.transport.runtime, move || {
@@ -110,6 +111,7 @@ impl Cache {
                     && s.transport.catalog.accepts_write(&source)
                 {
                     s.home.error = None;
+                    super::playlist_names(s, &mut feed.shelves, asked);
                     s.home.origin = Some(source);
                     s.home.cached_at = Some(feed.saved);
                     s.home.mixes = super::first_mixes(&feed.shelves);

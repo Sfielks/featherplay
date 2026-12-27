@@ -76,20 +76,6 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     if title.is_none() {
         sc.playlist_owners.remove(id);
     }
-    let title = title.map(str::to_owned);
-    let amend = {
-        let id = id.to_owned();
-        move |entries: &mut Vec<Entry>| {
-            entries.retain_mut(|entry| {
-                if entry.kind != Kind::Playlist || bare_playlist_id(&entry.id) != id {
-                    return true;
-                }
-                let Some(title) = &title else { return false };
-                title.clone_into(&mut entry.title);
-                true
-            });
-        }
-    };
     for entries in [
         &mut sc.stored.library[Kind::Playlist as usize],
         &mut sc.stored.pinned,
@@ -102,9 +88,67 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
         &mut sc.shown,
         &mut sc.recent,
     ] {
-        amend(entries);
+        edit_entries(entries, id, title);
+    }
+    if let Some(title) = title {
+        let home = &mut s.home;
+        let feeds = std::iter::once(&mut home.feed).chain(&mut home.pending);
+        for item in feeds
+            .flat_map(|f| &mut f.shelves)
+            .flat_map(|s| &mut s.items)
+        {
+            if let HomeItem::Playlist(p) = item
+                && bare_playlist_id(&p.id.0) == id
+            {
+                title.clone_into(&mut p.title);
+            }
+        }
+    }
+    if title.is_some()
+        && let Some((cache, key)) = storage(s, &s.source())
+    {
+        let (id, title) = (id.to_owned(), title.map(str::to_owned));
+        task::write_in_order(move || save_playlist(&cache, &key, &id, title.as_deref()));
     }
     refresh(s);
+}
+
+fn edit_entries(entries: &mut Vec<Entry>, id: &str, title: Option<&str>) -> bool {
+    let mut changed = false;
+    entries.retain_mut(|entry| {
+        if entry.kind != Kind::Playlist || bare_playlist_id(&entry.id) != id {
+            return true;
+        }
+        changed = true;
+        let Some(title) = title else { return false };
+        title.clone_into(&mut entry.title);
+        true
+    });
+    changed
+}
+
+pub(super) fn save_playlist(cache: &LibraryCache, key: &str, id: &str, title: Option<&str>) {
+    let edit = |entries: &mut Vec<Entry>| edit_entries(entries, id, title);
+    amend(cache, key, edit);
+    update(cache, key, LibraryList::Filled, edit);
+    update(
+        cache,
+        key,
+        LibraryList::Playlists,
+        |lists: &mut Vec<PlaylistSummary>| {
+            let mut changed = false;
+            lists.retain_mut(|p| {
+                if bare_playlist_id(&p.id.0) != id {
+                    return true;
+                }
+                changed = true;
+                let Some(title) = title else { return false };
+                title.clone_into(&mut p.title);
+                true
+            });
+            changed
+        },
+    );
 }
 
 /// The first visit asks for the playlists and for what is listed. Others wait

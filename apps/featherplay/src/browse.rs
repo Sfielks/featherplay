@@ -633,6 +633,16 @@ pub(crate) fn refresh(s: &mut State) {
     start(s, page, page == Page::Library || nothing);
 }
 
+/// A write to the songs still needs a fresh read. Leave the old rows in place
+/// until the first page arrives, even if the request fails.
+pub(crate) fn refresh_playlist(s: &mut State) {
+    if s.library() == Page::List {
+        start(s, Page::List, true);
+    } else {
+        refresh(s);
+    }
+}
+
 #[cfg(any(feature = "perf-harness", feature = "probe"))]
 pub(crate) fn perf_ready(s: &State) -> Result<bool, String> {
     let b = &s.browse;

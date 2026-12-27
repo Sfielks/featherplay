@@ -44,7 +44,7 @@ pub(crate) struct Playlists {
     privacy: PlaylistPrivacy,
     revision: u64,
     created: VecDeque<PlaylistId>,
-    last_rename: Option<Arc<()>>,
+    last_rename: std::collections::HashMap<String, Arc<()>>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     /// What goes out of which playlist, for the message that tells of it.
@@ -563,9 +563,9 @@ fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
 
 fn refresh(s: &mut State, id: &PlaylistId) {
     s.browse.forget_playlist(id);
-    // A rename or add can also overtake a new visit's first page.
+    // An add can also overtake a new visit's first page.
     if s.library() == Page::Library || browse::Visit::shows_playlist(s, id) {
-        browse::refresh(s);
+        browse::refresh_playlist(s);
     }
 }
 

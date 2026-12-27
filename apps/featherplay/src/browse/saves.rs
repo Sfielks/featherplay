@@ -13,11 +13,16 @@ pub(super) struct Save {
     /// When the newest list was asked for, from the first that had the change
     /// on. `on` is what it says, and later answers are right.
     listed: Option<Instant>,
+    /// Only the title changes, including in an existing row on disk.
+    rename: bool,
 }
 
 /// The newest one first. No two of them have an id in common.
 #[derive(Default)]
-pub(crate) struct Saves(Vec<Save>);
+pub(crate) struct Saves {
+    changes: Vec<Save>,
+    names: HashMap<String, (Instant, String)>,
+}
 
 impl Save {
     fn is(&self, id: &str) -> bool {
@@ -68,7 +73,13 @@ listed!(AlbumSummary => Album, ArtistSummary => Artist, PlaylistSummary => Playl
 /// Puts into a list what it lacks.
 pub(super) fn lay<T: Listed>(missing: &[Save], rows: &mut Vec<T>) {
     for save in missing {
-        if !save.on {
+        if save.rename {
+            if let Some(at) = rows.iter().position(|row| save.is(row.id()))
+                && let Some(row) = T::of(&save.item)
+            {
+                rows[at] = row;
+            }
+        } else if !save.on {
             rows.retain(|row| !save.is(row.id()));
         } else if !rows.iter().any(|row| save.is(row.id()))
             && let Some(row) = T::of(&save.item)
@@ -90,7 +101,7 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 
 impl Saves {
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
-        self.0.retain(|save| {
+        self.changes.retain(|save| {
             !(save.is(&id.0) && matches!(&save.item, HomeItem::Playlist(p) if p.owned))
         });
     }
@@ -98,7 +109,10 @@ impl Saves {
     /// The picker only reads destinations. A filtered reply cannot confirm
     /// a deletion or settle a change for the library itself.
     pub(crate) fn mend_destinations(&self, rows: &mut Vec<PlaylistSummary>, asked: Instant) {
-        for save in self.0.iter().rev() {
+        for row in rows.iter_mut() {
+            self.name(row, asked);
+        }
+        for save in self.changes.iter().rev() {
             if !save.known(asked)
                 && let HomeItem::Playlist(p) = &save.item
                 && (!save.on || p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0))
@@ -108,9 +122,32 @@ impl Saves {
         }
     }
 
-    /// A playlist can be renamed before its first appearance in the library.
-    pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
-        if let Some(save) = self.0.iter_mut().find(|save| save.is(&id.0))
+    /// Reads started before the service caught up include pages kept for Back.
+    pub(crate) fn title(&self, id: &str, asked: Instant) -> Option<&str> {
+        let (at, title) = self.names.get(bare_playlist_id(id))?;
+        (asked.saturating_duration_since(*at) < crate::playlists::marks::LATE)
+            .then_some(title.as_str())
+    }
+
+    /// The queue may go on playing under its original name for hours.
+    pub(crate) fn local_title(&self, id: &str) -> Option<&str> {
+        self.names
+            .get(bare_playlist_id(id))
+            .map(|(_, title)| title.as_str())
+    }
+
+    pub(crate) fn name(&self, p: &mut PlaylistSummary, asked: Instant) {
+        if let Some(title) = self.title(&p.id.0, asked) {
+            title.clone_into(&mut p.title);
+        }
+    }
+
+    fn renamed(&mut self, id: &PlaylistId, title: &str) {
+        self.names.insert(
+            bare_playlist_id(&id.0).into(),
+            (Instant::now(), title.into()),
+        );
+        if let Some(save) = self.changes.iter_mut().find(|save| save.is(&id.0))
             && let HomeItem::Playlist(list) = &mut save.item
         {
             title.clone_into(&mut list.title);
@@ -127,10 +164,10 @@ impl Saves {
     ) -> &Save {
         let mut ids = vec![bare_playlist_id(data::card_id(item)).to_owned()];
         ids.extend(channel);
-        let (old, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+        let (old, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.changes)
             .into_iter()
             .partition(|save| ids.iter().any(|id| save.is(id)));
-        self.0 = others;
+        self.changes = others;
         ids.extend(old.into_iter().flat_map(|save| save.ids));
         ids.sort_unstable();
         ids.dedup();
@@ -140,15 +177,16 @@ impl Saves {
             on,
             at,
             listed: None,
+            rename: false,
         };
-        self.0.insert(0, save);
-        &self.0[0]
+        self.changes.insert(0, save);
+        &self.changes[0]
     }
 
     /// What was done with these, the oldest first.
     pub(super) fn of<'a>(&self, items: impl Iterator<Item = &'a HomeItem>) -> Vec<Save> {
         let ids: Vec<_> = items.map(data::card_id).collect();
-        let these = self.0.iter().rev();
+        let these = self.changes.iter().rev();
         let these = these.filter(|save| ids.iter().any(|id| save.is(id)));
         these.cloned().collect()
     }
@@ -157,7 +195,26 @@ impl Saves {
     /// service has it.
     fn missing(&mut self, of: Tab, rows: &[HomeItem], then: Instant, whole: bool) -> Vec<Save> {
         let mut missing = Vec::new();
-        for save in self.0.iter_mut().rev().filter(|x| tab(&x.item) == of) {
+        if of == Tab::Playlists && !self.names.is_empty() {
+            for row in rows {
+                if let HomeItem::Playlist(p) = row
+                    && let Some(title) = self.title(&p.id.0, then).filter(|t| *t != p.title)
+                {
+                    // Keep the new read's picture, count and ownership, on disk too.
+                    let mut fixed = p.clone();
+                    title.clone_into(&mut fixed.title);
+                    missing.push(Save {
+                        item: HomeItem::Playlist(fixed),
+                        ids: vec![bare_playlist_id(&p.id.0).to_owned()],
+                        on: true,
+                        at: then,
+                        listed: None,
+                        rename: true,
+                    });
+                }
+            }
+        }
+        for save in self.changes.iter_mut().rev().filter(|x| tab(&x.item) == of) {
             let there = rows.iter().any(|row| save.is(row.id()));
             let newest = match save.listed {
                 None => there == save.on && then >= save.at,
@@ -176,7 +233,7 @@ impl Saves {
     /// The answer to a write was lost, and a list that was asked for `then` says
     /// whether it is there. Later answers are right.
     pub(super) fn decide(&mut self, id: &str, there: Option<bool>, then: Instant) {
-        if let Some(save) = self.0.iter_mut().find(|save| save.is(id)) {
+        if let Some(save) = self.changes.iter_mut().find(|save| save.is(id)) {
             save.on = there.unwrap_or(save.on);
             save.listed = Some(then);
         }
@@ -185,7 +242,7 @@ impl Saves {
     /// Whether this is in the library, if a page that was asked for `then` can
     /// not know it yet.
     fn on(&self, id: &str, then: Instant) -> Option<bool> {
-        let save = self.0.iter().find(|save| save.is(id))?;
+        let save = self.changes.iter().find(|save| save.is(id))?;
         (!save.known(then)).then_some(save.on)
     }
 
@@ -246,10 +303,45 @@ impl Browse {
             }
             None => {}
         }
-        if let Some(Rows::Playlist(p)) = data.groups.first_mut().map(|g| &mut g.rows)
-            && let Some(on) = &mut p.saved
-        {
-            now(&p.summary.id.0, on);
+        if let Some(Rows::Playlist(p)) = data.groups.first_mut().map(|g| &mut g.rows) {
+            if let Some(on) = &mut p.saved {
+                now(&p.summary.id.0, on);
+            }
+            if let Some(asked) = self.asked
+                && let Some(title) = self.saves.title(&p.summary.id.0, asked)
+            {
+                title.clone_into(&mut p.summary.title);
+                title.clone_into(&mut data.title);
+            }
+        }
+    }
+
+    pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
+        self.saves.renamed(id, title);
+        let shown = self.content.groups.iter_mut().map(|g| &mut g.rows);
+        let same = |p: &PlaylistSummary| bare_playlist_id(&p.id.0) == bare_playlist_id(&id.0);
+        let mut cards = false;
+        for rows in shown.chain(self.kept.iter_mut().map(|(_, rows)| rows)) {
+            match rows {
+                Rows::Playlist(p) if same(&p.summary) => {
+                    title.clone_into(&mut p.summary.title);
+                    title.clone_into(&mut self.content.title);
+                }
+                Rows::Cards(items) => {
+                    for item in items {
+                        if let HomeItem::Playlist(p) = item
+                            && same(p)
+                        {
+                            title.clone_into(&mut p.title);
+                            cards = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if cards {
+            self.reorder();
         }
     }
 }
@@ -415,7 +507,7 @@ mod tests {
             assert_eq!(saved(&rt.state), on);
             // Its card says as much as one that the service lists.
             let card = HomeItem::Album(album.clone());
-            assert!(rt.state.browse.saves.0[0].item == card);
+            assert!(rt.state.browse.saves.changes[0].item == card);
             assert_eq!(rt.state.home.sidebar_albums().contains(&album.id.0), on);
             // Its page does not know it either, and the next press goes on from it.
             let read = |rt: &mut rune::Runtime<State>| {
@@ -426,16 +518,16 @@ mod tests {
             };
             assert_eq!(read(&mut rt), on);
             // Once a list has had it, the page is right. It says no here.
-            rt.state.browse.saves.0[0].listed = Some(Instant::now());
+            rt.state.browse.saves.changes[0].listed = Some(Instant::now());
             assert!(!read(&mut rt));
-            rt.state.browse.saves.0[0].listed = None;
+            rt.state.browse.saves.changes[0].listed = None;
             assert_eq!(read(&mut rt), on);
             if on {
                 // The Library has it, and then no longer: a phone took it out.
                 rt.update(|s, _| s.back());
                 wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state) == Ok(true));
                 let saves = &mut rt.state.browse.saves;
-                assert!(saves.0[0].listed.is_some());
+                assert!(saves.changes[0].listed.is_some());
                 saves.missing(Tab::Albums, &[], Instant::now(), true);
                 rt.update(|s, _| s.forward());
                 rt.frame(0.25);

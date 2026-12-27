@@ -709,8 +709,8 @@ fn new_playlist(s: &mut State, source: Arc<Source>, title: String, privacy: Play
 }
 
 /// No other rename came after this one.
-fn latest(s: &State, rename: &Arc<()>) -> bool {
-    let last = s.playlists.last_rename.as_ref();
+fn latest(s: &State, id: &PlaylistId, rename: &Arc<()>) -> bool {
+    let last = s.playlists.last_rename.get(bare_playlist_id(&id.0));
     last.is_some_and(|last| Arc::ptr_eq(last, rename))
 }
 
@@ -724,13 +724,15 @@ fn rename(
 ) {
     let (target, name, origin) = (id.clone(), title.clone(), source.clone());
     let token = Arc::new(());
-    s.playlists.last_rename = Some(token.clone());
+    s.playlists
+        .last_rename
+        .insert(bare_playlist_id(&id.0).into(), token.clone());
     let work = move |src: Arc<Source>| async move { src.rename_playlist(&target, &name).await };
     request(s, source, work, move |s, result| {
         let once_more = |title: String, previous: String, undoable| {
             let (origin, id, token) = (origin.clone(), id.clone(), token.clone());
             move |s: &mut State| {
-                if latest(s, &token)
+                if latest(s, &id, &token)
                     && menus::current(s, &origin)
                     && s.signed_in
                     && !crate::account::pending(s)
@@ -747,11 +749,22 @@ fn rename(
             }
         };
         match result {
-            Ok(()) if !latest(s, &token) => refresh(s, &id),
+            Ok(()) if !latest(s, &id, &token) => {}
             Ok(()) => {
-                s.browse.saves.renamed(&id, &title);
+                s.browse.renamed(&id, &title);
                 crate::home::playlist_changed(s, &id, Some(&title));
-                refresh(s, &id);
+                if let Some(d) = &mut s.playlists.dialog {
+                    if let Mode::Delete(target) | Mode::Rename(target) = &mut d.mode
+                        && same(&target.id, &id)
+                    {
+                        target.title.clone_from(&title);
+                    }
+                    if let Some(Ok(page)) = &mut d.library {
+                        for row in &mut page.rows {
+                            s.browse.saves.name(row, std::time::Instant::now());
+                        }
+                    }
+                }
                 let message = Message::of(&title, tr!("Playlist renamed")).done();
                 let message = message.glyph(Glyph::Note);
                 s.tell(if undoable {
@@ -846,7 +859,9 @@ fn delete(s: &mut State) {
     if !target.current(s, &source) || !writable(s, &source) {
         return;
     }
-    s.playlists.last_rename = None;
+    s.playlists
+        .last_rename
+        .remove(bare_playlist_id(&target.id.0));
     let id = target.id.clone();
     request(
         s,

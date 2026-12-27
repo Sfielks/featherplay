@@ -6,6 +6,48 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let mut rt = browse::tests::still(s, (1280., 800.));
+    let before = browse::playlist(&rt.state).unwrap().clone();
+    let source = browse::playlist_source(&rt.state).unwrap();
+    rt.click("playlist-tools");
+    rt.click("playlist-rename");
+    rt.update(|s, _| s.playlists.draft = TextEdit::new("After hours"));
+    rt.click("playlist-submit");
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert!(browse::playlist_source(&rt.state).is_some_and(|p| Arc::ptr_eq(&p, &source)));
+    let now = browse::playlist(&rt.state).unwrap();
+    assert_eq!(now.tracks, before.tracks);
+    assert_eq!(now.summary.title, "After hours");
+    let mut stale = vec![featherplay_ytm::HomeItem::Playlist(before.summary.clone())];
+    let list = featherplay_store::LibraryList::Playlists;
+    rt.state
+        .browse
+        .saves
+        .mend_kind(list, &mut stale, std::time::Instant::now(), true);
+    crate::home::library(&mut rt.state.home, &stale, list);
+    let id = bare_playlist_id(&before.summary.id.0);
+    assert_eq!(
+        rt.state.home.known(id),
+        Some(("After hours", before.summary.thumbnail.as_deref()))
+    );
+    rt.update(|s, _| browse::refresh(s));
+    probe_wait(&mut rt, |s| browse::perf_ready(s) == Ok(true));
+    assert_eq!(
+        browse::playlist(&rt.state).unwrap().summary.title,
+        "After hours"
+    );
+    rt.frame(0.3);
+    rt.click("playlist-tools");
+    rt.click("playlist-delete");
+    assert!(matches!(&rt.state.playlists.dialog.as_ref().unwrap().mode,
+        Mode::Delete(target) if target.title == "After hours"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn cancelling_the_picker_returns_to_the_selection_until_it_is_sent() {
     use crate::probe::press;
     let _scope = rune::tooling::HeadlessScopeGuard::enter();

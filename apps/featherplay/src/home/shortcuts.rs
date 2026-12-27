@@ -552,6 +552,12 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         Place::History => return,
     };
     let mut entry = Entry::new(kind, id, label);
+    if kind == Kind::Playlist
+        && let Some(title) = s.browse.saves.local_title(&entry.id)
+    {
+        let title = s.home.known(&entry.id).map_or(title, |p| p.0);
+        title.clone_into(&mut entry.title);
+    }
     if !entry.valid() {
         return;
     }
@@ -846,6 +852,7 @@ pub(super) fn visit(s: &mut State) {
         && let Some((cache, key)) = reading(s, &source)
     {
         s.home.shortcuts.loading = true;
+        let asked = std::time::Instant::now();
         let post = s.post();
         task::blocking_detached(&s.transport.runtime, move || {
             let mut stored = Stored::load(&cache, &key);
@@ -866,6 +873,19 @@ pub(super) fn visit(s: &mut State) {
                         }
                     }
                     pages.extend(shortcuts.artists.clone());
+                    for entries in [
+                        &mut stored.library[Kind::Playlist as usize],
+                        &mut stored.pinned,
+                        &mut stored.recent,
+                        &mut stored.record.played,
+                        &mut stored.filled,
+                    ] {
+                        for entry in entries.iter_mut().filter(|e| e.kind == Kind::Playlist) {
+                            if let Some(title) = s.browse.saves.title(&entry.id, asked) {
+                                title.clone_into(&mut entry.title);
+                            }
+                        }
+                    }
                     shortcuts.stored = stored;
                     reconcile(s, Some(&key), &pages);
                     let shortcuts = &mut s.home.shortcuts;
