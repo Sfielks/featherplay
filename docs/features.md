@@ -209,8 +209,9 @@ rest** again to continue with that visibility.
 - **Repeat the list** plays what you chose again: a playlist, an album, a mix or a single song,
   with what you added to the queue. Until you turn it off, a radio adds no more songs and
   Autoplay waits. **Repeat this song** stays on the one that plays.
-- For lyrics, open **More** (⋯) on the song's page and choose **Cover and words**.
-  With the focus on a picture, `Left` and `Right` switch views. `Up` and `Down` return
+- For lyrics, press **Lyrics** beside the arrow at the top of the song's page, or `Ctrl+L`.
+  Press it again to hide them. **More** (⋯) has pictures of the page's views, such as
+  **Cover and words**. With the focus on a picture, `Left` and `Right` switch views. `Up` and `Down` return
   to the other menu items.
   Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
   When the singing stops, the last line goes dim and the lyrics stay at the end.
