@@ -25,6 +25,7 @@ const PAD: f32 = 8.;
 
 #[derive(Default)]
 pub(super) struct Surface {
+    hints: std::cell::Cell<Option<Hints>>,
     // At most the last visible height is held while a query is being edited.
     height: std::cell::Cell<f32>,
     fit_at: Option<f64>,
@@ -199,19 +200,12 @@ fn field(s: &State, width: f32) -> El {
     let chosen = chosen.map_or_else(String::new, |i| row_key(s, i));
     let t = &s.theme;
     let label = s.tr("Search");
-    let hint = if width < 140. {
-        String::new()
-    } else if width < 380. {
-        label.clone()
-    } else {
-        s.tr("Search songs, albums, artists")
-    };
     let field = SearchBox {
         bar: "search-focus",
         input: "search",
         clear: "search-clear",
-        shortcut: &s.tr("Ctrl K"),
-        hint: &hint,
+        shortcut: tr!("Ctrl K"),
+        hint: tr!("Search songs, albums, artists"),
         open: visible(s) || s.search.surface.reveal.moving(),
     };
     search_box(s, width, &s.search.edit, field, clear, |input| {
@@ -329,27 +323,74 @@ pub(crate) fn field_colors(t: &Theme, look: &crate::ui::look::Look, open: bool) 
 }
 
 /// The two editors in the top row keep their own focus and clear actions.
-pub(crate) struct SearchBox<'a> {
+pub(crate) struct SearchBox {
     pub bar: &'static str,
     pub input: &'static str,
     pub clear: &'static str,
-    pub shortcut: &'a str,
-    pub hint: &'a str,
+    pub shortcut: &'static str,
+    pub hint: &'static str,
     pub open: bool,
+}
+
+const LEADING: f32 = 10.;
+const ICON: f32 = 20.;
+const ICON_GAP: f32 = 8.;
+const TRAILING: f32 = 12.;
+const KEY_GAP: f32 = 6.;
+
+/// Measure the translated hints only when the field or language changes.
+/// Include the space the editor puts before the first letter.
+#[derive(Clone, Copy)]
+struct Hints {
+    words: [&'static str; 3],
+    long: f32,
+    short: f32,
+    caps: f32,
+}
+
+impl SearchBox {
+    fn hints(&self, s: &State, width: f32) -> (&'static str, Option<f32>) {
+        let short = tr!("Search");
+        let words = [self.hint, short, self.shortcut];
+        let cache = &s.search.surface.hints;
+        let sizes = cache.get().filter(|h| h.words == words).unwrap_or_else(|| {
+            let measure = |text| crate::controls::measured(&format!(" {text}"), 14., 500.);
+            let sizes = Hints {
+                words,
+                long: measure(self.hint),
+                short: measure(short),
+                caps: keys::width(self.shortcut, Type::Label).max(50.),
+            };
+            cache.set(Some(sizes));
+            sizes
+        });
+        let room = width - (LEADING + ICON + ICON_GAP + TRAILING);
+        let cap = (room >= sizes.short + KEY_GAP + sizes.caps).then_some(sizes.caps);
+        let room = room - cap.map_or(0., |c| c + KEY_GAP);
+        let hint = if room >= sizes.long {
+            self.hint
+        } else if room >= sizes.short {
+            short
+        } else {
+            ""
+        };
+        (hint, cap)
+    }
 }
 
 pub(crate) fn search_box(
     s: &State,
     width: f32,
     edit: &TextEdit,
-    keys: SearchBox<'_>,
+    keys: SearchBox,
     clear: fn(&mut State, &mut Tx),
     configure: impl FnOnce(El) -> El,
 ) -> El {
     let open = keys.open;
     let (colors, fill) = field_colors(&s.theme, &s.look, open);
     let t = &colors;
-    let input = text_field(t, edit, 500., keys.hint)
+    let (hint, cap) = keys.hints(s, width);
+    let input = text_field(t, edit, 500., hint)
         .key(keys.input)
         .max_len(2048);
     let edge = if t.high_contrast {
@@ -369,7 +410,7 @@ pub(crate) fn search_box(
         .size(width, 36.)
         .corners(corners)
         .border(1., edge);
-    let mut icon = Icon::Search.element(20., quiet(t));
+    let mut icon = Icon::Search.element(ICON, quiet(t));
     if edit.focused {
         if t.high_contrast {
             rim = rim.border(1.5, t.accent);
@@ -381,9 +422,6 @@ pub(crate) fn search_box(
         rim = rim.group_border(hover);
         icon = icon.group_color(t.dim);
     }
-    if width >= 360. {
-        icon = row().size(40., 36.).center().child(icon);
-    }
     // In a zoomed narrow window the search can be an icon until focused.
     // Once typing starts, leave all of its width to the edit and Clear.
     let small = width < 100.;
@@ -392,8 +430,8 @@ pub(crate) fn search_box(
         .key(keys.bar)
         .size(width, 36.)
         .min_w(0.)
-        .pl(if width < 360. { 10. } else { 16. })
-        .gap(if width < 360. { 8. } else { 12. })
+        .pl(LEADING)
+        .gap(ICON_GAP)
         .corners(corners)
         .center_y()
         .fill(fill)
@@ -410,7 +448,6 @@ pub(crate) fn search_box(
     if t.high_contrast && !open {
         bar = bar.focus_visible_within_ring(2., 0., s.look.ink);
     }
-    // Keep the focused editor's trailing inset at 44 px through letter one.
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
         let base = target(t, keys.clear, &label);
@@ -423,20 +460,26 @@ pub(crate) fn search_box(
             .help(t.tooltip(&label))
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
-    } else if width >= 380. && !edit.focused {
-        let cap = keys::width(keys.shortcut, Type::Label).max(50.);
-        // Keep the text room of the smallest field that shows a hint.
-        if width - cap >= 330. {
-            let hint = keys::caps(&s.look, keys.shortcut, Type::Label, t.dim)
+    } else if !edit.focused
+        && let Some(cap) = cap
+    {
+        let version = (keys.shortcut, t.dim, s.look.tone, s.look.hair, s.look.edge);
+        let caps = rune::memo("search-caps", version, || {
+            keys::caps(&s.look, keys.shortcut, Type::Label, t.dim)
                 .a11y_hidden()
-                .key("search-shortcut")
-                .absolute(width - cap - 12., 7.)
-                .w(cap);
-            return bar.pr(cap + 18.).child(motion::clear(hint));
-        }
+                .w(cap)
+        });
+        let hint = el()
+            .key("search-shortcut")
+            .absolute(width - cap - TRAILING, 7.)
+            .w(cap)
+            .child(caps);
+        return bar.pr(cap + TRAILING + KEY_GAP).child(motion::clear(hint));
     }
     if small {
         bar.pr(if edit.text.is_empty() { 4. } else { 34. })
+    } else if edit.text.is_empty() && cap.is_none() {
+        bar.pr(TRAILING)
     } else {
         bar.pr(44.)
     }
@@ -1309,6 +1352,86 @@ fn settle(rt: &mut rune::Runtime<State>) {
         assert!(std::time::Instant::now() < deadline, "covers never settled");
         std::thread::sleep(std::time::Duration::from_millis(2));
         rt.frame(1. / 60.);
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn both_searches_fit_their_hints_without_moving_the_editor() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (page, bar, input, hint) in [
+        (
+            "still-home",
+            "search-focus",
+            "search",
+            "Search songs, albums, artists",
+        ),
+        (
+            "still-settings",
+            "preferences-field",
+            "preferences-search",
+            "Search settings",
+        ),
+    ] {
+        let s = crate::probe::start(page, true).unwrap();
+        let mut rt = crate::browse::tests::still(s, (808., 720.));
+        let mut previous: Option<f32> = None;
+        for width in [808., 480., 640., 697., 698., 940., 1100., 1568., 807.] {
+            rt.set_viewport((width, 720.), 1.);
+            rt.step_headless(0.25);
+            let [left, _, field, _] = rt.presented(bar).unwrap().0;
+            let [x, _, _, _] = rt.presented(input).unwrap().0;
+            if width == 698. {
+                assert!((x - previous.unwrap()).abs() <= 1.);
+            }
+            previous = Some(x);
+            let caps = rt.presented("search-shortcut").map(|(r, _)| r);
+            let shortcut = if input == "search" {
+                rt.state.tr("Ctrl K")
+            } else {
+                "Ctrl F".into()
+            };
+            let cap = keys::width(&shortcut, Type::Label).max(50.);
+            let short = format!(" {}", rt.state.tr("Search"));
+            let fits = field >= 38. + crate::controls::measured(&short, 14., 500.) + cap + 18.;
+            assert_eq!(caps.is_some(), fits, "{page} at {width}, field {field}");
+            assert_eq!(x - left, 38., "{page} at {width}");
+            if let Some([at, _, w, _]) = caps {
+                assert_eq!(left + field - at - w, 12.);
+            }
+            if input == "search"
+                && width == 808.
+                && let Some((caption, _)) = rt.presented("caption")
+            {
+                let [room, _, w, _] = rt.presented("room").unwrap().0;
+                assert_eq!(left - room - w, caption[0] - left - field);
+            }
+            let room = field - 38. - if fits { cap + 18. } else { 12. };
+            let long = format!(" {}", rt.state.tr(hint));
+            let expected = if crate::controls::measured(&long, 14., 500.) <= room {
+                long
+            } else {
+                short
+            };
+            let tree = rt.accessibility_tree();
+            let editor = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.author_id() == Some(input))
+                .unwrap();
+            assert_eq!(
+                editor.1.placeholder(),
+                Some(expected.as_str()),
+                "{page} at {width}"
+            );
+        }
+        let at = rt.presented(input).unwrap().0[0];
+        rt.click(input);
+        rt.frame(0.);
+        assert_eq!(rt.presented(input).unwrap().0[0], at);
+        crate::probe::press(&mut rt, Key::Text("x".into()));
+        assert_eq!(rt.presented(input).unwrap().0[0], at);
+        assert_eq!(rt.presented_focus_key(), Some(input));
     }
 }
 

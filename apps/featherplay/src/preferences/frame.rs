@@ -221,20 +221,13 @@ fn picks(s: &State) -> El {
 /// The field for a search in the settings.
 fn search(s: &State, width: f32) -> El {
     let edit = &s.preferences.search;
-    let label = s.tr("Search settings");
-    let hint = if width < 140. {
-        String::new()
-    } else if width < 272. {
-        s.tr("Search")
-    } else {
-        label.clone()
-    };
+    let label = tr!("Search settings");
     let field = search::SearchBox {
         bar: "preferences-field",
         input: SEARCH,
         clear: CLEAR,
         shortcut: "Ctrl F",
-        hint: &hint,
+        hint: label,
         open: false,
     };
     let clear = |s: &mut State, tx: &mut Tx| {
@@ -243,7 +236,7 @@ fn search(s: &State, width: f32) -> El {
     };
     search::search_box(s, width, edit, field, clear, |input| {
         input
-            .label(&label)
+            .label(label)
             .on_edit(|s: &mut State| &mut s.preferences.search)
             .on_input_change(|s: &mut State, _| searched(s))
             .on_input_key(typed)

@@ -57,6 +57,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Home and Library
 
+- In smaller windows, Search and Settings show their full hints and keyboard
+  shortcuts whenever they fit.
 - Search opens in one panel with your own words first. Press `Enter` to search
   or use the arrow keys to choose a result. **Play** appears on its cover.
 - Home offers music before you sign in and shows your saved albums, artists and

@@ -415,14 +415,17 @@ impl Header {
         let logo = integrated && end - left >= 512.;
         let top = side.top();
         let over = top > 0.;
-        // The name with the space after it.
-        let ends = left + 158.;
-        let named = logo && (!over || ends <= top);
+        let named = logo && left + 158. <= top;
         let apart = over && !logo && left == 0.;
         let lead = match (logo, over) {
-            (true, false) => ends,
+            // Before the rail appears, make room for its logo gradually.
+            // A wordmark here would push Search away, then pull it back.
+            (_, false) if integrated => {
+                let room = (end - left - search::MAX_WIDTH).clamp(0., sidebar::RAIL);
+                left + 12. + room
+            }
             (true, true) => (top + 12.).max(left + 58.),
-            (false, _) => top.max(left) + 12.,
+            _ => top.max(left) + 12.,
         };
         // Clear of the approved room action.
         let field = lead + if apart { 124. } else { SEARCH_INSET - 12. };
@@ -436,6 +439,11 @@ impl Header {
             (lead, 36., 4., field)
         };
         let limit = if side.short { 440. } else { search::MAX_WIDTH };
+        let field_width = (end - field).clamp(72., limit);
+        // Share the caption's spare inset with the navigation buttons. As the
+        // window widens, return to the start of the Settings column.
+        let spare = edge.min(width - right) - field - field_width;
+        let shift = ((spare - 8.) * 0.5).clamp(0., (1200. - width).max(0.));
         Self {
             left,
             lead,
@@ -443,8 +451,8 @@ impl Header {
             gap,
             apart,
             rides: over && !side.over(),
-            field,
-            field_width: (end - field).clamp(72., limit),
+            field: field + shift,
+            field_width,
             // In a very narrow window Back also has to fit after the field.
             field_end: if side.rail == 0. {
                 (width - right).min(edge) - 4.
@@ -554,8 +562,9 @@ impl Header {
             (self.field, self.field_width)
         };
         let sheet = search::kept_overlay(s, room, below);
+        let count = if self.apart { 3. } else { 4. };
         let mut spans = vec![
-            (self.lead, self.field - self.lead - 4. - self.gap),
+            (self.lead, count * (self.button + self.gap) - self.gap),
             (self.field, self.field_width),
         ];
         spans.extend(self.apart.then_some((18., 36.)));
