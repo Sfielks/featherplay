@@ -139,7 +139,9 @@ jobs:
           mkdir -p "$FEATHERPLAY_HOME"
           # The probe excludes the native startup and desktop modules. Test both configurations.
           cargo nextest run -p featherplay --locked
-          cargo nextest run --workspace --features featherplay/probe --locked
+          # The runner has no graphics card for the glass tests.
+          cargo nextest run --workspace --features featherplay/probe --locked \
+            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
           cargo test --workspace --doc --locked
 
   # The suite on ARM64, natively. The `ci` profile: everything but the frame-cost and

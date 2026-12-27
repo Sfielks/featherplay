@@ -185,7 +185,9 @@ jobs:
           mkdir -p "$FEATHERPLAY_HOME"
           # The default workspace profile runs the serial 4K checks here too.
           cargo nextest run -p featherplay -E "$NATIVE_TESTS"
-          cargo nextest run --workspace --features featherplay/probe
+          # The runner has no graphics card for the glass tests.
+          cargo nextest run --workspace --features featherplay/probe \
+            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
           cargo test --workspace --doc
 
   # Both Linux architectures run the headless tests. Windows x64 runs the 4K probes.
