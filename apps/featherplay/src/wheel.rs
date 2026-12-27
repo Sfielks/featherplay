@@ -20,6 +20,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let middle = state.wheel.middle.pointer.clone();
     let pressed = state.wheel.pressed.clone();
     let anchor = state.wheel.anchor.clone();
+    let scrolled = state.wheel.scrolled.clone();
     let button = state.rise.button.clone();
     let touched = state.scene.touched.clone();
     let wake = state.wake();
@@ -61,6 +62,9 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
                 wake();
             }
             let held = anchor.get();
+            if event.kind() == WindowPointerKind::Scroll {
+                scrolled.set(Some(pos));
+            }
             match event.kind() {
                 WindowPointerKind::Scroll
                     if !pressed.get() && held.is_none() && pos[1] < bar_top.get() =>
@@ -137,7 +141,9 @@ pub(crate) struct Wheel {
     pub zoom: Cell<Option<f32>>,
     /// What had the focus when the last poll looked, and its list's top and height.
     focused: Option<String>,
-    focused_in: [f32; 2],
+    focused_in: Option<[f32; 2]>,
+    /// Where the wheel turned since the last poll, even if the pointer stayed still.
+    scrolled: Rc<Cell<Option<[f32; 2]>>>,
     /// How far down the page could be used then.
     page_end: f32,
     /// How far the top of a message's card is above the bar (`messages`).
@@ -453,6 +459,7 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
     let rise = s.wheel.card_rise;
     let was = std::mem::replace(&mut s.wheel.page_end, bar - picks.max(rise));
     let path = tx.focused_path();
+    let scrolled = s.wheel.scrolled.take();
     let stays = path == s.wheel.focused.as_deref();
     if stays && s.wheel.page_end >= was {
         return false;
@@ -490,7 +497,13 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
     let grows = s.wheel.card_room != had;
     let row = keys.join("/");
     tx.read_layout(list, move |s: &mut State, rect, tx| {
-        s.wheel.focused_in = rect.map_or([0.; 2], |[_, y, _, h]| [y, h]);
+        // Focus is observed a poll late. If the person has already scrolled
+        // this list, don't undo the turn to reveal the previous target.
+        s.wheel.focused_in = rect.and_then(|[x, y, w, h]| {
+            let turned = scrolled
+                .is_some_and(|[px, py]| (x..x + w).contains(&px) && (y..y + h).contains(&py));
+            (!turned).then_some([y, h])
+        });
         tx.live_only();
     });
     tx.read_layout(row.clone(), move |s: &mut State, rect, tx| {
@@ -498,7 +511,9 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
         if !grows {
             tx.live_only();
         }
-        let [top, tall] = s.wheel.focused_in;
+        let Some([top, tall]) = s.wheel.focused_in else {
+            return;
+        };
         let under = top + tall - end;
         let Some([_, y, _, h]) = rect else { return };
         if !stays && (y < top || y >= top + tall) {
