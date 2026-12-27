@@ -22,6 +22,7 @@ pub(super) struct Save {
 pub(crate) struct Saves {
     changes: Vec<Save>,
     names: HashMap<String, (Instant, String)>,
+    deleted: HashSet<String>,
 }
 
 impl Save {
@@ -100,6 +101,16 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 }
 
 impl Saves {
+    pub(crate) fn deleted(&mut self, id: &PlaylistId) {
+        let id = bare_playlist_id(&id.0);
+        self.names.remove(id);
+        self.deleted.insert(id.into());
+    }
+
+    pub(crate) fn gone(&self, id: &str) -> bool {
+        self.deleted.contains(bare_playlist_id(id))
+    }
+
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
         self.changes.retain(|save| {
             !(save.is(&id.0) && matches!(&save.item, HomeItem::Playlist(p) if p.owned))
@@ -113,7 +124,7 @@ impl Saves {
             self.name(row, asked);
         }
         for save in self.changes.iter().rev() {
-            if !save.known(asked)
+            if (!save.known(asked) || self.gone(save.ids[0].as_str()))
                 && let HomeItem::Playlist(p) = &save.item
                 && (!save.on || p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0))
             {
@@ -216,6 +227,12 @@ impl Saves {
         }
         for save in self.changes.iter_mut().rev().filter(|x| tab(&x.item) == of) {
             let there = rows.iter().any(|row| save.is(row.id()));
+            if of == Tab::Playlists && self.deleted.contains(&save.ids[0]) {
+                if there {
+                    missing.push(save.clone());
+                }
+                continue;
+            }
             let newest = match save.listed {
                 None => there == save.on && then >= save.at,
                 Some(at) => then >= at,

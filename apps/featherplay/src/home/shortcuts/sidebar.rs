@@ -104,7 +104,7 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
             }
         }
     }
-    if title.is_some()
+    if (title.is_some() || s.browse.saves.gone(id))
         && let Some((cache, key)) = storage(s, &s.source())
     {
         let (id, title) = (id.to_owned(), title.map(str::to_owned));

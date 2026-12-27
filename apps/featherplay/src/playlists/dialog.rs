@@ -930,8 +930,14 @@ pub(super) fn named(id: &str, title: &str) -> PlaylistSummary {
     }
 }
 
-/// It is not in the library any more.
+/// A deletion is permanent. Removing another person's playlist from the
+/// library still lets the person open or save it again.
 pub(super) fn gone(s: &mut State, list: &PlaylistSummary) {
+    s.browse.saves.deleted(&list.id);
+    unlisted(s, list);
+}
+
+fn unlisted(s: &mut State, list: &PlaylistSummary) {
     s.playlists.created.retain(|id| !same(id, &list.id));
     crate::home::playlist_changed(s, &list.id, None);
     s.playlist_deleted(&list.id);
@@ -965,7 +971,7 @@ fn update_saved(s: &mut State, source: Arc<Source>, list: PlaylistSummary, saved
                     let item = HomeItem::Playlist(list.clone());
                     let message = messages::of_card(s, &item, menus::in_library(!saved));
                     if saved {
-                        gone(s, &list);
+                        unlisted(s, &list);
                         s.tell(message.gone());
                     } else {
                         s.tell(message);

@@ -518,6 +518,9 @@ pub(crate) fn opened(s: &mut State, item: &HomeItem) {
     let Some(mut entry) = Entry::card(item).filter(Entry::valid) else {
         return;
     };
+    if entry.kind == Kind::Playlist && s.browse.saves.gone(&entry.id) {
+        return;
+    }
     canonical(&s.home.shortcuts.artists, &mut entry);
     note(&mut s.home.shortcuts.visits, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
@@ -546,6 +549,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         return;
     }
     let (kind, id) = match place {
+        Place::Playlist(id) if s.browse.saves.gone(&id.0) => return,
         Place::Playlist(id) => (Kind::Playlist, bare_playlist_id(&id.0).to_string()),
         Place::Album(id) => (Kind::Album, id.0),
         Place::Artist(id) => (Kind::Artist, id.0),
@@ -880,6 +884,7 @@ pub(super) fn visit(s: &mut State) {
                         &mut stored.record.played,
                         &mut stored.filled,
                     ] {
+                        entries.retain(|e| e.kind != Kind::Playlist || !s.browse.saves.gone(&e.id));
                         for entry in entries.iter_mut().filter(|e| e.kind == Kind::Playlist) {
                             if let Some(title) = s.browse.saves.title(&entry.id, asked) {
                                 title.clone_into(&mut entry.title);
@@ -2680,6 +2685,50 @@ mod tests {
                 assert_eq!(rt.presented_focus_key(), Some(key.as_str()));
             }
         }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_deleted_playlist_is_not_learned_again_from_the_queue() {
+        let mut s = crate::probe::start("playlist", true).unwrap();
+        let p = browse::playlist(&s).unwrap();
+        let id = p.summary.id.clone();
+        let place = Place::Playlist(id.clone());
+        let track = p.tracks[0].clone();
+        queue_started(&mut s.home, Some(place.clone()));
+        s.settings.shortcut_suggestions = true;
+        played(&mut s, place.clone(), "Old".into(), &track);
+        assert_eq!(s.home.shortcuts.learned.played.len(), 1);
+        let bare = bare_playlist_id(&id.0);
+        let long = PlaylistId(format!("VL{bare}"));
+        let dir = tempfile::tempdir().unwrap();
+        let cache = LibraryCache::new(&featherplay_store::Paths::from_home(dir.path()));
+        for list in [
+            LibraryList::Played,
+            LibraryList::Pinned,
+            LibraryList::Recent,
+            LibraryList::Filled,
+        ] {
+            cache
+                .save("2", list, &s.home.shortcuts.learned.played)
+                .unwrap();
+        }
+        cache
+            .save(
+                "2",
+                LibraryList::Playlists,
+                &[browse::playlist(&s).unwrap().summary.clone()],
+            )
+            .unwrap();
+        s.browse.saves.deleted(&long);
+        playlist_changed(&mut s, &long, None);
+        played(&mut s, place, "Old".into(), &track);
+        assert!(s.home.shortcuts.learned.played.is_empty());
+        sidebar::save_playlist(&cache, "2", bare, None);
+        let after = Stored::load(&cache, "2");
+        assert!(after.record.played.is_empty() && after.recent.is_empty());
+        assert!(after.pinned.is_empty() && after.filled.is_empty());
+        assert!(after.library[Kind::Playlist as usize].is_empty());
     }
 
     #[cfg(feature = "probe")]
