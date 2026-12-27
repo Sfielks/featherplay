@@ -70,6 +70,7 @@ struct Return {
 
 enum Arrival {
     Play,
+    WaitingForPlay,
     First,
 }
 
@@ -797,18 +798,27 @@ fn go_back(s: &mut State, tx: &mut Tx) {
         Page::Stats => s.stats.waiting(),
         _ => false,
     };
-    if !loading
+    if (!loading || !matches!(s.scene.entering, Some(Arrival::First)))
         && let Some(arrival) = s.scene.entering.take()
         && s.library_live()
         && !s.asking()
     {
         match arrival {
-            Arrival::Play => {
+            // After the opener has gone, any new focus wins. Keep the
+            // wait here so a pointer press or scroll can cancel it too.
+            Arrival::WaitingForPlay if tx.focused().is_some() => {}
+            Arrival::Play | Arrival::WaitingForPlay if loading && !s.browse.can_play() => {
+                s.scene.entering = Some(Arrival::WaitingForPlay);
+            }
+            Arrival::Play | Arrival::WaitingForPlay => {
                 tx.focus_in("page-content", "browse-play-0", true);
                 // Empty lists and errors can have controls but no Play.
-                s.scene.entering = Some(Arrival::First);
-                tx.wake_after(Duration::ZERO);
+                if !loading {
+                    s.scene.entering = Some(Arrival::First);
+                    tx.wake_after(Duration::ZERO);
+                }
             }
+            Arrival::First if s.library() == Page::List && tx.focused().is_some() => {}
             Arrival::First if !tx.focus_within("page-content") => {
                 tx.focus_next_in("page-content", true)
             }

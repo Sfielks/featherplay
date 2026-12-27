@@ -1618,6 +1618,112 @@ fn top_album() -> rune::Runtime<State> {
 
 #[cfg(feature = "probe")]
 #[test]
+fn keyboard_playlist_play_is_focused_on_first_page() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut list = playlist(&crate::probe::start("still-playlist", true).unwrap())
+        .unwrap()
+        .clone();
+    list.tracks.truncate(3);
+    list.entries.truncate(3);
+    list.added.truncate(3);
+    let mut s = crate::probe::start("still-search", true).unwrap();
+    s.browse.content.top = Some(HomeItem::Playlist(list.summary.clone()));
+    let mut rt = still(s, (1280., 800.));
+    rt.update(|_, tx| tx.focus("search-open", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("search-open"));
+    // Run the same open action as Enter, holding the fixture worker's
+    // reply so that the first page and End can be delivered separately.
+    rt.update(|s, _| {
+        let top = s.browse.content.top.clone().unwrap();
+        drop(s.hold_reply(|s| s.open_item(top)));
+        assert_eq!(s.page, Page::List);
+    });
+    rt.frame(0.1);
+    rt.update(|s, _| {
+        receive(
+            s,
+            s.browse.generation,
+            s.source(),
+            Update::Part(PlaylistPart::First(Box::new(list))),
+        );
+    });
+    for _ in 0..20 {
+        rt.frame(0.1);
+    }
+    assert!(rt.find("browse-play-0").is_some());
+    let first = rt.presented_focus_key().map(str::to_owned);
+    rt.update(|s, _| receive(s, s.browse.generation, s.source(), Update::End(Ok(()))));
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("browse-play-0"), "when done");
+    assert_eq!(first.as_deref(), Some("browse-play-0"), "while playable");
+    rt.update(|s, _| s.back());
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("search-open"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn play_waits_for_songs_and_yields_to_input_while_loading() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let album = Detail::Album(AlbumId("album".into()));
+    for (case, detail) in [
+        ("artist", Detail::Artist(ArtistId("artist".into()))),
+        ("liked", Detail::Playlist(PlaylistId("LM".into()))),
+        ("album", album.clone()),
+        ("tab", album.clone()),
+        ("space", album.clone()),
+        ("focus", album.clone()),
+        ("click", album.clone()),
+        ("wheel", album),
+    ] {
+        let mut rt = top_album();
+        rt.update(|_, tx| tx.focus("search-open", true));
+        rt.frame(0.);
+        let mut reply = None;
+        rt.update(|s, _| reply = Some(s.hold_reply(|s| open(s, detail))));
+        rt.frame(0.1);
+        assert_ne!(rt.presented_focus_key(), Some("browse-play-0"));
+        match case {
+            "focus" => {
+                rt.update(|_, tx| tx.focus("more", true));
+            }
+            "click" => {
+                rt.pointer_down(750., 400.);
+                rt.pointer_up(750., 400.);
+            }
+            "wheel" => {
+                rt.wheel_event(rune::WheelEvent::new(0., -60.).at(750., 400.));
+            }
+            "tab" => type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE),
+            "space" => type_key(&mut rt, rune::Key::Text(" ".into()), rune::Mods::NONE),
+            _ => {}
+        }
+        rt.frame(0.1);
+        let want = match case {
+            "artist" | "liked" | "album" => Some("browse-play-0".to_owned()),
+            _ => rt.presented_focus_key().map(str::to_owned),
+        };
+        rt.update(|s, _| reply.unwrap()(s));
+        rt.frame(0.1);
+        assert!(rt.state.browse.loading());
+        assert!(rt.find("browse-play-0").is_some(), "{case}");
+        assert_eq!(rt.presented_focus_key(), want.as_deref(), "{case}");
+        rt.update(|s, _| receive(s, s.browse.generation, s.source(), Update::End(Ok(()))));
+        rt.frame(0.1);
+        rt.frame(0.1);
+        assert_eq!(
+            rt.presented_focus_key(),
+            want.as_deref(),
+            "{case} after End"
+        );
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn enter_opens_the_album_at_play_and_back_returns_to_the_result() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = top_album();

@@ -268,6 +268,15 @@ impl Browse {
         self.task.is_some()
     }
 
+    /// Play in the header can work while later pages are still coming.
+    pub(crate) fn can_play(&self) -> bool {
+        self.content
+            .groups
+            .first()
+            .and_then(|group| group.rows.tracks())
+            .is_some_and(|tracks| !tracks.is_empty() && self.order.index(0).is_some())
+    }
+
     fn pick(&self, group: usize, index: usize) -> Pick {
         Pick {
             generation: self.generation,
