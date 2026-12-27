@@ -79,8 +79,8 @@ pub(crate) fn when_visible(
 /// A row acts once it has been drawn in view: focus can move and rebuild the
 /// view before the scroll it requested has been drawn. Rune looks up what was
 /// drawn by the place in the tree, which is another element's when the page
-/// changed earlier in this turn. The list then isn't drawn where it is laid
-/// out, and the layout decides.
+/// changed earlier in this turn. If either the list or player bar has moved
+/// since layout, use layout for all three rectangles.
 fn guard(
     tx: &mut rune::Tx,
     scope: String,
@@ -90,31 +90,58 @@ fn guard(
     press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx, Option<[f32; 4]>) + 'static,
 ) {
     type Rect = [f32; 4];
-    // The list and the row as laid out, and the list as drawn.
-    let laid = Rc::new(Cell::new([None::<Rect>; 2]));
-    let drawn = Rc::new(Cell::new(None::<Rect>));
-    for (i, key) in [&scope, &name].into_iter().enumerate() {
+    // Pages and the wide queue run under the player. Popups sit above it.
+    let under = tx.focus_within("page-content") || tx.focus_within("queue-panel");
+    let laid = Rc::new(Cell::new([None::<Rect>; 3]));
+    let drawn = Rc::new(Cell::new([None::<Rect>; 2]));
+    for (i, key) in [scope.as_str(), "player-bar", &name]
+        .into_iter()
+        .enumerate()
+    {
+        if i == 1 && !under {
+            continue;
+        }
         let found = laid.clone();
-        tx.read_layout(key.as_str(), move |_: &mut State, rect, tx| {
-            let mut both = found.get();
-            both[i] = rect;
-            found.set(both);
+        tx.read_layout(key, move |_: &mut State, rect, tx| {
+            let mut places = found.get();
+            places[i] = rect;
+            found.set(places);
             tx.live_only();
         });
+        if i < 2 {
+            let found = drawn.clone();
+            tx.read_presented(key, move |_: &mut State, rect, tx| {
+                let mut both = found.get();
+                both[i] = rect.map(|(rect, _)| rect);
+                found.set(both);
+                tx.live_only();
+            });
+        }
     }
-    let list = drawn.clone();
-    tx.read_presented(scope.as_str(), move |_: &mut State, rect, tx| {
-        list.set(rect.map(|(rect, _)| rect));
-        tx.live_only();
-    });
     tx.read_presented_erased(name.clone(), move |s, row, tx| {
-        let ([at, laid], was) = (laid.get(), drawn.get());
-        let same = |a: Rect, b: Rect| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.);
-        let places = match (at, was) {
-            (Some(at), Some(was)) if !same(at, was) => (Some(at), laid),
-            _ => (was, row.map(|(rect, _)| rect)),
+        let ([at, bar, laid], [was, drawn_bar]) = (laid.get(), drawn.get());
+        let changed = |a: Option<Rect>, b: Option<Rect>| match (a, b) {
+            (Some(a), Some(b)) => a.iter().zip(b).any(|(a, b)| (a - b).abs() >= 1.),
+            (Some(_), None) => true,
+            _ => false,
         };
-        let visible = match places {
+        let (mut list, bar, row) = if changed(at, was) || changed(bar, drawn_bar) {
+            (at, bar, laid)
+        } else {
+            (was, drawn_bar, row.map(|(rect, _)| rect))
+        };
+        let mut centre = None;
+        if let Some([x, top, width, high]) = &mut list
+            && let Some([left, edge, wide, tall]) = bar
+            && left < *x + *width
+            && *x < left + wide
+            && edge < *top + *high
+            && edge + tall > *top
+        {
+            *high = (edge - *top).max(0.);
+            centre = Some(*high / 2.);
+        }
+        let visible = match (list, row) {
             (Some([_, top, _, high]), Some([_, y, _, h])) => {
                 // A row taller than the viewport can only fill it.
                 let shown = (y + h).min(top + high) - y.max(top);
@@ -124,11 +151,16 @@ fn guard(
             _ => false,
         };
         if visible {
-            press(s, tx, places.1);
+            press(s, tx, row);
         } else {
             // A virtual row can be gone while its button still has the focus.
             // Only the slot belongs to the list's index of unmounted rows.
-            tx.scroll_center_in_instant(&scope, slot.as_ref().unwrap_or(&name));
+            let target = slot.as_ref().unwrap_or(&name);
+            if let Some(centre) = centre {
+                tx.scroll_key_center_at(target, centre);
+            } else {
+                tx.scroll_center_in_instant(&scope, target);
+            }
             if slot.is_some() {
                 tx.focus_when_shown_in(scope, name, true);
             }

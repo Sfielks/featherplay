@@ -127,6 +127,52 @@ pub(crate) enum Song {
 }
 
 impl Song {
+    fn slot(self) -> String {
+        match self {
+            Self::Browse(p) => format!("{}-{}-{}", p.generation, p.group, p.index),
+            Self::Stats(g, i) => format!("stats-{g}-{i}"),
+            Self::History(g, i) => format!("day-{g}-{i}"),
+        }
+    }
+
+    fn keys(self, tile: El, key: String, selectable: bool) -> El {
+        tile.on_key_preview(move |s: &mut State, event, tx| {
+            if tx.focused() != Some(&key) {
+                return false;
+            }
+            let play = event.key == Key::Enter && event.mods.is_empty();
+            let down = event.key == Key::Down && event.mods == Mods::ALT;
+            let reorder = selectable
+                && event.mods == Mods::ALT
+                && matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End)
+                && crate::playlists::has_picks(s)
+                && crate::playlists::moves(s);
+            if !play && !down && !parts::menu::menu_key(event) && !reorder {
+                return false;
+            }
+            if !tx.key_repeat() {
+                let event = event.clone();
+                parts::menu::focused(
+                    tx,
+                    &crate::scene::list(s),
+                    Some(self.slot()),
+                    move |s, tx, _| {
+                        if reorder && crate::playlists::move_key(s, &event, tx) {
+                            return;
+                        }
+                        if play {
+                            self.activate(s, Action::Play);
+                        } else if down || !reorder {
+                            self.activate(s, Action::Menu);
+                            crate::menus::anchor(s, tx);
+                        }
+                    },
+                );
+            }
+            true
+        })
+    }
+
     fn key(self, part: &str) -> String {
         match self {
             Self::Browse(p) => format!("browse-{part}-{}-{}", p.group, p.index),
@@ -713,26 +759,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
             .hover_passes_below()
             .hover_fill(rune::Color::TRANSPARENT);
     }
-    tile.on_key_preview(move |s: &mut State, event, tx| {
-        if tx.focused() != Some(&key) {
-            return false;
-        }
-        match (&event.key, event.mods) {
-            (Key::Enter, Mods::NONE) => {
-                if !tx.key_repeat() {
-                    pick.activate(s, Action::Play);
-                }
-            }
-            (Key::Down, Mods::ALT) => {
-                if !tx.key_repeat() && !(selectable && crate::playlists::move_key(s, event, tx)) {
-                    pick.activate(s, Action::Menu);
-                    crate::menus::anchor(s, tx);
-                }
-            }
-            _ => return false,
-        }
-        true
-    })
+    song.keys(tile, key, selectable)
 }
 
 impl Song {
@@ -1000,32 +1027,8 @@ impl Song {
         tile = tile
             .key(key.clone())
             .focusable(true)
-            .focus_ring(2., 2., t.accent)
-            .on_key_preview(move |s: &mut State, event, tx| {
-                if tx.focused() != Some(&key)
-                    || !matches!(
-                        (&event.key, event.mods),
-                        (Key::Enter, Mods::NONE) | (Key::Down, Mods::ALT)
-                    )
-                {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    if event.key == Key::Down
-                        && selectable.is_some()
-                        && crate::playlists::move_key(s, event, tx)
-                    {
-                        return true;
-                    }
-                    if event.key == Key::Enter {
-                        pick.activate(s, Action::Play);
-                    } else {
-                        pick.activate(s, Action::Menu);
-                        crate::menus::anchor(s, tx);
-                    }
-                }
-                true
-            });
+            .focus_ring(2., 2., t.accent);
+        tile = self.keys(tile, key, selectable.is_some());
         // A descendant button owns its own press. Keep the whole row lit over
         // the cover and tools, but darken just the cover on a cover press.
         let mut group = row().w_full().h(ROW);
@@ -1221,6 +1224,33 @@ mod tests {
         );
         assert!(rt.find("browse-album-0-1").is_none());
         assert!(rt.find("browse-album-0-0").is_some());
+    }
+
+    #[test]
+    fn a_playlist_song_behind_the_bar_takes_no_command() {
+        let _scope = HeadlessScopeGuard::enter();
+        let s = crate::probe::start("long-playlist", true).unwrap();
+        let mut rt = crate::browse::tests::still(s, (1100., 760.));
+        let list = crate::scene::list(&rt.state);
+        let name = "playlist-pick-20";
+        let slot = format!("{}-0-20", rt.state.browse.generation);
+        rt.update(|s, _| crate::playlists::pick(s, 20, s.browse.order.revision, Mods::NONE));
+        rt.frame(0.);
+        assert!(crate::playlists::moves(&rt.state));
+        for (key, mods) in [
+            (Key::Up, Mods::ALT),
+            (Key::Down, Mods::ALT),
+            (Key::Function(10), Mods::SHIFT),
+        ] {
+            let bar = crate::browse::tests::behind_bar(&mut rt, &list, name, &slot);
+            crate::browse::tests::type_key(&mut rt, key, mods);
+            assert!(crate::playlists::selected(&rt.state, 20));
+            assert!(!crate::menus::visible(&rt.state));
+            let [_, y, _, h] = rt.presented(name).unwrap().0;
+            assert!(y + h <= bar);
+        }
+        crate::browse::tests::type_key(&mut rt, Key::ContextMenu, Mods::NONE);
+        assert!(crate::menus::song_open(&rt.state));
     }
 
     #[test]

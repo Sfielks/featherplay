@@ -119,6 +119,54 @@ pub(crate) fn type_key(rt: &mut rune::Runtime<State>, key: rune::Key, mods: rune
     rt.frame(0.1);
 }
 
+/// Enough distinct songs for a row in the middle to scroll under the player.
+#[cfg(feature = "probe")]
+pub(crate) fn long_songs(s: &mut State) {
+    let b = &mut s.browse;
+    let rows = &mut b.content.groups[0].rows;
+    let songs = rows
+        .tracks()
+        .unwrap()
+        .iter()
+        .cycle()
+        .take(40)
+        .enumerate()
+        .map(|(i, t)| {
+            let mut t = t.clone();
+            t.id.0 = format!("fixture-{i}");
+            t
+        })
+        .collect();
+    *rows = data::tracks(songs);
+    b.order.rebuild(&b.content);
+}
+
+/// Leave the row focused and mounted, but hidden behind the player.
+#[cfg(feature = "probe")]
+pub(crate) fn behind_bar(rt: &mut rune::Runtime<State>, list: &str, name: &str, slot: &str) -> f32 {
+    rt.update(|_, tx| tx.scroll_key_center_at(slot, 200.));
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus(name, true));
+    rt.frame(0.1);
+    rt.update(|_, tx| tx.request_poll());
+    rt.frame(0.1);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some(name));
+    let bar = rt.presented("player-bar").unwrap().0[1];
+    let [_, y, _, h] = rt.presented(name).unwrap().0;
+    let scroll = rt.scroll_offset_f64(list).unwrap().1 as f32;
+    rt.update(|_, tx| tx.scroll_to_instant(list, 0., (scroll + y + h * 0.5 - bar).max(0.)));
+    rt.frame(0.);
+    rt.settle_all();
+    let row = rt.presented(name).unwrap().0;
+    assert!(
+        row[1] + row[3] > bar,
+        "{name} at {row:?} above {bar}, was {y}, scroll {scroll} -> {:?}",
+        rt.scroll_offset_f64(list)
+    );
+    bar
+}
+
 /// The Library on this tab, once all of it is there.
 #[cfg(feature = "probe")]
 pub(crate) fn opened(tab: &str) -> rune::Runtime<State> {

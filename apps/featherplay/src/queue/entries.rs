@@ -164,6 +164,68 @@ fn a_copy_does_not_take_over_the_pick_of_the_one_that_was_removed() {
 }
 
 #[test]
+fn earlier_and_related_songs_under_the_bar_are_revealed_first() {
+    let mut d = Desk::new();
+    let song = d.rt.state.current().unwrap().clone();
+    for _ in 0..30 {
+        d.rt.state.queue.previous.started(song.clone());
+    }
+    d.rt.state.queue.previous.expanded = true;
+    let earlier = format!("replay-{}-15", d.rt.state.queue.previous.revision);
+    d.settle();
+    crate::browse::tests::behind_bar(&mut d.rt, "queue-scroll", &earlier, "previous-slot-15");
+    d.reveal("queue-scroll", &earlier, Key::Enter, Mods::NONE);
+    super::related::fill(&mut d.rt.state, vec![song; 40]);
+    d.rt.click("queue-tab-related");
+    d.settle();
+    let name = "related-15";
+    let slot = format!("related-slot-{}-15", d.rt.state.queue.revision);
+    crate::browse::tests::behind_bar(&mut d.rt, "related-scroll", name, &slot);
+    d.reveal("related-scroll", name, Key::Text(" ".into()), Mods::NONE);
+}
+
+#[test]
+fn a_song_behind_the_player_bar_is_revealed_before_removal() {
+    let mut d = Desk::card();
+    d.rt.set_viewport((1100., 760.), 1.);
+    d.settle();
+    d.focus(0);
+    for _ in 0..12 {
+        d.press(Key::Down, Mods::NONE);
+    }
+    let name = "upcoming-11";
+    assert_eq!(d.rt.presented_focus_key(), Some(name));
+    let bar = d.rt.presented("player-bar").unwrap().0[1];
+    let (x, y) = d.rt.find("queue-scroll").unwrap();
+    for key in [
+        Key::Delete,
+        Key::Backspace,
+        Key::Enter,
+        Key::Text(" ".into()),
+        Key::ContextMenu,
+    ] {
+        let top = d.rt.presented(name).unwrap().0[1];
+        d.rt.wheel(x, y, bar + 10. - top);
+        d.settle();
+        assert!(d.rt.presented(name).unwrap().0[1] >= bar);
+        d.reveal("queue-scroll", name, key, Mods::NONE);
+        assert!(!crate::menus::visible(&d.rt.state));
+        let [_, y, _, h] = d.rt.presented(name).unwrap().0;
+        assert!(y + h <= bar);
+    }
+    // A row just clear of the bar acts on the first press.
+    let [_, y0, _, h] = d.rt.presented(name).unwrap().0;
+    d.rt.wheel(x, y, bar - y0 - h - 1.);
+    d.settle();
+    let bottom = d.rt.presented(name).unwrap().0[1] + h;
+    assert!((bar - bottom - 1.).abs() < 0.5);
+    let old = d.ids();
+    d.press(Key::Delete, Mods::NONE);
+    d.changed(&old);
+    assert_eq!(d.ids().len(), old.len() - 1);
+}
+
+#[test]
 fn removal_keys_reveal_an_unmounted_song_before_removing_it() {
     let mut d = Desk::card();
     for key in [Key::Delete, Key::Backspace] {

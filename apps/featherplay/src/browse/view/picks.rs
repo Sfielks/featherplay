@@ -173,7 +173,15 @@ pub(super) fn step_song(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 && !tx.key_repeat()
                 && let Some(here) = s.browse_song(0, index).map(|t| t.id.0.clone())
             {
-                choose(s, &here, true, mods.shift, tx);
+                let slot = format!("{}-0-{index}", s.browse.generation);
+                crate::ui::parts::menu::focused(
+                    tx,
+                    &crate::scene::list(s),
+                    Some(slot),
+                    move |s, tx, _| {
+                        choose(s, &here, true, mods.shift, tx);
+                    },
+                );
             }
             return picks;
         }
@@ -270,7 +278,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         let focus = tx.focused().unwrap_or_default();
         let card = library::here(s).and_then(|(group, slot)| {
             let (_, item) = library::item_at(&s.browse, group, slot)?;
-            (library::card_key(item) == focus).then(|| item.clone())
+            (library::card_key(item) == focus).then(|| (format!("{group}-{focus}"), item.clone()))
         });
         if card.is_none() && !any {
             return false;
@@ -279,12 +287,19 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if tx.key_repeat() {
             return true;
         }
-        let items = if any {
-            picked(s)
+        if let Some((slot, item)) = card {
+            crate::ui::parts::menu::focused(
+                tx,
+                &crate::scene::list(s),
+                Some(slot),
+                move |s, tx, _| {
+                    let items = if any { picked(s) } else { vec![item] };
+                    removal::remove(s, items, tx);
+                },
+            );
         } else {
-            card.into_iter().collect()
-        };
-        removal::remove(s, items, tx);
+            removal::remove(s, picked(s), tx);
+        }
         return true;
     }
     false
@@ -604,6 +619,47 @@ mod tests {
 
     fn names(cards: Vec<(At, &HomeItem)>) -> Vec<String> {
         cards.iter().map(|(_, x)| card_id(x).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_library_song_behind_the_bar_takes_no_space() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = opened("songs");
+        rt.update(|s, _| crate::browse::tests::long_songs(s));
+        rt.frame(0.);
+        let list = crate::scene::list(&rt.state);
+        let name = "browse-row-0-20";
+        let slot = format!("{}-0-20", rt.state.browse.generation);
+        let bar = crate::browse::tests::behind_bar(&mut rt, &list, name, &slot);
+        type_key(&mut rt, Key::Text(" ".into()), Mods::NONE);
+        assert!(!rt.state.browse.shelf.picks.any());
+        let [_, y, _, h] = rt.presented(name).unwrap().0;
+        assert!(y + h <= bar);
+        type_key(&mut rt, Key::Text(" ".into()), Mods::NONE);
+        assert!(rt.state.browse.shelf.picks.any());
+    }
+
+    #[test]
+    fn a_library_card_behind_the_bar_takes_no_command() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("library", true).unwrap();
+        crate::browse::tests::open_albums(&mut s, 100);
+        let mut rt = crate::browse::tests::still(s, (1100., 760.));
+        let list = crate::scene::list(&rt.state);
+        let ((group, _), item) = library::cards(&rt.state)[30];
+        let name = library::card_key(item);
+        let slot = format!("{group}-{name}");
+        for key in [Key::Delete, Key::Text(" ".into()), Key::ContextMenu] {
+            let bar = crate::browse::tests::behind_bar(&mut rt, &list, &name, &slot);
+            type_key(&mut rt, key, Mods::NONE);
+            assert!(!rt.state.browse.shelf.picks.any());
+            assert!(rt.state.browse.removal.is_none());
+            assert!(!crate::menus::visible(&rt.state));
+            let [_, y, _, h] = rt.presented(&name).unwrap().0;
+            assert!(y + h <= bar);
+        }
+        type_key(&mut rt, Key::Text(" ".into()), Mods::NONE);
+        assert!(rt.state.browse.shelf.picks.any());
     }
 
     #[test]

@@ -254,6 +254,45 @@ pub(crate) fn all_lists(rt: &mut Runtime<State>) {
 }
 
 #[test]
+fn page_menus_wait_until_the_row_clears_the_player() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, key, height) in [
+        ("home", "home-card-1-0", 520.),
+        ("explore", "home-card-0-1", 430.),
+        ("album", "browse-row-0-20", 520.),
+        ("artist", "browse-row-0-20", 520.),
+        ("history", "history-play-2", 360.),
+        ("stats", "stats-play-1", 520.),
+    ] {
+        let mut state = crate::probe::start(page, true).unwrap();
+        let slot = if matches!(page, "album" | "artist") {
+            crate::browse::tests::long_songs(&mut state);
+            format!("{}-0-20", state.browse.prepare_version().0)
+        } else {
+            key.to_owned()
+        };
+        let mut rt = crate::probe::reduced(state, (1100., 1280.));
+        if page == "stats" {
+            crate::browse::tests::wait_for(&mut rt, "periods", |rt| rt.find("stats-all").is_some());
+            rt.click("stats-all");
+            crate::browse::tests::wait_for(&mut rt, "all time", |rt| rt.state.stats.counted());
+        }
+        rt.settle_all();
+        rt.set_viewport((1100., height), 1.);
+        rt.frame(0.);
+        rt.settle_all();
+        let list = crate::scene::list(&rt.state);
+        let bar = crate::browse::tests::behind_bar(&mut rt, &list, key, &slot);
+        press(&mut rt, Key::ContextMenu);
+        assert!(!visible(&rt.state));
+        let [_, y, _, h] = rt.presented(key).unwrap().0;
+        assert!(y + h <= bar);
+        press(&mut rt, Key::ContextMenu);
+        assert!(visible(&rt.state), "case {page} {key}");
+    }
+}
+
+#[test]
 fn card_menu_opens_on_home_and_queues_the_selected_playlist() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("home", true).unwrap();
@@ -318,13 +357,18 @@ fn card_menu_on_a_library_row_and_search_grid_preserves_the_primary_action() {
         rt.focus_by_role_in(within, "button", name);
         rt.frame(0.);
         let key = rt.presented_focus_key().unwrap().to_owned();
-        press(
-            &mut rt,
-            KeyEvent {
-                key: Key::Function(10),
-                mods: Mods::SHIFT,
-            },
-        );
+        let menu = KeyEvent {
+            key: Key::Function(10),
+            mods: Mods::SHIFT,
+        };
+        let [_, y, _, h] = rt.presented(&key).unwrap().0;
+        let bar = rt.presented("player-bar").unwrap().0[1];
+        if y + h > bar {
+            press(&mut rt, menu.clone());
+            assert!(!popup_open(&rt.state));
+            assert!(rt.presented(&key).unwrap().0[1] + h <= bar);
+        }
+        press(&mut rt, menu);
         assert!(popup_open(&rt.state), "{page} menu missing");
         assert!(rt.find(link).is_some(), "{page} action missing");
         assert_eq!(rt.presented("actions-panel").unwrap().0[2], 288.);

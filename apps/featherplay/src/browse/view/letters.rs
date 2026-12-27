@@ -115,7 +115,7 @@ fn find(cards: &[(picks::At, &HomeItem)], word: &str, from: usize) -> Option<usi
 /// Keys on a card. A alone adds it to Up next, unless a word is being typed.
 /// Space picks it when the ring is on it. After a press with the mouse it
 /// still plays and pauses.
-pub(super) fn key(s: &mut State, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
+pub(super) fn key(s: &mut State, group: usize, id: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Backspace && event.mods.is_empty() {
         let letters = &mut s.browse.shelf.letters;
         let Some(word) = &mut letters.word else {
@@ -135,16 +135,27 @@ pub(super) fn key(s: &mut State, id: &str, event: &KeyEvent, tx: &mut Tx) -> boo
         return false;
     }
     let typing = s.browse.shelf.letters.word.is_some();
-    if text == " " && !typing {
-        let picks = tx.focus_visible() || s.browse.shelf.picks.any();
-        if picks && !tx.key_repeat() {
-            picks::choose(s, id, true, event.mods.shift, tx);
+    let space = text == " ";
+    if !typing && (space || text.eq_ignore_ascii_case("a")) {
+        if space && !tx.focus_visible() && !s.browse.shelf.picks.any() {
+            return false;
         }
-        return picks;
-    }
-    if !typing && text.eq_ignore_ascii_case("a") {
         if !tx.key_repeat() {
-            picks::enqueue(s, id, tx);
+            let id = id.to_owned();
+            let slot = format!("{group}-card-{id}");
+            let shift = event.mods.shift;
+            crate::ui::parts::menu::focused(
+                tx,
+                &crate::scene::list(s),
+                Some(slot),
+                move |s, tx, _| {
+                    if space {
+                        picks::choose(s, &id, true, shift, tx);
+                    } else {
+                        picks::enqueue(s, &id, tx);
+                    }
+                },
+            );
         }
         return true;
     }

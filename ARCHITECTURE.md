@@ -423,9 +423,13 @@ Under `apps/featherplay/src/`, start with these modules.
   glass. A menu or list is in place from the start. Its background grows from the button
   or row that opened it. In a scrolling menu or sheet, Enter can take the opening
   selection from its first frame. If a row has scrolled out of view, the first
-  key that would act on it brings it back into view with focus. For virtual rows
-  `ui/parts/menu.rs` scrolls to the slot even when the button inside it is gone,
-  then focuses the button by name. A screen reader can still activate a row by name.
+  key that would act on it brings it back into view with focus. The same guard
+  in `ui/parts/menu.rs` covers short and virtual lists in the drawer. On pages
+  and in Up next it centres the row in the part of the list clear of the player
+  bar. If the drawn list or bar disagrees with layout, all three positions come
+  from layout. A virtual slot can scroll into view even when the button inside
+  it is gone. The button then takes focus by name. A screen reader can still
+  activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
   and fades in. On the way out a picture stays until the blur has faded. One live value
   moves the surface and its blur together, so a view is needed only at either end.

@@ -1748,17 +1748,29 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
             tx.live_only();
         })
         .on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            match event.key {
-                // A key that is held acts once.
-                Key::Enter if tx.key_repeat() || taken => {}
-                Key::Enter if crate::shell::primary(event) && plays => {
-                    pick.activate(s, Action::Cover)
-                }
-                // A press picks once others are picked. Enter still opens.
-                Key::Enter if event.mods.is_empty() && s.browse.shelf.picks.any() => {
-                    pick.activate(s, Action::Play);
-                }
-                _ => return letters::key(s, &keyed, event, tx),
+            if tx.focused() != Some(&key) {
+                return false;
+            }
+            let action = match event.key {
+                Key::Enter if crate::shell::primary(event) && plays => Action::Cover,
+                Key::Enter if event.mods.is_empty() => Action::Play,
+                _ if crate::ui::parts::menu::menu_key(event) => Action::Menu,
+                _ => return letters::key(s, group, &keyed, event, tx),
+            };
+            if !tx.key_repeat() && !taken {
+                let slot = format!("{group}-{key}");
+                crate::ui::parts::menu::focused(
+                    tx,
+                    &crate::scene::list(s),
+                    Some(slot),
+                    move |s, tx, _| {
+                        let menu = matches!(action, Action::Menu);
+                        pick.activate(s, action);
+                        if menu {
+                            crate::menus::anchor(s, tx);
+                        }
+                    },
+                );
             }
             true
         })

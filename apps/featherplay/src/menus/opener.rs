@@ -35,9 +35,17 @@ pub(crate) fn of_row(
 }
 
 pub(crate) fn secondary(
-    action: impl Fn(&mut State) + 'static,
+    action: impl Fn(&mut State) + Clone + 'static,
 ) -> impl Fn(&mut State, PointerPress, &mut Tx) {
     move |s, at, tx| {
+        if tx.by_keys() && tx.focus_within("page-content") {
+            let action = action.clone();
+            crate::ui::parts::menu::focused(tx, &crate::scene::list(s), None, move |s, tx, _| {
+                action(s);
+                super::anchor(s, tx);
+            });
+            return;
+        }
         action(s);
         super::anchor_at(s, tx, at);
     }

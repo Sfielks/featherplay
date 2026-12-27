@@ -157,8 +157,9 @@ rest** again to continue with that visibility.
   queue a new playlist (Private, Unlisted or Public).
 - `Ctrl`+click, `Shift`+click or `Space` picks several songs to move or remove together.
   From the keyboard, `Enter` plays a song, `Alt+↑` and `Alt+↓` move it and `Delete`
-  or `Backspace` removes it. If you've scrolled the focused song out of view,
-  the first press brings it back. Press again to act on it.
+  or `Backspace` removes it. If you've scrolled the focused song out of view
+  or behind the player bar, the first press brings it back. Press again to
+  act on it.
 - Songs you add with **Play next** stay next, in your order. Turning shuffle on or off
   doesn't change that, nor does a long playlist that is still loading.
 - Drag songs, albums or playlists from a page to a place between two songs, or onto the

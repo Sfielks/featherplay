@@ -448,7 +448,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
     let top = sc.tops[slot].clone();
     let mut list = if room.is_none() {
         top.set(0.);
-        col().key(key)
+        col().key(&key)
     } else {
         let (start, at) = (top.get(), key.clone());
         let list = ui::scroll(&key)
@@ -485,6 +485,12 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
             .children(drops::line(sc, slot, look, wide))
     };
     let mut none = None;
+    let drawer = s.sidebar.open;
+    let scope = if room.is_some() {
+        key
+    } else {
+        "sidebar-pages".into()
+    };
     if slot != SHORT || pins > MANY {
         if above(slot) > 0. {
             let name = s.tr("New playlist");
@@ -500,12 +506,6 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                 Some(gap) if row == gap => None,
                 Some(gap) if row > gap => Some(row - 1),
                 _ => Some(row),
-            };
-            let drawer = s.sidebar.open;
-            let scope = if room.is_some() {
-                format!("sidebar-list-{slot}")
-            } else {
-                "sidebar-pages".into()
             };
             let order = (slot, sc.sidebar_order, gap, count, drawer, room.is_some());
             let rows = col()
@@ -573,7 +573,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                 i,
                 &drawn,
                 &sidebar_key(s, slot, i),
-                None,
+                drawer.then_some(&scope),
             ));
         }
         list = list.child(with_line(rows));
