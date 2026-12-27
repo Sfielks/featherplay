@@ -23,6 +23,17 @@ fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     fresh.library = Some(pair("add2", "remove2", true));
     let at = Instant::now();
     let later = at + std::time::Duration::from_secs(1);
+    let mut page = vec![old.clone(); LIMIT + 1];
+    for (i, row) in page[..LIMIT].iter_mut().enumerate() {
+        row.id = TrackId(format!("other-{i}"));
+    }
+    s.menus.received(&page, Some(at), None);
+    open(&mut s, old.clone(), source.clone());
+    close(&mut s);
+    s.menus.received(&page[..LIMIT], Some(later), None);
+    open(&mut s, track.clone(), source.clone());
+    assert_eq!(shown(&s), old.library);
+    assert_eq!(s.menus.library.len(), LIMIT);
     s.menus
         .received(std::slice::from_ref(&fresh), Some(later), None);
     open(&mut s, old.clone(), source.clone());
@@ -140,7 +151,13 @@ fn remembered_choices_are_bounded_and_forgotten_together() {
             remove: "r".into(),
             saved: false,
         };
-        remember(&mut s.menus.library, &id, Arc::new(pair), None);
+        remember(
+            &mut s.menus.library,
+            &id,
+            Arc::new(pair),
+            None,
+            Some(Instant::now()),
+        );
     }
     assert_eq!(s.menus.library.len(), 512);
     assert_eq!(s.menus.ratings.len(), 512);

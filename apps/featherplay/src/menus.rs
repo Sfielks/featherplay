@@ -59,23 +59,31 @@ pub(crate) struct Menus {
 struct Known<T> {
     /// Opening a queue row gives us a fallback, but no read date.
     at: Option<Instant>,
+    /// Prefer recently used actions over those seen only in a page.
+    used: Option<Instant>,
     value: T,
 }
 
 const LIMIT: usize = 512;
 
-fn remember<T>(map: &mut HashMap<TrackId, Known<T>>, id: &TrackId, value: T, at: Option<Instant>) {
+fn remember<T>(
+    map: &mut HashMap<TrackId, Known<T>>,
+    id: &TrackId,
+    value: T,
+    at: Option<Instant>,
+    used: Option<Instant>,
+) {
     if map.len() >= LIMIT
         && !map.contains_key(id)
-        && let Some((old, oldest)) = map.iter().min_by_key(|(_, entry)| entry.at)
+        && let Some((old, oldest)) = map.iter().min_by_key(|(_, entry)| (entry.used, entry.at))
     {
-        if at < oldest.at {
+        if used.is_none() && (oldest.used.is_some() || at < oldest.at) {
             return;
         }
         let old = old.clone();
         map.remove(&old);
     }
-    map.insert(id.clone(), Known { at, value });
+    map.insert(id.clone(), Known { at, used, value });
 }
 
 fn actions(track: &Track) -> Option<&Arc<LibraryToggle>> {
@@ -121,7 +129,16 @@ impl Menus {
                     Some(asked) > last.at
                 }) {
                     added += usize::from(last.is_none());
-                    remember(&mut self.library, &track.id, pair.clone(), Some(asked));
+                    let used = last
+                        .and_then(|entry| entry.used)
+                        .or_else(|| shown.as_ref().map(|_| Instant::now()));
+                    remember(
+                        &mut self.library,
+                        &track.id,
+                        pair.clone(),
+                        Some(asked),
+                        used,
+                    );
                     if let Some((row, _)) = shown {
                         row.library = Some(pair.clone());
                     }
@@ -309,7 +326,7 @@ pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<
 }
 
 pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
-    remember(&mut s.menus.ratings, id, status, Some(Instant::now()));
+    remember(&mut s.menus.ratings, id, status, Some(Instant::now()), None);
     crate::browse::rated(s);
     if let Some((track, _)) = &mut s.menus.open.song
         && track.id == *id

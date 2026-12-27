@@ -143,7 +143,8 @@ Under `apps/featherplay/src/`, start with these modules.
   neutral one (`Track::like_known`). The song menu remembers up to 512 confirmed ratings
   and 512 complete pairs of library actions. Live reads date those pairs when requested,
   even before a menu opens. A row from the queue can fill a gap but has no read date.
-  Changing account clears both.
+  At capacity, recently opened menus and confirmed changes take priority over pairs
+  seen only on a page. Opening a menu never changes its read date. Changing account clears both.
   A like or a dislike is sent for every song it is asked for, and a
   rating is taken back only where it shows. A heart does what it showed as the press went down,
   or nothing (`controls::of_rating`).

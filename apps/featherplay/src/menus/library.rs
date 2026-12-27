@@ -19,10 +19,17 @@ impl Menus {
                 &write.before
             };
             track.library = Some(latest.clone());
-        } else if let Some(last) = self.library.get(&track.id) {
+        } else if let Some(last) = self.library.get_mut(&track.id) {
+            last.used = Some(Instant::now());
             track.library = Some(last.value.clone());
         } else if let Some(pair) = actions(track) {
-            remember(&mut self.library, &track.id, pair.clone(), None);
+            remember(
+                &mut self.library,
+                &track.id,
+                pair.clone(),
+                None,
+                Some(Instant::now()),
+            );
         } else {
             track.library = None;
         }
@@ -70,11 +77,13 @@ fn send(s: &State, origin: Arc<Source>, track: Track) {
                 return;
             }
             if result.is_ok() {
+                let now = Instant::now();
                 remember(
                     &mut s.menus.library,
                     &track.id,
                     after.clone(),
-                    Some(Instant::now()),
+                    Some(now),
+                    Some(now),
                 );
             }
             if write.queued > 0 {
