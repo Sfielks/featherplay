@@ -65,6 +65,53 @@ fn clicking_undo_leaves_no_keyboard_ring() {
 }
 
 #[test]
+fn the_next_undo_cannot_take_a_press_for_the_last_one() {
+    let _scope = HeadlessScopeGuard::enter();
+    for same in [true, false] {
+        let mut rt = window((1100., 760.));
+        let done = Rc::new(RefCell::new(Vec::new()));
+        let tell = |s: &mut State, title, id| {
+            let done = done.clone();
+            s.tell(
+                Message::of(title, "Playlist renamed")
+                    .done()
+                    .act("Undo", move |_| done.borrow_mut().push(id)),
+            );
+        };
+        rt.update(|s, _| tell(s, "One", 1));
+        rest(&mut rt);
+        let (x, y) = rt.find("notice-act").unwrap();
+        if same {
+            rt.pointer_move(x, y);
+            rt.frame(0.);
+        }
+        rt.set_system_reduced_motion(same);
+        rt.frame(0.);
+        rt.update(|s, _| tell(s, if same { "One" } else { "Two" }, 2));
+        rt.frame(0.);
+        rt.frame(0.012);
+        assert_eq!(rt.state.messages.stage.before.is_none(), same);
+        // Aiming just before the change with reduced motion, or while the
+        // earlier words are still visible. Release after they are gone.
+        rt.pointer_move(x + 1., y);
+        rt.pointer_down(x + 1., y);
+        rt.frame(0.2);
+        rt.pointer_up(x + 1., y);
+        rt.frame(0.);
+        assert!(
+            done.borrow().is_empty(),
+            "replaced under the pointer, same words: {same}"
+        );
+        rt.pointer_move(1., 1.);
+        rt.frame(0.);
+        rt.set_system_reduced_motion(true);
+        rest(&mut rt);
+        rt.click("notice-act");
+        assert_eq!(done.take(), [2]);
+    }
+}
+
+#[test]
 fn a_press_is_for_its_own_message() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window((480., 700.));

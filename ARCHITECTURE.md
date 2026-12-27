@@ -326,8 +326,12 @@ Under `apps/featherplay/src/`, start with these modules.
   (`Mark::Part`, `State::worked`). What failed stays until it is closed (`Message::failed`),
   and a short one may stand in for it. After those come `preferences/recovery.rs` and
   `preferences/announcement.rs`, which are asked and not told. `messages/moves.rs` moves the
-  card without a new view, and `messages/card.rs` measures and draws it. What has the
-  keyboard's focus is kept above it, as it is above the bar (`wheel::clear_of_bar`).
+  card without a new view, and `messages/card.rs` measures and draws it. The text
+  takes up to three lines. The label and announcement keep the full sentence.
+  A pointer press on an action must begin and end on the same message, once
+  any prior action has gone. A replacement under a resting pointer ignores the
+  first press there. What has the keyboard's focus is kept above it, as it is
+  above the bar (`wheel::clear_of_bar`).
   This also brings a control into view when a screen reader moves focus to it.
   An inline confirmation in Settings reveals its Cancel button when it opens.
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its

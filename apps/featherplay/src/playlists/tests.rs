@@ -797,12 +797,12 @@ fn retrying_an_add_shows_only_the_missing_songs_before_choosing() {
     let blue = messages::read(&rt).unwrap();
     assert!(blue.contains("Blue") && !blue.contains("Anchor"), "{blue}");
     tap(&mut rt, at);
-    assert!(
-        dialog_open(&rt.state),
-        "{at:?} {:?} {:?}",
-        rt.find("notice-act"),
-        rt.state.said()
-    );
+    assert!(!dialog_open(&rt.state));
+    rt.pointer_move(1., 1.);
+    rt.frame(0.);
+    rt.click("notice-act");
+    rt.frame(0.);
+    assert!(dialog_open(&rt.state));
     assert!(written(&rt.state, "PL1").is_empty());
     assert_eq!(service.reads("playlist_head"), 0);
     assert!(rt.elements().iter().any(|e| {
@@ -813,11 +813,7 @@ fn retrying_an_add_shows_only_the_missing_songs_before_choosing() {
     rt.update(|s, _| seed_picker(s, vec![summary("PL2", true)]));
     rt.frame(0.);
     choose(&mut rt, 0);
-    assert!(
-        !dialog_open(&rt.state),
-        "PL2: {:?}",
-        rt.find_by_role("button", "PL2").map(|b| b.disabled)
-    );
+    assert!(!dialog_open(&rt.state));
     probe_wait(&mut rt, |s| !written(s, "PL2").is_empty());
     assert_eq!(written(&rt.state, "PL2"), ["blue"]);
 }

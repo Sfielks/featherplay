@@ -454,6 +454,8 @@ pub(crate) struct Messages {
     /// Where the pointer was as it pressed a button of the last card. It rests there for
     /// nothing else, and what comes of the press is said at once.
     pressed: Option<[f32; 2]>,
+    /// A new action came under a pointer resting on the previous card.
+    replaced: Option<[f32; 2]>,
     /// What had the focus before the card, and whether the card has it.
     from: Option<String>,
     inside: bool,
@@ -492,6 +494,7 @@ impl Messages {
         self.stage = Stage::default();
         (self.until, self.said, self.rests) = (None, None, None);
         (self.held, self.inside) = ([false; 2], false);
+        self.replaced = None;
     }
 
     /// The keyboard is in the card.
@@ -661,7 +664,31 @@ fn on(s: &State, id: Id) -> Option<Rc<Message>> {
     (aim(s) == Some(id)).then(|| now.message.clone())
 }
 
-fn press(s: &mut State, id: Id, which: usize) {
+/// A press must start and end on the same readable message. Even without
+/// motion, two actions with the same words can trade places under the pointer.
+fn target(s: &State) -> Option<Id> {
+    let m = &s.messages;
+    if m.stage
+        .before
+        .as_ref()
+        .is_some_and(|last| !last.message.acts.is_empty())
+    {
+        return None;
+    }
+    if let Some([x, y]) = m.replaced {
+        let [a, b] = s.wheel.at.get();
+        if (x - a).abs().max((y - b).abs()) <= crate::ui::parts::pop::APART {
+            return None;
+        }
+    }
+    aim(s)
+}
+
+fn press(s: &mut State, id: Id, which: usize, tx: &Tx) {
+    if tx.press_point().is_some() && target(s) != Some(id) {
+        s.messages.replaced = None;
+        return;
+    }
     let Some(message) = on(s, id) else { return };
     let Some(act) = message.acts.get(which) else {
         return;
@@ -820,7 +847,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if stage.shows() == Some(id) {
             dirty = stage.change(message, lay.size, now);
         } else if stage.now.is_some() || !rests(s, tx, &lay) {
-            s.messages.stage.take(Scene { id, message }, lay.size, now);
+            let m = &mut s.messages;
+            // A press already down is tied to the old id by on_aimed_press.
+            m.replaced =
+                (m.stage.open && m.held[0] && !s.rise.button.get()).then(|| s.wheel.at.get());
+            m.stage.take(Scene { id, message }, lay.size, now);
             if let Id::Problem(_) = id {
                 preferences::recovery::shown(s);
             }

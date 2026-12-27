@@ -953,10 +953,23 @@ mod tests {
         // The keyboard stays on the button, which is that of the second now.
         rt.update(|_, tx| tx.focus("notice-act", true));
         rt.frame(0.1);
+        let second = rt.state.messages.last();
         put(&mut rt, "third");
-        wait_for(&mut rt, "the third", |rt| there(rt).len() == 3);
+        wait_for(&mut rt, "the third", |rt| {
+            there(rt).len() == 3 && rt.state.messages.last() != second
+        });
         rt.frame(0.3);
         rt.frame(0.1);
+        assert_eq!(rt.presented_focus_key(), Some("notice-act"));
+        // The three songs have the same title. A click where the previous
+        // Undo was must leave this one there for a fresh press.
+        let third = rt.state.messages.last();
+        rt.click("notice-act");
+        rt.frame(0.);
+        assert!(rt.state.tells(third));
+        assert_eq!(there(&rt), ["first", "second", "third"]);
+        rt.pointer_move(1., 1.);
+        rt.frame(0.);
         rt.click("notice-act");
         wait_for(&mut rt, "Undo", |rt| there(rt).len() < 3);
         assert_eq!(there(&rt), ["first", "second"]);

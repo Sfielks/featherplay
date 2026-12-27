@@ -5,7 +5,7 @@
 use rune::{Color, El, LineCap, Pixels, Shape, TextStyle, canvas_live, el, row, text};
 
 use super::moves::{Moves, Part, Scene};
-use super::{Mark, Message, Room, aim, close, press};
+use super::{Mark, Message, Room, aim, close, press, target};
 use crate::State;
 use crate::ui::parts::pop::Aimed;
 use crate::ui::parts::{Glyph, Inks, Say, button, cover};
@@ -408,7 +408,7 @@ impl Face<'_> {
             let button = if self.last {
                 button
             } else {
-                button.on_aimed_press(aim, move |s: &mut State, _| press(s, id, i))
+                button.on_aimed_press(target, move |s: &mut State, tx| press(s, id, i, tx))
             };
             all.push((button.absolute(*x, *y), !act.plain));
         }
@@ -454,6 +454,9 @@ impl Face<'_> {
 /// again.
 fn hold(s: &mut State, which: usize, on: bool, tx: &mut rune::Tx) {
     s.messages.held[which] = on;
+    if which == 0 && !on {
+        s.messages.replaced = None;
+    }
     tx.live_only();
     tx.request_poll();
 }
