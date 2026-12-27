@@ -704,7 +704,11 @@ fn typed(
         ' ' => "Space".to_owned(),
         c => c.to_uppercase().collect(),
     };
+    // Without Num Lock the keypad has arrows, and its Enter is the other one's twin:
+    // the system can't tell those apart.
+    let types = matches!(event.key, Key::Text(_) | Key::Command(_));
     let keypad = physical
+        .filter(|_| types)
         .and_then(rune::dom_code)
         .filter(|code| code.starts_with("Numpad"));
     let key = if let Some(key) = keypad {
@@ -1027,6 +1031,17 @@ mod tests {
             assert_eq!(drawn(&text), text);
             assert!(parse_hotkey(&text).is_ok());
             assert!(!same_hotkey(&text, &format!("Ctrl+{digit}")));
+        }
+        for (key, code, expected) in [
+            (Key::Home, "Numpad7", "Ctrl+Home"),
+            (Key::Enter, "NumpadEnter", "Ctrl+Enter"),
+        ] {
+            let event = KeyEvent {
+                key,
+                mods: Mods::CTRL,
+            };
+            let text = typed(&event, None, rune::physical_key_from_dom(code)).unwrap();
+            assert_eq!(text, expected);
         }
     }
 
