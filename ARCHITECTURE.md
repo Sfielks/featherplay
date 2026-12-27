@@ -136,8 +136,9 @@ Under `apps/featherplay/src/`, start with these modules.
   The service can take a moment to list what was saved or removed here: `browse/saves.rs`
   shows its older lists with the change in them, in the Library, in the sidebar and on the
   disk, and the page of the thing itself, until a complete list has it. New playlists
-  also appear in the destination picker. The last 256 creations are remembered per
-  account, including copies and imports once their selected songs have been checked.
+  also appear in the destination picker. For the current account, the app remembers
+  up to 256 recent creations by the ID in the create reply. A copy or import can
+  join that list even if an append stops or the first count fails.
   `browse/view/removal.rs` takes the picked cards out of the library, and is the same thing
   turned round for Undo. One runs at a time, and while it does, Save, Subscribe and Remove
   wait. Every card is told to the account once, after a look-up where its card doesn't name
@@ -402,9 +403,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   Later playlist pages join the queue by play request and playlist ID, even if the
-  title has changed since the first page. `Saves::mend_source` applies local edits to
-  play requests, later pages and player snapshots. Both a rename and a
-  permanent deletion send `Action::PlaylistChanged` to the controller. If the queue came
+  title has changed since the first page. `Saves::mend_source` uses the same rule as
+  playlist pages for play requests, later pages and player snapshots. A local rename
+  takes precedence for 60 seconds. A deletion stays in effect for the session.
+  Both changes send `Action::PlaylistChanged` to the controller. If the queue came
   from that playlist, the controller updates its name or clears the name and page, then
   saves the whole session without changing the tracks.
   Cancelling Add to playlist keeps the songs selected and returns focus to their Add button.
@@ -452,9 +454,11 @@ Under `apps/featherplay/src/`, start with these modules.
   eligible for **Add the rest**. If the read fails, `write::look` can repeat it
   without writing to the account.
   `playlists::confirmed` puts acknowledged playlists into the sidebar and picker,
-  even after an interrupted write. Later checks and additions can restore a missing
-  row without registering a new creation. Only the operation that created a playlist
-  can offer to undo it. A confirmed rename or its undo saves the new
+  even if the first count cannot find them. A local deletion takes precedence
+  over a late count. Later checks and additions can restore a missing row without
+  registering a new creation. **Delete…** on a copy or import success message
+  opens the sidebar's confirmation for the current name and ID. Only confirmation
+  sends the delete request. A confirmed rename or its undo saves the new
   name in the import linked to that account and playlist ID.
   After a successful local deletion, `imports::deleted` drops any operation
   for that playlist, clears its ID and delivery states and saves the answers.
