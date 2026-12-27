@@ -1141,20 +1141,29 @@ impl Frame {
         all.child(song.light).children(head).child(room)
     }
 
-    /// The one place that orders the layers, and says which of them take input.
+    /// The library's page and its header take input together.
+    pub(crate) fn library_layer(&self, el: El) -> El {
+        if self.library && !self.sheet {
+            el
+        } else {
+            el.inert()
+        }
+    }
+
+    /// Order the layers of the scene and say which of them take input.
     /// What is on its way out takes none, so a press goes to what is arriving
     /// under it.
     pub(crate) fn draw(&self, root: El, layers: Layers) -> El {
-        let library = self.library && !self.sheet;
         let song = self.place != Place::Bar && !self.sheet;
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
         let mut layers = layers;
         let flight = layers.song.as_mut().and_then(|song| song.flight.take());
         let mut next = layers.next.map(|el| gate(self.next().open(), watch(el, 2)));
         let below = if self.song_shown() { None } else { next.take() };
-        root.child(gate(library, layers.library))
+        // The header comes first in tab order and lies over the page.
+        root.child(self.library_layer(layers.library.paint_order(-1)))
             .children(below)
-            .children(layers.drawer.map(|el| gate(library, el.key("drawer"))))
+            .children(layers.drawer.map(|el| self.library_layer(el.key("drawer"))))
             .children(layers.song.map(|it| gate(song, watch(self.open(it), 1))))
             .children(next)
             .children(layers.foot)

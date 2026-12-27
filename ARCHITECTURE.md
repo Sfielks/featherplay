@@ -169,7 +169,9 @@ Under `apps/featherplay/src/`, start with these modules.
   or nothing (`controls::of_rating`).
   `search.rs` owns the search field and suggestions. Pressing the empty field or
   using the search shortcut opens recent searches. Moving focus there leaves
-  them closed. `playlists.rs`, `menus.rs` and
+  them closed. The shell keeps the header under the window root and raises it
+  above the other controls while suggestions are open. This keeps focus in the
+  same editor as the panel opens and closes. `playlists.rs`, `menus.rs` and
   `queue.rs` handle edits and actions for the displayed items.
   What Up next holds is in `queue/panel.rs` (the parts), `queue/song.rs` (a row and what a hand
   does with it) and `queue/travel.rs` (where the list is, the mark of the current song and the

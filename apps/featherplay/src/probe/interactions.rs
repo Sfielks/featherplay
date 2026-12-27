@@ -472,6 +472,31 @@ fn forwarded_search_leaves_immersive_lyrics_and_accepts_input() {
 }
 
 #[test]
+fn a_suggestion_above_the_selection_bar_takes_the_click() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = super::start("long-playlist", true).unwrap();
+    s.settings.queue_open = false;
+    let mut rt = super::reduced(s, (1280., 900.));
+    rt.click("playlist-pick-1");
+    rt.set_viewport((1100., 575.), 1.);
+    rt.frame(0.);
+    shortcut(&mut rt, 'k');
+    press(&mut rt, Key::Text("josh".into()));
+    let last = "josh woodward invisible light";
+    wait(&mut rt, "last suggestion", |rt| {
+        rt.find_by_role("option", last).is_ok()
+    });
+    press(&mut rt, Key::Up);
+    let (x, y) = rt.find("picked-next").unwrap();
+    let [left, top, w, h] = rt.find_by_role("option", last).unwrap().rect;
+    assert!((left..left + w).contains(&x) && (top..top + h).contains(&y));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert_eq!(browse::query(&rt.state), Some(last));
+}
+
+#[test]
 fn keyboard_search_accepts_a_completion_and_releases_focus() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = home();

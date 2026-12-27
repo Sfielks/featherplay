@@ -481,7 +481,7 @@ impl Header {
         let t = &s.theme;
         let mut bar = row()
             .key("page-header")
-            .paint_order(1)
+            .absolute(0., 0.)
             .w_full()
             .h(chrome::HEIGHT)
             .window_drag();
@@ -732,8 +732,8 @@ fn lead(s: &State) -> f32 {
     }
 }
 
-/// The library's header, sidebar and page. Without a header the page has the
-/// window to itself.
+/// The sidebar, page and space for the header. Without a header the page
+/// has the window to itself.
 fn library(
     s: &State,
     cx: &mut Cx<State>,
@@ -802,11 +802,11 @@ fn library(
             .children(side.ways(s, height, leaving).map(slides))
             .child(slides(header.settings(s, side, available, gutter)))
             .child(el().h(top));
-    } else if let Some(header) = header {
+    } else if header.is_some() {
         view = view
             .child(slides(side.rides(s, sheet::view(s, rail, scene.size))))
             .child(over())
-            .child(header.view(s, &fold, width, height - class.foot() - 54.));
+            .child(el().h(top));
     } else {
         view = view.children(handle);
     }
@@ -954,6 +954,12 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             background.a == 0.,
         )
     });
+    // Build this first so the song can set the title bar's hit regions
+    // from the first frame it opens.
+    let mut head = (!immersive && !scene.covered() && s.library() != Page::Settings).then(|| {
+        let bar = header.view(s, &side.within(s), width, height - class.foot() - 54.);
+        scene.library_layer(s.rise.visit.inks(bar))
+    });
     if choosing {
         chrome::hits(s, &[]);
     }
@@ -983,6 +989,14 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             controls::bar(s, cx, lit)
         }),
     };
+    // Keep the editor under the same parent as its sheet opens and closes.
+    // They share the top row with navigation, so raise the whole header.
+    let raised = search::visible(s) && s.library_live();
+    let root = if raised {
+        root
+    } else {
+        root.children(head.take())
+    };
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
         root = lyrics::immersive_surface(s, root, width, height);
@@ -990,6 +1004,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(selection) = crate::playlists::selection_bar(s, width, bar_top) {
         root = root.child(selection);
     }
+    root = root.children(head);
     root = root.child(
         el().key("popup-host")
             .absolute(0., 0.)
