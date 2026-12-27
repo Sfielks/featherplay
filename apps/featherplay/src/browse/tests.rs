@@ -2305,6 +2305,13 @@ fn an_artists_albums_keep_the_first_card_beside_up_next() {
         rt.frame(0.25);
         first(&rt, 6);
     }
+    // The header stays beside the albums at these widths. Check each
+    // resize frame, including a jump and a drag at 150% scale.
+    for px in [1300, 1500, 1700, 1300, 1301, 1302, 1303] {
+        rt.set_viewport((px as f32 / 1.5, 1400.), 1.5);
+        rt.frame(1. / 60.);
+        first(&rt, 6);
+    }
     rt.set_viewport((640., 1400.), 1.);
     rt.frame(0.);
     first(&rt, 6);

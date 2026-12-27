@@ -410,6 +410,10 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
                 el()
             },
         )
+        // Give every column its new width. Otherwise offscreen cards keep
+        // their old measurements and push the first cover off its mark.
+        .virtual_row_heights(move |_: &State, _| side)
+        .virtual_row_heights_version(side.to_bits())
         // The arrows need a whole page of snap targets on either side.
         .virtual_overscan(1.5, 1.25)
         .virtual_rows_version((generation, revision));
