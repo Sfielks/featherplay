@@ -669,11 +669,19 @@ fn a_list_opens_with_its_chosen_entry_in_view() {
                 crate::menus::anchor_at(s, tx, at);
             });
             rt.frame(0.);
-            for key in [Key::Up, Key::Up, Key::Up, Key::Enter] {
+            let press = |rt: &mut Runtime<State>, key: Key| {
                 rt.key(key.clone().into());
                 rt.key_up(key.into());
                 rt.frame(TICK);
+            };
+            for _ in 0..12 {
+                if rt.presented_focus_key() == Some("song-speakers") {
+                    break;
+                }
+                press(&mut rt, Key::Up);
             }
+            assert_eq!(rt.presented_focus_key(), Some("song-speakers"), "{what}");
+            press(&mut rt, Key::Enter);
             assert!(rt.find(list).is_some(), "{what}");
         } else {
             let (x, y) = rt.find("pref-Output device").unwrap();
