@@ -373,29 +373,34 @@ fn what_has_the_focus_in_a_low_question_is_all_in_view() {
 fn answers_share_the_line_or_stand_over_each_other_with_none_cut() {
     use rune::{Cx, Env, Runtime, tooling::HeadlessScopeGuard};
 
-    fn asked(s: &State, other: &str, main: &str) -> El {
-        let room = wide(480.) - 2. * PAD;
+    fn asked(s: &State, room: f32, [other, main]: [&str; 2]) -> El {
         let other = (other, answer(s, "other", other, false));
         answers(room, [other, (main, answer(s, "main", main, true))]).w(room)
     }
-    let short: fn(&State, &mut Cx<State>) -> El =
-        |s, _| asked(s, "Close featherplay", "Keep playing in the tray");
-    let long: fn(&State, &mut Cx<State>) -> El = |s, _| {
-        asked(
-            s,
-            "featherplay schließen",
-            "Wiedergabe im Infobereich fortsetzen",
-        )
-    };
+    const SHORT: [&str; 2] = ["Close featherplay", "Keep playing in the tray"];
+    const LONG: [&str; 2] = [
+        "featherplay schließen",
+        "Wiedergabe im Infobereich fortsetzen",
+    ];
+    let short: fn(&State, &mut Cx<State>) -> El = |s, cx| asked(s, cx.window_size().0, SHORT);
+    let long: fn(&State, &mut Cx<State>) -> El = |s, cx| asked(s, cx.window_size().0, LONG);
     let _scope = HeadlessScopeGuard::enter();
-    for (view, beside) in [(short, true), (long, false)] {
+    for (view, names) in [(short, SHORT), (long, LONG)] {
         let state = crate::probe::start("still-queue", true).unwrap();
-        let mut rt = Runtime::new(state, view, (480., 200.), Env::new(true, 1.));
+        let room = wide(480.) - 2. * PAD;
+        let mut rt = Runtime::new(state, view, (room, 200.), Env::new(true, 1.));
         rt.frame(0.);
-        let [[x, y, w, _], [mx, my, mw, _]] =
-            ["other", "main"].map(|key| rt.presented(key).unwrap().0);
-        assert!((w - mw).abs() < 0.01, "{w} {mw}");
-        assert_eq!((y == my && x < mx, my < y), (beside, !beside));
-        assert!(!rt.elements().iter().any(|e| e.text_cut));
+        let [a, b] = names.map(|name| slots::wide(name, Type::Button.style(), 14.));
+        let boundary = 2. * a.max(b) + APART;
+        for width in [room, boundary, boundary - 1.] {
+            rt.set_viewport((width, 200.), 1.);
+            rt.frame(0.);
+            let [[x, y, w, _], [mx, my, mw, _]] =
+                ["other", "main"].map(|key| rt.presented(key).unwrap().0);
+            assert!((w - mw).abs() < 0.01, "{w} {mw}");
+            let beside = width >= boundary;
+            assert_eq!((y == my && x < mx, my < y), (beside, !beside));
+            assert!(!rt.elements().iter().any(|e| e.text_cut));
+        }
     }
 }
