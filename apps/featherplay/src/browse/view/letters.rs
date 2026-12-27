@@ -313,6 +313,7 @@ pub(super) fn rail(s: &State, m: &Measure) -> Option<El> {
             });
             let share = ((drag.y - grip) / way).clamp(0., 1.);
             let y = share * rail.size.get()[0];
+            s.browse.shelf.manual_scroll();
             tx.scroll_to_instant(list.clone(), 0., y);
             let says = place(s, y);
             let rail = &mut s.browse.shelf.letters.rail;

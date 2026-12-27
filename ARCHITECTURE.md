@@ -126,7 +126,11 @@ Under `apps/featherplay/src/`, start with these modules.
   `browse/view/library.rs` is the Library's page, one
   shelf for all kinds: it builds only the cards in sight, and takes its room from
   `Shelf::room`, which the shell sets. A kind that was read is there at once on the way back
-  to it and is read again behind that; what is in sight keeps its place. Beside it,
+  to it and is read again in the background. An empty Albums answer leaves the full
+  grid to the other kinds even if a refresh fails. When the grid changes size, the
+  first whole card under the tools and its distance from the top are kept until the
+  next scroll. If the card has to move to fit, widening the window or undoing the
+  zoom brings it back to the same place. Beside it,
   `letters.rs` jumps to a letter, `picks.rs` picks several cards or songs and carries them,
   and `covers.rs` reads the first songs of a playlist that has no picture, for its cover.
   For a new playlist the cover and the page retry a missing first page three times.

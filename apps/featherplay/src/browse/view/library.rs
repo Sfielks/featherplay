@@ -64,13 +64,11 @@ pub(crate) struct Room {
     pub right: f32,
 }
 
-/// A whole card, its distance below the top of the viewport, and the scroll
-/// offset Rune reports after placing it there.
+/// A whole card and its distance below the top of the viewport.
 #[derive(Clone, Copy)]
 struct Bookmark {
     at: At,
     y: f32,
-    top: Option<f32>,
 }
 
 #[derive(Default)]
@@ -98,6 +96,11 @@ pub(crate) struct Shelf {
 }
 
 impl Shelf {
+    /// The wheel, the rail and the keyboard can scroll through app commands.
+    pub(crate) fn manual_scroll(&self) {
+        self.kept.set(None);
+    }
+
     /// Another page.
     pub(in crate::browse) fn leave(&mut self) {
         self.picks = Picks::default();
@@ -240,6 +243,14 @@ impl Measure {
             tools: class.title_lead() + TITLE + if narrow && lead { LEAD } else { 0. },
             list,
             tall,
+        }
+    }
+
+    fn card_height(&self) -> f32 {
+        if self.list {
+            self.down
+        } else {
+            self.down - DOWN
         }
     }
 
@@ -453,24 +464,29 @@ pub(in crate::browse) fn makes_room(s: &mut State, old: &Places) {
     }
 }
 
+/// How far to scroll when a card outside the visible rows gets the focus.
+fn reveal(s: &State, at: At) -> Option<f32> {
+    let m = Measure::of(s);
+    let y = place(s, &m, &blocks(s, &m), at);
+    let top = s.browse.shelf.top.get();
+    let (up, low) = letters::window(s, &m);
+    let high = m.card_height();
+    if y < top + up {
+        Some(y - up)
+    } else if y + high > top + low {
+        Some(y + high - low)
+    } else {
+        None
+    }
+}
+
 /// Bring a card into sight with the focus on it.
 pub(super) fn show(s: &State, at: At, tx: &mut Tx) {
     let Some((_, item)) = item_at(&s.browse, at.0, at.1) else {
         return;
     };
-    let m = Measure::of(s);
-    let y = place(s, &m, &blocks(s, &m), at);
-    let top = s.browse.shelf.top.get();
-    let (up, low) = letters::window(s, &m);
-    let high = if m.list { m.down } else { m.down - DOWN };
-    let to = if y < top + up {
-        y - up
-    } else if y + high > top + low {
-        y + high - low
-    } else {
-        top
-    };
-    if to != top {
+    if let Some(to) = reveal(s, at) {
+        s.browse.shelf.manual_scroll();
         tx.scroll_to_instant(crate::scene::list(s), 0., to.max(0.));
     }
     tx.focus_when_shown(card_key(item), true);
@@ -487,13 +503,13 @@ fn first_seen(s: &State, m: &Measure) -> Option<Bookmark> {
         (0..block.shown).step_by(m.cols).find_map(|slot| {
             let at = (block.group, slot);
             let y = place(s, m, &blocks, at) - top;
-            (y >= TOOLS - 1.).then_some(Bookmark { at, y, top: None })
+            (y >= TOOLS - 1.).then_some(Bookmark { at, y })
         })
     })
 }
 
-/// Keep the same card through successive changes of column count or size.
-/// It may be partway along a row now. Choose a new one only after a scroll.
+/// Use the same card and distance until the person scrolls. A smaller
+/// shelf may hide the card or leave less room under the tools for now.
 fn reflow(s: &State, m: &Measure, now: &[Block]) -> Option<El> {
     let b = &s.browse;
     let shelf = &b.shelf;
@@ -501,34 +517,32 @@ fn reflow(s: &State, m: &Measure, now: &[Block]) -> Option<El> {
         shelf
             .measured
             .replace(Some((b.generation, b.order.revision, *m)))?;
+    // A slot only names a card within the list and order it came from.
     if generation != b.generation || revision != b.order.revision {
         shelf.kept.set(None);
         return None;
     }
-    if (old.cols, old.down, old.tools) == (m.cols, m.down, m.tools) {
-        return None;
+    if old != *m && shelf.kept.get().is_none() {
+        shelf.kept.set(first_seen(s, &old));
     }
-    let mut mark = shelf
-        .kept
-        .get()
-        .filter(|mark| mark.top == Some(shelf.top.get()))
-        .or_else(|| first_seen(s, &old))?;
-    // All may have fewer cards of this kind at the new size.
+    let mark = shelf.kept.get()?;
     let (group, slot) = mark.at;
     let block = now.iter().find(|block| block.group == group)?;
     let (_, item) = item_at(b, group, slot.min(block.shown - 1))?;
     let key = format!("{group}-{}", card_key(item));
-    mark.top = None;
-    // The new virtual rows are known here, before the first frame draws.
-    let name = format!("library-place-{}-{}-{}", m.cols, m.down, m.tools);
+    let bottom = m.tall - crate::chrome::HEIGHT - m.class.foot();
+    let y = mark.y.min(bottom - m.card_height()).max(TOOLS);
+    // Rune may build the same layout more than once before it draws.
+    // Keep the request mounted and run it once for each layout.
+    let name = format!("library-place-{}-{}-{}-{bottom}", m.cols, m.down, m.tools);
     Some(
         el().key(name)
             .absolute(0., 0.)
             .size(0., 0.)
             .on_mount(move |s: &mut State, tx| {
                 s.wheel.stop();
-                s.browse.shelf.kept.set(Some(mark));
-                tx.scroll_key_to(key.clone(), mark.y);
+                tx.scroll_key_to(key.clone(), y);
+                tx.live_only();
             }),
     )
 }
@@ -771,11 +785,11 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .pb(14.)
         .chain_scroll_offset(move |pos| {
             top.set(pos.offset[1]);
-            if let Some(mut mark) = kept.get()
-                && mark.top.is_none()
-            {
-                mark.top = Some(pos.offset[1]);
-                kept.set(Some(mark));
+            if matches!(
+                pos.source,
+                rune::ScrollSource::Direct | rune::ScrollSource::Momentum
+            ) {
+                kept.set(None);
             }
         })
         .child(title)
@@ -786,7 +800,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         return col().w_full().grow(1.).min_h(0.).child(page);
     }
     if m.tools > m.class.title_lead() + TITLE + crate::imports::high(s) {
-        page = page.child(line(s, &m));
+        page = page.child(line(s, &m).key("album-lead"));
     }
     // A short list keeps the room that the tools were scrolled up by.
     let least = if s.browse.shelf.top.get() > 0. {
@@ -1873,6 +1887,10 @@ fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, inde
     let base = base
         .on_focus_change(move |s: &mut State, on, tx| {
             if on {
+                // Rune can also move focus itself, for example on End.
+                if s.browse.shelf.kept.get().is_some() && reveal(s, (group, slot)).is_some() {
+                    s.browse.shelf.manual_scroll();
+                }
                 let last = s.browse.shelf.at.replace(((group, slot), focused.clone()));
                 s.browse.shelf.picks.focused(last.map(|(_, id)| id));
             }
