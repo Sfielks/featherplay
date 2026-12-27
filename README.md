@@ -36,6 +36,10 @@
 </p>
 
 <p align="center">
+  <a href="https://rustyard.store/apps/featherplay/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset=".github/readme/hero-lyrics-light.png">
     <img src=".github/readme/hero-lyrics-dark.png" width="100%" alt="featherplay's Now playing: the song's cover large on the left, Up next beside it with the songs to come, the frosted player bar along the bottom.">
