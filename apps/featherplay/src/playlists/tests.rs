@@ -161,6 +161,67 @@ fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn dragging_playing_next_and_adding_use_the_same_liked_songs() {
+    use rune::{PhysicalInput, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home", true).unwrap();
+    browse::liked(&mut s);
+    crate::probe::wait(&mut s, browse::perf_ready).unwrap();
+    let songs = [0, 2].map(|i| s.browse_visible_song(i).unwrap().id.clone());
+    let mut rt = browse::tests::still(s, (1280., 900.));
+    let pick_two = |rt: &mut rune::Runtime<State>| {
+        rt.click("browse-row-0-0");
+        rt.physical_input(PhysicalInput::Modifiers(Mods::CTRL));
+        rt.click("browse-row-0-2");
+        rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+        rt.frame(0.1);
+        assert!(selected(&rt.state, 0) && selected(&rt.state, 2));
+    };
+    pick_two(&mut rt);
+    let (x, y) = rt.find("browse-row-0-2").unwrap();
+    let (to, top) = rt.find("sidebar-create").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 12., y);
+    rt.pointer_move(to, top);
+    rt.frame(1. / 60.);
+    rt.pointer_up(to, top);
+    rt.frame(0.005);
+    rt.frame(0.1);
+    let ids = |tracks: &[Track]| tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    let Mode::Create(held) = &rt.state.playlists.dialog.as_ref().unwrap().mode else {
+        panic!("expected a new playlist from the drop");
+    };
+    assert_eq!(ids(held), songs);
+    crate::probe::press(&mut rt, Key::Escape);
+    rt.frame(0.25);
+    assert!(!dialog_open(&rt.state) && selected(&rt.state, 0) && selected(&rt.state, 2));
+
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("picked-next");
+    rt.state.transport.restore_actions();
+    assert!(!has_picks(&rt.state));
+    let queued = std::iter::from_fn(|| actions.try_recv().ok()).filter_map(|action| match action {
+        Action::QueueFrom(QueueAction::PlayNextAll(next), ..) => Some(ids(&next)),
+        Action::QueueFrom(..) | Action::Queue(_) => panic!("unexpected queue edit"),
+        _ => None,
+    });
+    assert_eq!(queued.collect::<Vec<_>>(), [songs.clone()]);
+    pick_two(&mut rt);
+    rt.click("picked-add");
+    rt.update(|s, _| {
+        s.playlists.revision += 1;
+        let rows = vec![summary("PLtarget", true)];
+        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+    });
+    rt.frame(0.1);
+    choose(&mut rt, 0);
+    probe_wait(&mut rt, |s| written(s, "PLtarget").len() == 2);
+    assert_eq!(written(&rt.state, "PLtarget"), songs.map(|id| id.0));
+    assert!(!has_picks(&rt.state));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn cancelling_the_picker_returns_to_the_selection_until_it_is_sent() {
     use crate::probe::press;
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
