@@ -934,18 +934,23 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
     if s.browse.saves.gone(&key) || crate::account::pending(s) || !writable(s, &source) {
         return;
     }
+    let delete = matches!(change, Change::Delete);
     let edit = !matches!(change, Change::Add(..));
     if edit {
         if editing(s, &key) {
             return;
         }
-        if let Some(Edit::Told(notice)) = s.playlists.edits.insert(key.clone(), Edit::Pending) {
+        if let Some(Edit::Told(notice)) = s.playlists.edits.remove(&key) {
             s.withdraw(notice);
         }
-    }
-    let delete = matches!(change, Change::Delete);
-    if delete && let Some(d) = &mut s.playlists.dialog {
-        d.refreshing = true;
+        if delete {
+            let Some(d) = &mut s.playlists.dialog else {
+                return;
+            };
+            d.refreshing = true;
+        } else {
+            s.playlists.edits.insert(key.clone(), Edit::Pending);
+        }
     }
     let revision = s.playlists.revision;
     let login = s.source();
@@ -956,11 +961,12 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         if !Arc::ptr_eq(&login, &s.source()) {
             return;
         }
-        if edit && !matches!(s.playlists.edits.remove(&key), Some(Edit::Pending)) {
-            return;
-        }
-        if delete && (s.playlists.revision != revision || !close(s)) {
-            return;
+        if delete {
+            if s.playlists.revision != revision || !close(s) {
+                return;
+            }
+        } else if edit {
+            s.playlists.edits.remove(&key);
         }
         if !s.signed_in || crate::account::pending(s) || s.browse.saves.gone(&key) {
             return;
@@ -1012,9 +1018,6 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
             }
             s.presses.opened();
             return confirm(s, source, target.id, delete);
-        }
-        if edit {
-            s.playlists.edits.insert(key, Edit::Pending);
         }
         match change {
             Change::Delete => remove_playlist(s, source, target),

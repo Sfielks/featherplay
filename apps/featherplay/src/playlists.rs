@@ -367,10 +367,10 @@ pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
 }
 
 pub(crate) fn editing(s: &State, id: &str) -> bool {
-    matches!(
-        s.playlists.edits.get(bare_playlist_id(id)),
-        Some(Edit::Pending)
-    )
+    let id = bare_playlist_id(id);
+    matches!(s.playlists.edits.get(id), Some(Edit::Pending))
+        || matches!(&s.playlists.dialog, Some(Dialog { mode: Mode::Delete(target), refreshing: true, .. })
+            if bare_playlist_id(&target.id.0) == id)
 }
 
 fn edit_request<
@@ -383,6 +383,7 @@ fn edit_request<
     work: impl FnOnce(Arc<Source>) -> F + Send + 'static,
     done: impl FnOnce(&mut State, Result<T, featherplay_ytm::ApiError>) + Send + 'static,
 ) {
+    s.playlists.edits.insert(key.clone(), Edit::Pending);
     menus::request(s, source, work, move |s, result| {
         done(s, result);
         s.playlists.edits.insert(key, Edit::Told(s.messages.last()));

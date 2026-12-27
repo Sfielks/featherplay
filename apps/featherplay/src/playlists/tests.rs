@@ -83,7 +83,7 @@ fn the_ownership_read_names_the_playlist_before_deleting() {
 #[test]
 fn a_delete_check_ends_with_the_question_or_the_login() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    for change_login in [false, true] {
+    for end in ["keep", "escape", "login"] {
         let mut s = crate::probe::start("playlist", true).unwrap();
         let row = browse::playlist(&s).unwrap().summary.clone();
         let service = s.transport.catalog.fixtures().unwrap();
@@ -100,13 +100,28 @@ fn a_delete_check_ends_with_the_question_or_the_login() {
         assert!(editing(&rt.state, &row.id.0));
         rt.click("playlist-delete-confirm");
         assert_eq!(service.reads("playlist_head"), 1);
-        if change_login {
-            rt.state.event(UiEvent::Account { signed_in: true });
-        } else {
-            rt.click("playlist-keep");
+        match end {
+            "login" => rt.state.event(UiEvent::Account { signed_in: true }),
+            "escape" => crate::probe::press(&mut rt, Key::Escape),
+            _ => rt.click("playlist-keep"),
         }
         assert!(!dialog_open(&rt.state));
-        reply(&mut rt.state);
+        assert!(!editing(&rt.state, &row.id.0));
+        if end == "login" {
+            reply(&mut rt.state);
+        } else {
+            rt.click("playlist-tools");
+            rt.frame(0.);
+            assert!(rt.find("playlist-rename").is_some());
+            assert!(rt.find("playlist-delete").is_some());
+            rt.click("playlist-rename");
+            rt.state.playlists.draft = TextEdit::new("After");
+            let next = rt.state.hold_reply(dialog::submit);
+            reply(&mut rt.state);
+            assert!(editing(&rt.state, &row.id.0));
+            next(&mut rt.state);
+            probe_wait(&mut rt, |s| owned(s, &row.id.0) == Some("After"));
+        }
         assert!(!editing(&rt.state, &row.id.0));
         assert!(!rt.state.browse.saves.gone(&row.id.0));
     }
