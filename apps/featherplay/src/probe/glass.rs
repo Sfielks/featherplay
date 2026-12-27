@@ -346,3 +346,28 @@ fn the_dark_panel_shadow_has_no_wide_steps() {
     );
     assert!(runs.all(|r| r.len() <= 6), "bands: {row:?}");
 }
+
+#[test]
+fn the_sidebar_words_sit_level_with_the_gear_and_photo() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = super::start("home-returning", true).unwrap();
+    let config = HeadlessStepperConfig::default()
+        .size(1280., 600.)
+        .scale(1.5);
+    let mut rig = Rig::new(s, config).unwrap();
+    rig.rest();
+    let frame = rig.pixels();
+    for key in ["settings", "account"] {
+        let [_, y, _, h] = rig.rt().presented(key).unwrap().0;
+        let mid = ((y + h * 0.5) * 1.5) as u32;
+        // Read the ink beside the icon, including the handle but clear of the chevron.
+        let mut ink =
+            (mid - 30..mid + 30).filter(|&y| (70..260).any(|x| frame.pixel(x, y).unwrap()[1] > 85));
+        let top = ink.next().unwrap();
+        let end = ink.next_back().unwrap() + 1;
+        assert!(
+            (top + end).abs_diff(2 * mid) <= 4,
+            "{key}: {top}..{end} around {mid}"
+        );
+    }
+}

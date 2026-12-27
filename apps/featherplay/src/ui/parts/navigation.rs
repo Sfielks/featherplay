@@ -27,6 +27,13 @@ pub(crate) fn lit(look: &Look) -> Color {
     }
 }
 
+/// Centre the visible letters beside the sidebar pictures. Move the
+/// whole label by a point, rounded to a whole screen pixel.
+pub(crate) fn level(s: &crate::State, words: El) -> El {
+    let scale = s.art.scale.get();
+    words.offset(0., -scale.round() / scale)
+}
+
 pub(crate) fn title(look: &Look, name: &str, selected: bool) -> El {
     say(name, Type::RowTitle, ink(look, selected))
         .group_color(if selected { lit(look) } else { look.ink })

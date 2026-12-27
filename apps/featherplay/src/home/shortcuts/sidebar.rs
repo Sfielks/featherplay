@@ -803,7 +803,7 @@ fn sidebar_item(
         return item.help(tip);
     };
     let wide = WIDE - NAME - if pin { 28. } else { 8. };
-    let words = nav::title(look, &name, active)
+    let words = nav::level(s, nav::title(look, &name, active))
         .w(wide)
         .absolute(NAME, (ROW - 20.) / 2.);
     item = item.child(fade.on(words));

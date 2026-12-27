@@ -655,7 +655,9 @@ impl SidebarRows {
 
     fn named(&self, s: &State, of: Say<'_>, picture: El, selected: bool) -> El {
         self.with_name(s, of, picture, selected, || {
-            nav::title(&s.look, of.name, selected).grow(1.).min_w(0.)
+            nav::level(s, nav::title(&s.look, of.name, selected))
+                .grow(1.)
+                .min_w(0.)
         })
     }
 
@@ -710,7 +712,11 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
             .el(20., ink)
             .group_color(if selected { ink } else { look.ink })
     } else {
-        crate::account::face(s, name, photo, 20.)
+        // The gear draws about 17 points across inside its 20 point slot.
+        // Round the radius so the photo stays centred at fractional scales.
+        let scale = s.art.scale.get();
+        let radius = (8.5 * scale).round() / scale;
+        crate::account::face(s, name, photo, 2. * radius)
     };
     // Who it is comes a while after the account.
     let still = s.wheel.reduced.get();
@@ -739,7 +745,7 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
                 .pr(8.)
                 .gap(4.)
                 .center_y()
-                .child(labels);
+                .child(nav::level(s, labels));
             if s.signed_in {
                 line = line.child(Glyph::Down.el(16., ink));
             }
@@ -977,7 +983,10 @@ fn the_account_lines_up_with_settings_above_the_bar_in_a_short_window() {
         assert_eq!(y + h + 8., crate::controls::outer(size)[1]);
         let rail = width == 900.;
         let left = if rail { nav::RAIL_ICON } else { nav::ICON };
-        assert_eq!(at("account-face-Listener"), [x + left, y + 10., 20., 20.]);
+        assert_eq!(
+            at("account-face-Listener"),
+            [x + left + 1., y + 11., 18., 18.]
+        );
         let label = rt
             .elements()
             .into_iter()
