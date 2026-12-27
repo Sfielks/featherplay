@@ -556,6 +556,7 @@ fn bar(look: &Look, w: f32, h: f32) -> El {
 
 /// Keeps a song's place while it loads. Nothing in it moves. `nth` varies the
 /// lengths, so a list does not look like a table.
+#[cfg(feature = "probe")]
 pub(crate) fn song_place(look: &Look, nth: usize) -> El {
     row_place(look, nth, false)
 }
@@ -623,7 +624,6 @@ fn row_place(look: &Look, nth: usize, album: bool) -> El {
 }
 
 /// The same for a card.
-#[cfg(feature = "probe")]
 pub(crate) fn card_place(look: &Look, side: f32, frame: Frame, short: bool) -> El {
     let round = frame == Frame::Round;
     let name = bar(look, side * 0.72, 11.);

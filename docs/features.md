@@ -20,6 +20,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
   Click the picture or name to open the top result. With the picture focused, press `Enter`.
   Filter by songs, videos, albums, artists or playlists. Videos play as audio.
+  Switching back to a filter shows its last complete results for that search, even if
+  nothing matched.
   You can also paste a YouTube or YouTube Music link.
 - Choose **Play** on an artist's page to hear the top songs first, then the rest of the
   artist's songs when YouTube Music lists them. **Radio** starts a station instead.

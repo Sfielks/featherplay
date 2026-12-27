@@ -85,19 +85,17 @@ pub(crate) fn view(
     let choice = liked::choice(s);
     let layout = collection::Layout::new(width, cx.window_size().1);
     let artist = s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_)));
-    let detail = collection_open(s)
-        || artist
-        || (search
-            && (found::top(b).is_some()
-                || (b.task.is_some()
-                    && empty_groups(s)
-                    && matches!(b.search, Some((_, SearchFilter::All))))));
+    let detail = collection_open(s) || artist || (search && found::top(b).is_some());
+    let known = (b.content.title.is_empty() || b.shelf.coming.replacing())
+        && super::playlist_id(s)
+            .is_some_and(|id| s.home.known(super::bare_playlist_id(&id.0)).is_some());
+    let corner = if artist { layout.side / 2. } else { 10. };
     let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
     let head = detail.then(|| {
-        if waiting && choice.is_none() && !(search && found::top(b).is_some()) {
+        if waiting && choice.is_none() && !search && !known {
             let place = el()
                 .size(layout.side, layout.side)
-                .radius(10.)
+                .radius(corner)
                 .fill(t.raised)
                 .a11y_hidden();
             let place = b.shelf.coming.place(0, place);
@@ -121,16 +119,16 @@ pub(crate) fn view(
             } else {
                 collection::header(s, layout)
             };
-            let head = if b.shelf.coming.headed() || choice.is_some() {
+            let head = if b.shelf.coming.headed() || choice.is_some() || known {
                 head
             } else {
                 b.shelf.coming.cards(0, head)
             };
-            if b.shelf.coming.replacing() && b.flight.is_none() && choice.is_none() {
+            if b.shelf.coming.replacing() && b.flight.is_none() && choice.is_none() && !known {
                 let place = el()
                     .size(layout.side, layout.side)
                     .absolute(0., 0.)
-                    .radius(10.)
+                    .radius(corner)
                     .fill(t.raised)
                     .a11y_hidden()
                     .inert();
@@ -331,13 +329,8 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             }
             let order = (!sorts.is_empty()).then_some(order);
             page = page.child(tabs().gap(20.).child(kinds).children(order));
-        } else {
-            if let Some(head) = head {
-                page = page.child(head.mb(10.));
-            }
-            if b.task.is_some() && b.tried.is_none() && empty_groups(s) {
-                return page.child(b.shelf.coming.place(0, loading(s, width)));
-            }
+        } else if let Some(head) = head {
+            page = page.child(head.mb(10.));
         }
     }
 
@@ -353,17 +346,10 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
     if empty_groups(s) && data.top.is_none() && (broken || b.tried.is_some()) {
         return page.child(failed(s, width));
     }
-    if b.task.is_some() {
-        if empty_groups(s) && s.library() == Page::Search {
-            return page.child(b.shelf.coming.place(0, loading(s, width)));
-        }
-        if empty_groups(s) {
-            return page.child(loading_rows(s, width));
-        }
-        if !collection {
-            page = page.child(muted(t, &s.tr("Loading")));
-        }
-    } else if broken && empty_groups(s) {
+    if b.task.is_some() && empty_groups(s) && data.top.is_none() {
+        return page.child(loading_rows(s, width));
+    }
+    if broken && empty_groups(s) {
         page = page.child(failure(s));
     }
     if empty_groups(s) {
@@ -528,7 +514,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
             );
         }
     }
-    if broken {
+    if broken || (b.loading() && !b.received_first && (b.tried.is_some() || data.partial)) {
         page = page.child(ended(s));
     } else if b.task.is_none()
         && b.order.find.text.is_empty()
@@ -559,7 +545,7 @@ fn gone(data: &super::Content, videos: bool) -> Option<String> {
     })
 }
 
-/// Nothing of the page came. A list keeps its head, and the places of its songs.
+/// Nothing of the page came. A list keeps its head and offers a retry.
 fn failed(s: &State, width: f32) -> El {
     let b = &s.browse;
     let error = b.error.as_ref().or(b.tried.as_ref());
@@ -578,12 +564,7 @@ fn failed(s: &State, width: f32) -> El {
         let line = s.tr(
             /* tr */ "The music service didn't answer. Your playlist is safe.",
         );
-        let mut gone = col().w_full().pt(24.).a11y_hidden().inert();
-        for i in 0..8 {
-            let place = parts::list::song_place(&s.look, i);
-            gone = gone.child(place.opacity(0.8 - 0.1 * i as f32));
-        }
-        quiet(&s.look, None, &title, Some(&line), Some(again), false).child(gone)
+        quiet(&s.look, None, &title, Some(&line), Some(again), false)
     } else {
         let what = what.unwrap_or(Trouble {
             glyph: Glyph::Note,
@@ -620,8 +601,7 @@ fn ended(s: &State) -> El {
     } else {
         s.tr("Only part of this list loaded.")
     };
-    let again = s.tr("Try again");
-    let again = parts::button::pill(look, Say::new("browse-retry", &again), false, None);
+    let again = home::try_with(s, "browse-retry", b.loading(), false, retry);
     row()
         .w_full()
         .py(16.)
@@ -629,7 +609,7 @@ fn ended(s: &State) -> El {
         .center_y()
         .role("status")
         .child(parts::words(&line, Type::SecondLine, look.ink2).shrink())
-        .child(again.on_press(retry))
+        .child(again)
 }
 
 fn select_release(s: &mut State, generation: u64, index: usize) {
@@ -717,48 +697,48 @@ fn save_failure(s: &mut State, message: String, error: ApiError) {
 
 pub(crate) fn loading_rows(s: &State, width: f32) -> El {
     let label = s.tr("Loading");
-    let mut list = col().w(width).role("status").label(&label);
-    if s.library() == Page::History {
-        list = list.child(row().h(56.).center_y().child(muted(&s.theme, &label)));
-    }
-    list.child(s.browse.shelf.coming.place(0, places(s)))
-}
-
-fn places(s: &State) -> El {
-    let mut rows = col().key("loading-rows").w_full().a11y_hidden().inert();
-    for i in 0..3 {
-        rows = rows.child(parts::list::song_place(&s.look, i).mx(-space::ROW_REACH));
-    }
-    rows
-}
-
-fn loading(s: &State, width: f32) -> El {
-    let placeholder = |w, h| el().size(w, h).radius(5.).fill(s.theme.raised);
-    let list = col().w_full().role("status").label(s.tr("Loading"));
-    let grid = matches!(
-        s.browse.search,
-        Some((
-            _,
-            SearchFilter::Albums | SearchFilter::Artists | SearchFilter::Playlists
-        ))
-    );
-    if grid {
+    let list = col().w(width).role("status").label(&label);
+    let b = &s.browse;
+    let filter = if s.library() == Page::Search {
+        b.search.as_ref().map(|(_, f)| *f)
+    } else {
+        None
+    };
+    let releases = s.library() == Page::List && matches!(b.detail, Some(Detail::Releases(_)));
+    let place = if s.library() == Page::History {
+        col()
+            .w_full()
+            .key("loading-rows")
+            .child(row().h(56.).center_y().child(muted(&s.theme, &label)))
+            .child(parts::list::song_places(&s.look, false))
+    } else if matches!(filter, Some(SearchFilter::Songs | SearchFilter::Videos)) {
+        parts::list::song_places(&s.look, false).key("loading-rows")
+    } else if releases
+        || matches!(
+            filter,
+            Some(SearchFilter::Albums | SearchFilter::Artists | SearchFilter::Playlists)
+        )
+    {
+        use parts::list::{Frame, card_place};
+        let frame = if filter == Some(SearchFilter::Artists) {
+            Frame::Round
+        } else {
+            Frame::Square
+        };
         let (size, gap) = rows::card_size(s.settings.card_size, width);
-        let mut cards = row().gap(gap).a11y_hidden();
-        let artists = matches!(s.browse.search, Some((_, SearchFilter::Artists)));
-        let corner = if artists { size * 0.5 } else { 5. };
         let fit = ((width + gap) / (size + gap)).floor() as usize;
-        for _ in 0..fit.min(3) {
-            cards = cards.child(
-                col()
-                    .gap(10.)
-                    .child(placeholder(size, size).radius(corner))
-                    .child(placeholder(size * 0.7, 12.)),
-            );
-        }
-        return list.child(cards);
-    }
-    list.child(places(s))
+        row()
+            .gap(gap)
+            .a11y_hidden()
+            .children((0..fit.min(3)).map(|_| card_place(&s.look, size, frame, false)))
+    } else {
+        // A shelf, a grid of genres or listening figures can all start here.
+        row()
+            .key("loading-note")
+            .py(12.)
+            .child(muted(&s.theme, &label))
+    };
+    list.child(b.shelf.coming.place(0, place))
 }
 
 fn tabs() -> El {
@@ -887,12 +867,16 @@ fn find(s: &State, width: f32) -> El {
         .child(sort::button(s, width))
 }
 
-fn retry(s: &mut State) {
+pub(super) fn retry(s: &mut State) {
     if matches!(s.browse.source.as_deref(), Some(Source::Unreachable)) {
         s.send(PlayerAction::Reconnect);
     }
     let tried = s.browse.error.clone();
-    refresh(s);
+    if s.library() == Page::List && !empty_groups(s) {
+        super::refresh_playlist(s);
+    } else {
+        refresh(s);
+    }
     s.browse.tried = tried;
 }
 

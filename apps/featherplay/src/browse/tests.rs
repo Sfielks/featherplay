@@ -6,6 +6,20 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn search_keeps_even_an_empty_answer_but_never_an_unfinished_one() {
+    let mut s = crate::probe::start("search", true).unwrap();
+    preview(&mut s, "empty").unwrap();
+    select_filter(&mut s, SearchFilter::Albums);
+    assert!(s.browse.loading());
+    select_filter(&mut s, SearchFilter::All);
+    assert!(!s.browse.loading());
+    assert!(s.browse.content.groups.is_empty());
+    select_filter(&mut s, SearchFilter::Albums);
+    assert!(s.browse.loading());
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playlist_change_survives_search_back_and_filter_switches() {
     let mut s = crate::probe::start("search", true).unwrap();
     let list = s
@@ -2469,6 +2483,13 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
             });
         }
         rt.frame(0.);
+        if failed {
+            let [_, _, _, height] = rt.presented("browse-failed").unwrap().0;
+            assert!(
+                height < 400.,
+                "an error still reserves {height} pixels for songs"
+            );
+        }
         rt.click("playlist-tools");
         rt.frame(0.);
         assert!(rt.find("menu-copy").is_some());
@@ -2490,6 +2511,22 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
     rt.click("playlist-tools");
     rt.frame(0.);
     assert!(rt.find("playlist-unpick").is_some());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn retrying_a_partial_playlist_keeps_the_rows_and_visit() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    preview(&mut s, "partly").unwrap();
+    let visit = s.browse.visit;
+    view::retry(&mut s);
+    assert_eq!(s.browse.visit, visit);
+    assert!(playlist(&s).is_some());
+    assert!(s.browse.loading());
+    crate::probe::wait(&mut s, |s| Ok(!s.browse.loading())).unwrap();
+    assert_eq!(perf_ready(&s), Ok(true));
+    assert_eq!(s.browse.visit, visit);
+    assert!(!playlist(&s).unwrap().tracks.is_empty());
 }
 
 #[cfg(feature = "probe")]

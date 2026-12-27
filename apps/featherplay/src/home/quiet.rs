@@ -120,7 +120,7 @@ pub(crate) fn again(s: &State, key: &str, trying: bool, go: fn(&mut State)) -> E
     try_with(s, key, trying, true, go)
 }
 
-fn try_with(s: &State, key: &str, trying: bool, solid: bool, go: fn(&mut State)) -> El {
+pub(crate) fn try_with(s: &State, key: &str, trying: bool, solid: bool, go: fn(&mut State)) -> El {
     let label = if trying {
         s.tr(/* tr */ "Trying…")
     } else {
@@ -422,20 +422,29 @@ pub(super) mod tests {
     #[test]
     fn a_list_that_did_not_come_keeps_its_name_and_one_in_part_says_how_much() {
         let _scope = HeadlessScopeGuard::enter();
-        for day in ["failed", "partly"] {
+        for day in ["failed", "partly", "waits"] {
             let mut name = String::new();
             let rt = window("playlist", |s| {
                 super::super::preview_returning(s).unwrap();
                 name = browse::playlist(s).unwrap().summary.title.clone();
                 browse::preview(s, day).unwrap();
             });
-            assert!(says(&rt, &name) >= 1, "{day}: no {name}");
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.role == "heading" && e.text.as_deref() == Some(&name)),
+                "{day}: no heading for {name}"
+            );
             let all = usize::from(day == "failed");
             assert_eq!(says(&rt, "The songs didn't load"), all, "{day}");
             let count = browse::playlist(&rt.state).map_or(0, |p| p.tracks.len());
             let part = says(&rt, &format!("{count} of 23 songs loaded."));
-            assert_eq!(part, 1 - all, "{day}");
-            assert!(rt.presented("browse-retry").is_some(), "{day}");
+            assert_eq!(part, usize::from(day == "partly"), "{day}");
+            assert_eq!(
+                rt.presented("browse-retry").is_some(),
+                day != "waits",
+                "{day}"
+            );
         }
     }
 

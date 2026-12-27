@@ -98,19 +98,19 @@ pub(super) fn page(
     let still = s.wheel.reduced.get() || !home.back;
     if let Some(error) = broken {
         page = page.child(failure(s, error, width));
-    } else if home.waiting() {
-        page = page.child(crate::browse::loading_rows(s, width));
-    } else if let Some(error) = error
-        && !home.appending
-    {
-        page = page.child(more_failed(s, error, width));
-    } else if !has_content && !home.appending {
-        page = page.child(nothing(s, width));
+    } else if !has_content && !home.appending && !band::holds_place(s) {
+        page = page.child(if home.waiting() {
+            crate::browse::loading_rows(s, width)
+        } else {
+            nothing(s, width)
+        });
     }
 
     match tab {
         Tab::History if has_content => page.child(history(s, width)),
-        Tab::Moods => page.child(moods(s, width)),
+        Tab::Moods if has_content => page
+            .child(moods(s, width))
+            .children(error.map(|e| more_failed(s, e, width))),
         _ if has_content => {
             let list = shelves::list(s, width, (bleed, beside.is_some()), under, sheet);
             page.child(motion::answers(list, still))
@@ -133,14 +133,15 @@ pub(crate) fn titled(s: &State) -> bool {
 
 pub(super) fn has_more(s: &State) -> bool {
     let home = &s.home;
-    home.tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !home.loading())
+    (home.has_content() && (home.error.is_some() || home.tried.is_some()))
+        || (home.tab == Tab::Feed
+            && home.feed.more.is_some()
+            && (home.appending || !home.loading()))
 }
 
 pub(super) fn more(s: &State, width: f32) -> El {
     let home = &s.home;
-    if home.appending
-        && let Some(error) = home.error.as_ref().or(home.tried.as_ref())
-    {
+    if let Some(error) = home.error.as_ref().or(home.tried.as_ref()) {
         return more_failed(s, error, width).justify_center();
     }
     // Reserve the same height as the sleeve beside a retry.
@@ -151,7 +152,11 @@ pub(super) fn more(s: &State, width: f32) -> El {
             .role("status")
             .live_region(rune::LiveRegion::Polite)
             .label(&label)
-            .child(muted(&s.theme, &label).live_region(rune::LiveRegion::Off));
+            .child(motion::waiting(
+                muted(&s.theme, &label)
+                    .key("home-loading-more")
+                    .live_region(rune::LiveRegion::Off),
+            ));
     }
     let generation = home.generation;
     slot.child(
@@ -240,7 +245,7 @@ fn failure(s: &State, error: &ApiError, width: f32) -> El {
     motion::answers(page, s.wheel.reduced.get())
 }
 
-fn nothing(s: &State, width: f32) -> El {
+pub(super) fn nothing(s: &State, width: f32) -> El {
     let title = s.tr(match s.home.tab {
         Tab::Feed => "No recommendations right now",
         Tab::Releases => "No new releases right now",
@@ -381,7 +386,7 @@ fn history(s: &State, width: f32) -> El {
         .ml(-space::ROW_REACH)
         .growth(GrowthSpec::default())
         .virtual_rows(
-            s.home.history.tracks.len(),
+            s.home.history.tracks.len() + usize::from(has_more(s)),
             56.,
             move |_: &State, i| format!("day-{generation}-{i}").into(),
             move |s: &State, i| history_row(s, width, i, generation),
@@ -393,7 +398,7 @@ fn history(s: &State, width: f32) -> El {
 fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
     let history = &s.home.history;
     let Some(track) = history.tracks.get(i) else {
-        return col();
+        return more(s, width).ml(space::ROW_REACH);
     };
     let mut block = col().w_full();
     if let Some(day) = history.headings.get(&i) {
@@ -446,12 +451,74 @@ fn each_status_announces_its_name_once() {
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
+fn a_late_pick_does_not_move_shortcuts() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for width in [480., 1100., 2560.] {
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        let feed = std::mem::take(&mut s.home.feed);
+        s.home.fetched = None;
+        s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
+        let mut rt = crate::probe::reduced(s, (width, 800.));
+        let before = rt.presented("home-shortcuts").unwrap().0;
+        rt.update(|s, _| {
+            s.home.invalidate();
+            s.home.accept(super::Reply::Feed(feed));
+        });
+        rt.frame(0.);
+        assert_eq!(rt.presented("home-shortcuts").unwrap().0, before, "{width}");
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_failed_refresh_does_not_move_the_shelves() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = quiet::tests::window("home", |_| {});
+    crate::browse::tests::wait_for(&mut rt, "shelves", |rt| {
+        rt.presented("home-shelves").is_some()
+    });
+    let y = rt.presented("home-shelves").unwrap().0[1];
+    rt.update(|s, _| s.home.error = Some(ApiError::Network("offline".into())));
+    rt.frame(0.);
+    assert_eq!(rt.presented("home-shelves").unwrap().0[1], y);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn only_history_waits_for_songs() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = quiet::tests::window("explore", |s| {
+        s.home.invalidate();
+        s.home.discovery.clear();
+        s.home.discovery_read = false;
+        s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    });
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.presented("loading-rows").is_none());
+    assert_eq!(rt.presented("loading-note").unwrap().1, 1.);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_known_empty_history_does_not_wait_again() {
+    let mut s = crate::probe::start("history", true).unwrap();
+    s.home.invalidate();
+    s.home.accept(super::Reply::History(Vec::new().into()));
+    s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    assert!(!s.home.waiting());
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
 fn history_reserves_rows_only_after_a_wait_and_drops_them_on_arrival() {
     use rune::{Env, tooling::HeadlessScopeGuard};
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("history", true).unwrap();
     s.home.invalidate();
     s.home.history = Default::default();
+    s.home.history_read = false;
     s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     let key = "loading-rows";

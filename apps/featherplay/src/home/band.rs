@@ -25,6 +25,14 @@ pub(super) use edge::Edge;
 
 const GAP: f32 = 24.;
 
+/// Keep shortcuts in their final column or row while there is no pick yet.
+pub(super) fn holds_place(s: &State) -> bool {
+    s.home.tab == super::Tab::Feed
+        && s.current().is_none()
+        && s.home.feed.shelves.is_empty()
+        && shortcuts::visible(s)
+}
+
 pub(super) fn top(s: &State, width: f32, under: f32) -> Option<El> {
     let beside = width >= 1056. && shortcuts::visible(s);
     let queue = s.current().is_some() && !s.queue_visible();
@@ -175,6 +183,14 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
     } else {
         208.
     };
+    if holds_place(s) {
+        let line = if s.home.waiting() {
+            browse::loading_rows(s, width)
+        } else {
+            super::view::nothing(s, width)
+        };
+        return Some(col().size(width, size).justify_center().child(line));
+    }
 
     // Keep room for the three round controls even beside the open panel.
     const BUTTONS: f32 = 3. * 40. + 2. * 8.;

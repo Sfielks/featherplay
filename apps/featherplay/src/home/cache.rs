@@ -105,7 +105,7 @@ impl Cache {
                 if s.home.generation == generation
                     && s.library() == Page::Home
                     && s.home.feed.shelves.is_empty()
-                    && !feed.shelves.is_empty()
+                    && (!feed.shelves.is_empty() || s.home.error.is_none())
                     && recent(feed.saved, now())
                     && cache.active()
                     && s.transport.catalog.accepts_write(&source)

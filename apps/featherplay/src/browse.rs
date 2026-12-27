@@ -753,7 +753,7 @@ fn select_filter(s: &mut State, filter: SearchFilter) {
     b.ahead.filter = Some(filter);
     b.shelf.coming.turn(view::search_side(previous, filter));
     if let Some(source) = b.writes(&s.transport.catalog) {
-        if b.error.is_none() && (b.content.top.is_some() || !b.content.groups.is_empty()) {
+        if !b.loading() && b.error.is_none() && !b.content.partial {
             b.search_tabs
                 .push((previous, std::mem::take(&mut b.content)));
         }
@@ -1058,6 +1058,10 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         && s.transport.catalog.accepts_write(&origin);
     let b = &mut s.browse;
     let keep = keep_library && b.writes(&s.transport.catalog).is_some();
+    let retry_list = keep
+        && page == Page::List
+        && (b.error.is_some() || b.content.partial)
+        && b.content.list_id().is_some();
     if reuse {
         b.leave_detail();
     } else {
@@ -1118,9 +1122,19 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
             let origin = source.clone();
             post.send(move |s: &mut State| receive(s, generation, origin, update));
         };
-        let result = match cache {
-            Some(cache) => cache.load(&source, &mut emit).await,
-            None => fetch(&source, request, read, made, &mut emit).await,
+        let result = match (cache, &request) {
+            (Some(cache), _) => cache.load(&source, &mut emit).await,
+            // A retry starts at page one. A second failure on an earlier
+            // page must not shorten the list that's still in use.
+            (None, Request::List(Detail::Playlist(id) | Detail::ArtistList(id, _)))
+                if retry_list && read.is_none() && made.is_none() =>
+            {
+                source
+                    .playlist(id)
+                    .await
+                    .map(|p| emit(Update::Part(PlaylistPart::First(Box::new(p)))))
+            }
+            _ => fetch(&source, request, read, made, &mut emit).await,
         };
         emit(Update::End(result));
     }));

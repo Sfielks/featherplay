@@ -14,7 +14,9 @@ pub(crate) use band::pick_cover;
 #[cfg(feature = "probe")]
 pub(crate) use quiet::preview;
 pub(crate) use quiet::{CONSENT, REFUSED};
-pub(crate) use quiet::{Trouble, act, again, find_music, music, page as quiet_page, sign_in};
+pub(crate) use quiet::{
+    Trouble, act, again, find_music, music, page as quiet_page, sign_in, try_with,
+};
 pub(crate) use rail::{continue_wheel, poll_rail};
 pub(crate) use shelves::{artwork, captions, cover_url};
 pub(crate) use shortcuts::{
@@ -106,6 +108,10 @@ pub(crate) struct Home {
     repeats: bool,
     fetched: Option<Instant>,
     discovery: Vec<HomeShelf>,
+    // A reply with no rows is still an answer when the page is refreshed.
+    discovery_read: bool,
+    moods_read: bool,
+    history_read: bool,
     charts: charts::ChartTab,
     moods: Vec<MoodSection>,
     history: History,
@@ -143,7 +149,17 @@ impl Home {
     }
 
     pub(crate) fn waiting(&self) -> bool {
-        self.loading() && !self.appending && !self.has_content()
+        if !self.loading() || self.appending || self.has_content() {
+            return false;
+        }
+        let known = match self.tab {
+            Tab::Feed => self.cached_at.is_some() || self.fetched.is_some(),
+            Tab::Charts => self.charts.data.is_some(),
+            Tab::History => self.history_read,
+            Tab::Moods => self.moods_read,
+            Tab::Releases | Tab::Mood(_) => self.discovery_read,
+        };
+        !known
     }
 
     fn invalidate(&mut self) {
@@ -210,7 +226,7 @@ impl Home {
                         .filter(|token| self.pages < 10 && Some(token) != self.feed.more.as_ref());
                 } else {
                     self.fetched = Some(Instant::now());
-                    if self.cached_at.is_some() && self.feed.shelves != feed.shelves {
+                    if !self.feed.shelves.is_empty() && self.feed.shelves != feed.shelves {
                         // Keep the cards under the pointer until the next visit.
                         self.feed.more.clone_from(&feed.more);
                         self.pages = 2;
@@ -224,6 +240,7 @@ impl Home {
             Reply::Discovery(mut shelves) => {
                 clean_explore(&mut shelves);
                 self.discovery = shelves;
+                self.discovery_read = true;
                 self.offsets.get_mut().clear();
             }
             Reply::Charts(charts) => {
@@ -233,8 +250,12 @@ impl Home {
             Reply::Moods(mut sections) => {
                 sections.retain(|section| !section.moods.is_empty());
                 self.moods = sections;
+                self.moods_read = true;
             }
-            Reply::History(history) => self.history = history,
+            Reply::History(history) => {
+                self.history = history;
+                self.history_read = true;
+            }
         }
         self.appending = false;
     }
@@ -406,10 +427,15 @@ fn select(s: &mut State, tab: Tab) {
         shortcuts::visit(s);
     }
     let home = &mut s.home;
-    if tab != home.tab {
+    let changed = tab != home.tab;
+    if changed {
         home.invalidate();
         home.offsets.get_mut().clear();
-        home.discovery.clear();
+        // Only a particular mood shares the New releases shelves.
+        if matches!(tab, Tab::Mood(_)) || matches!(home.tab, Tab::Mood(_)) {
+            home.discovery.clear();
+            home.discovery_read = false;
+        }
         home.tab = tab;
     }
     match home.tab {
@@ -417,13 +443,14 @@ fn select(s: &mut State, tab: Tab) {
             if home
                 .fetched
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(30 * 60)) => {}
-        Tab::Moods if !home.moods.is_empty() => {}
+        Tab::Moods if home.moods_read || !home.moods.is_empty() => {}
         Tab::Charts if home.charts.data.is_some() => {}
         Tab::History if !s.signed_in => {
             home.history = History::default();
+            home.history_read = false;
             home.error = Some(ApiError::SignInRequired);
         }
-        _ if !home.discovery.is_empty() => {}
+        Tab::Releases | Tab::Mood(_) if !changed && home.discovery_read => {}
         _ => request(s, false),
     }
 }
@@ -579,6 +606,7 @@ fn request(s: &mut State, append: bool) {
                     } else if page == Page::Home
                         && !append
                         && s.home.cached_at.is_some()
+                        && s.home.has_content()
                         && !error.refused()
                     {
                         return;
@@ -769,6 +797,20 @@ mod tests {
         assert_ne!(home.generation, ticket);
         assert_eq!(home.feed, fresh);
         assert!(home.pending.is_none() && home.cached_at.is_none());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn new_releases_stand_while_their_tab_is_asked_again() {
+        let mut s = crate::probe::start("explore", true).unwrap();
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let releases = s.home.shelves().to_vec();
+        assert!(!releases.is_empty());
+        select(&mut s, Tab::Moods);
+        select(&mut s, Tab::Releases);
+        assert!(s.home.shelves() == releases, "lost the previous releases");
+        assert!(s.home.loading());
+        assert!(!s.home.waiting());
     }
 
     #[cfg(feature = "probe")]
