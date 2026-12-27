@@ -135,6 +135,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    for you to resume in the same account. Once the songs are checked, the new playlist
    appears in the sidebar. The completion message offers **Open** and **Undo**.
 
+If you delete that playlist in featherplay, an unfinished import keeps your choices.
+Open **Playlist deleted** in Library to **Make a new one**, or choose **More** and
+**Remove this import**. Making another playlist from the file skips deleted playlists
+even with **Do the same**.
+
 **Do the same** applies only to playlists still waiting for instructions. If you
 stop the search and create a playlist with the songs found so far, **Continue**
 resumes the search. Choose **Add the rest** to send more matches to that playlist.

@@ -187,6 +187,51 @@ fn a_short_search_has_no_time_estimate() {
     assert_eq!(words::minutes_left(25), "About a minute left");
 }
 
+#[test]
+fn deleting_the_playlist_keeps_the_import_without_a_link() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(mine(Book::default()), folder.path());
+    rt.update(|s, tx| preview(s, "done", tx).unwrap());
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    rt.update(|s, _| s.navigate(Page::Library));
+    rt.settle_all();
+    let (x, y) = rt.find("sidebar-row-0-playlist:PLcopy1").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    press(&mut rt, "sidebar-delete");
+    press(&mut rt, "playlist-delete-confirm");
+    until(&mut rt, |s| s.home.sidebar_playlist("PLcopy1").is_none());
+    let job = &rt.state.imports.jobs[0];
+    let wish = &job.lists[0];
+    let line = words::line(&stand(&rt.state, job, 0), wish);
+    assert_eq!(line, "Playlist deleted");
+    assert!(wish.playlist().is_none());
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(10)))
+    );
+    let saved = Job::load_all(folder.path()).0;
+    assert!(saved[0].lists[0].playlist().is_none());
+    assert_eq!(
+        words::line(&Stand::Done, &saved[0].lists[0]),
+        "Playlist deleted"
+    );
+    press(&mut rt, "library-import-7");
+    assert!(rt.presented("import-create").is_some());
+    assert!(rt.presented("import-open").is_none());
+    assert_eq!(book.lock().unwrap().made.len(), 1);
+    makes(&mut rt);
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    assert_eq!(book.lock().unwrap().made.len(), 2);
+    assert!(!rt.state.imports.wish().unwrap().deleted);
+}
+
 /// Only the search is a pretended one: the file, its import and the playlist are real.
 #[test]
 fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
@@ -796,8 +841,8 @@ fn do_the_same_keeps_an_earlier_instruction_private() {
     rt.update(move |s, tx| {
         preview(s, "many", tx).unwrap();
         let lists = &mut s.imports.jobs[0].lists;
-        lists.truncate(3);
         lists[2].follows = private;
+        lists[3].deleted = true;
     });
     rt.frame(0.1);
     press(&mut rt, "import-create");
@@ -807,6 +852,7 @@ fn do_the_same_keeps_an_earlier_instruction_private() {
     let lists = &rt.state.imports.jobs[0].lists;
     assert_eq!(lists[1].follows, Some((PlaylistPrivacy::Public, false)));
     assert_eq!(lists[2].follows, private);
+    assert!(lists[3].follows.is_none());
 }
 
 #[cfg(windows)]

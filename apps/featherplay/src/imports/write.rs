@@ -245,7 +245,30 @@ impl Making {
 }
 
 fn unassigned(wish: &Wish) -> bool {
-    wish.writing.is_none() && wish.follows.is_none()
+    !wish.deleted && wish.writing.is_none() && wish.follows.is_none()
+}
+
+/// A successful deletion ends this link, including any read still in flight.
+pub(crate) fn deleted(s: &mut State, target: &PlaylistId) {
+    use featherplay_ytm::convert::bare_playlist_id;
+    let matches = |id: &PlaylistId| bare_playlist_id(&id.0) == bare_playlist_id(&target.0);
+    let Some((job, list)) = s.imports.jobs.iter().enumerate().find_map(|(at, job)| {
+        let list = job
+            .lists
+            .iter()
+            .position(|wish| wish.playlist().is_some_and(matches))?;
+        (!foreign(s, job)).then_some((at, list))
+    }) else {
+        return;
+    };
+    let id = s.imports.jobs[job].id;
+    s.imports.writes.take_if(|w| w.is(id, list));
+    s.imports.looked.remove(&(id, list));
+    let wish = &mut s.imports.jobs[job].lists[list];
+    wish.unmade();
+    wish.deleted = true;
+    save_edit(s, id, Unkept::List(list));
+    changed(s);
 }
 
 /// Asks for a name, over the page.

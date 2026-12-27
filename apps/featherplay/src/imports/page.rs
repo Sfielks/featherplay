@@ -804,7 +804,10 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             .pt(18.)
             .children(all)
     };
-    let base = col().w_full();
+    let mut base = col().w_full();
+    if wish.deleted && stand != Stand::Other {
+        base = base.child(text(&s.tr("Playlist deleted"), Type::RowTitle, look.ink).pt(14.));
+    }
     let part = || words::part(seen, counts.all);
     let halt = || act(s, "import-stop", &s.tr("Stop"), false, |s, _| stop(s));
     let goes_on = |name: &str| act(s, "import-go-on", name, true, move |s, _| run(s, id));
@@ -901,7 +904,11 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             } else {
                 String::new()
             };
-            let create = make(&s.tr("Create playlist"), true);
+            let create = if wish.deleted {
+                make(&s.tr("Make a new one"), true)
+            } else {
+                make(&s.tr("Create playlist"), true)
+            };
             let create = if counts.ready + counts.check > 0 {
                 create
             } else {
@@ -1036,6 +1043,7 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
             Stand::Unseen => s.tr("Not checked"),
             Stand::Other => String::new(),
             Stand::Writes(..) | Stand::Checks(_) => s.tr("Adding songs"),
+            Stand::Done if wish.deleted => s.tr("Playlist deleted"),
             Stand::Done if wish.exact() && wish.unasked() => s.tr("From your file"),
             Stand::Done => s.tr("Found"),
             _ if counts.waits == counts.all => s.tr("Waits"),

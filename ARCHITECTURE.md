@@ -404,6 +404,9 @@ Under `apps/featherplay/src/`, start with these modules.
   a song again makes it eligible for **Add the rest**. `Writing::measured`
   keeps the row count separate from those matches. If the read fails,
   `write::look` can repeat it without writing to the account.
+  After a successful local deletion, `imports::deleted` drops any operation
+  for that playlist, clears its ID and delivery states and saves the answers.
+  `Wish::deleted` excludes it from **Do the same** until an explicit new creation.
   An answer that is listened to has a voice of its own (`controller/aside.rs`)
   while the player is paused, so it reaches no history, stats or scrobbler; the bar shows it
   through `controls/bar/aside.rs`. `imports/guide.rs` has the steps for each service and every

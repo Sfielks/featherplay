@@ -208,6 +208,9 @@ pub struct Wish {
     pub songs: Vec<Item>,
     #[serde(default)]
     pub writing: Option<Writing>,
+    /// The playlist was deleted here. Only a new request can replace it.
+    #[serde(default)]
+    pub deleted: bool,
     /// Makes itself once its songs are found, as the one before it was made.
     #[serde(default)]
     pub follows: Option<(PlaylistPrivacy, bool)>,
@@ -351,6 +354,7 @@ impl Wish {
     /// doesn't make itself any more, also when it is taken back.
     pub fn begin(&mut self, name: String, privacy: PlaylistPrivacy) {
         self.name = name;
+        self.deleted = false;
         self.follows = None;
         self.writing = Some(Writing {
             id: None,
@@ -376,6 +380,7 @@ impl Wish {
             name: String::new(),
             songs,
             writing: None,
+            deleted: false,
             follows: None,
         };
         wish.begin(new.name.clone(), new.privacy);
@@ -543,6 +548,7 @@ impl Job {
             name: list.name,
             songs: list.songs.into_iter().map(item).collect(),
             writing: None,
+            deleted: false,
             follows: None,
         });
         Self {

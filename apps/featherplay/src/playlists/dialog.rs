@@ -857,6 +857,7 @@ fn delete(s: &mut State) {
                 let list = HomeItem::Playlist(named(&target.id.0, &target.title));
                 if let HomeItem::Playlist(list) = &list {
                     gone(s, list);
+                    crate::imports::deleted(s, &list.id);
                 }
                 let message = messages::of_card(s, &list, tr!("Playlist deleted"));
                 s.tell(message.gone());

@@ -43,7 +43,7 @@ pub(crate) use listen::{Heard, bar, ends as listened};
 pub(crate) use page::mosaic;
 #[cfg(feature = "probe")]
 pub(crate) use preview::preview;
-pub(crate) use write::{Making, begin as made, writes};
+pub(crate) use write::{Making, begin as made, deleted, writes};
 
 /// Of a search that goes on. What a person did is kept at once.
 const SAVES: Duration = Duration::from_secs(20);

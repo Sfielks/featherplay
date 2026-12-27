@@ -171,6 +171,9 @@ pub(super) fn minutes_left(songs: usize) -> String {
 
 /// Under the name of an import in the library.
 pub(super) fn line(stand: &Stand, wish: &Wish) -> String {
+    if wish.deleted && *stand != Stand::Other {
+        return tr!("Playlist deleted").to_owned();
+    }
     let counts = &wish.counts();
     let seen = (counts.all - counts.waits) as u64;
     let (n, of) = (count(seen), count(counts.all as u64));
