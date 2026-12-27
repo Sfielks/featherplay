@@ -186,7 +186,12 @@ impl Look {
         let mut panel = self.pop();
         if let [Some(far), Some(near)] = &mut panel.shadows {
             let dark = self.light.band.is_some_and(|band| band.dark());
-            far.x = -7.;
+            // On the dark page the shadow spans just eight steps of grey.
+            // A broad blur stretches them into visible stripes.
+            far.x = if dark { -3. } else { -5. };
+            far.y = if dark { 4. } else { 6. };
+            far.blur = if dark { 10. } else { 16. };
+            far.spread = if dark { -1.5 } else { -3. };
             near.x = -1.;
             far.color = far.color.alpha(if dark { 0.40 } else { 0.12 });
             panel.top = panel.top.alpha(if dark { 0.09 } else { 0.06 });

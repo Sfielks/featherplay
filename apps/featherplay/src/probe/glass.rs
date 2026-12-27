@@ -321,3 +321,28 @@ fn only_an_edge_counts_as_sharp() {
     });
     assert!(leak.minus(&button).sharp());
 }
+
+#[test]
+fn the_dark_panel_shadow_has_no_wide_steps() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = super::start("home-returning", true).unwrap();
+    s.settings.queue_open = true;
+    let config = HeadlessStepperConfig::default()
+        .size(1280., 600.)
+        .scale(1.5);
+    let mut rig = Rig::new(s, config).unwrap();
+    rig.rest();
+    let edge = (rig.rt().presented("queue-ground").unwrap().0[0] * 1.5) as u32;
+    let frame = rig.pixels();
+    // The clear gutter beside the banner. Ignore the flat page before the shadow.
+    let row: Vec<_> = (edge - 54..edge)
+        .map(|x| frame.pixel(x, 216).unwrap()[0])
+        .collect();
+    let mut runs = row.chunk_by(|a, b| a == b);
+    let page = runs.next().unwrap()[0];
+    assert!(
+        page.saturating_sub(*row.last().unwrap()) >= 5,
+        "no depth: {row:?}"
+    );
+    assert!(runs.all(|r| r.len() <= 6), "bands: {row:?}");
+}
