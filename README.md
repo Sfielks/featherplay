@@ -6,10 +6,14 @@
   Older pictures stay in that folder for the site, release notes and social preview.
 -->
 
-<h1 align="center"><img src=".github/readme/icon.png" width="44" height="44" align="middle" alt=""> featherplay</h1>
+<p align="center">
+  <img src=".github/readme/icon.png" width="88" height="88" alt="">
+</p>
+
+<h1 align="center">featherplay</h1>
 
 <p align="center">
-  <b>A free, native player for YouTube Music.</b><br>
+  <b>A free, native player for YouTube Music on Windows and Linux.</b><br>
   Listen with synced lyrics. No browser tab, account or Premium subscription needed.
 </p>
 
