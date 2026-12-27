@@ -1,7 +1,6 @@
-//! The main window's place between runs, with no window: where a saved place opens on the
-//! monitors there are now (`opening`), where it is then if it opens maximised (`maximised`),
-//! and the place to save for bounds the window reports (`place_of`). The app reads and sets
-//! the window in `apps/featherplay/src/placement.rs`.
+//! The main window's restored bounds between runs. The app supplies each
+//! monitor's frame and leaves maximisation to Rune in `placement.rs`.
+//! `opening_with_scale` fits the saved place and `place_of` records it.
 //!
 //! A saved place opens at its size, cut to the work area of the monitor it lands on and never
 //! below the window's minimum. Keep the saved position where possible, moving the frame
@@ -29,34 +28,10 @@ pub struct Opening {
     pub size: (f64, f64),
     /// The outer top-left corner, physical pixels; `None` leaves it to the desktop.
     pub position: Option<(i32, i32)>,
-    pub maximised: bool,
 }
 
-/// Where a window that opens maximised is made (Windows), as `maximised` finds it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Maximised {
-    /// The inner (client area) size, logical pixels.
-    pub size: (f64, f64),
-    /// The outer top-left corner, physical pixels.
-    pub position: (i32, i32),
-    /// The outer rectangle restoring it brings back, physical pixels: the opening's.
-    pub normal: ScreenRect,
-}
-
-/// Where `saved` opens on `monitors`, for a window whose least inner size is `min` (logical
-/// pixels) with `frame` round it; `None` for a place whose numbers can't be used, which opens
-/// the window as if nothing was saved.
-pub fn opening(
-    saved: &WindowPlace,
-    monitors: &[Monitor],
-    min: (f64, f64),
-    frame: Frame,
-) -> Option<Opening> {
-    opening_with_scale(saved, monitors, min, |_| frame).map(|(open, _)| open)
-}
-
-/// As `opening`, measuring the frame at each display's scale. Keep the chosen
-/// scale alongside the bounds: measuring the fitted window again at a neighbour's
+/// Fit a saved place, measuring the frame at each display's scale. Keep the chosen
+/// scale alongside the bounds. Measuring the fitted window again at a neighbour's
 /// larger scale can make it appear to belong to that neighbour instead.
 pub fn opening_with_scale(
     saved: &WindowPlace,
@@ -68,11 +43,9 @@ pub fn opening_with_scale(
         return None;
     }
     let wanted = (saved.width.max(min.0), saved.height.max(min.1));
-    let maximised = saved.maximised;
     let mut open = Opening {
         size: wanted,
         position: None,
-        maximised,
     };
     let landed = landing(saved, monitors, wanted, &frame_at);
     let Some(m) = landed.map(|(m, _)| m).or_else(|| primary(monitors)) else {
@@ -134,51 +107,6 @@ fn landing<'a>(
         .filter(|(m, rect)| visible(*rect, m.scale, m.work))
         .max_by_key(|(m, rect)| (saved.monitor == Some(corners(m.rect)), area(*rect, m.work)))?;
     Some((m, at))
-}
-
-/// Where a window that opens as `open` is once maximised (Windows): on the monitor its
-/// restored bounds overlap most, over that monitor's work area with the frame's sizing border
-/// off screen on every side and the title bar inside, as Windows maximises a window. `insets`
-/// gives the frame round the client area at a scale (left, top, right, bottom, physical
-/// pixels: `platform::window::frame_insets`). `None` where no monitor is known.
-pub fn maximised(
-    open: &Opening,
-    monitors: &[Monitor],
-    frame: Frame,
-    insets: impl Fn(f32) -> ScreenRect,
-) -> Option<Maximised> {
-    let at = open.position?;
-    let m = monitor_of(open, monitors, frame)?;
-    let (l, t, r, b) = insets(m.scale);
-    let scale = f64::from(m.scale);
-    let px = |logical: f64| to_px(logical, scale);
-    let normal = (
-        at.0,
-        at.1,
-        at.0 + px(open.size.0) + l + r,
-        at.1 + px(open.size.1) + t + b,
-    );
-    // The sizing border is the frame's left side; the top has the title bar too.
-    let (wl, wt, wr, wb) = m.work;
-    let outer = (wl - l, wt - l, wr + l, wb + l);
-    let inner = |from: i32, to: i32| f64::from(to - from) / scale;
-    Some(Maximised {
-        size: (
-            inner(outer.0 + l, outer.2 - r),
-            inner(outer.1 + t, outer.3 - b),
-        ),
-        position: (outer.0, outer.1),
-        normal,
-    })
-}
-
-/// The monitor a window that opens as `open` overlaps most; `None` where its position is the
-/// desktop's or no monitor is known.
-fn monitor_of<'a>(open: &Opening, monitors: &'a [Monitor], frame: Frame) -> Option<&'a Monitor> {
-    let at = open.position?;
-    monitors
-        .iter()
-        .max_by_key(|m| area(outer(at, open.size, frame, m.scale), m.rect))
 }
 
 /// The place to save for a window whose restored bounds are `size` (inner, physical pixels)
@@ -323,7 +251,6 @@ mod tests {
         let at = |size: (f64, f64), position| Opening {
             size,
             position: Some(position),
-            maximised: false,
         };
         let cases: [(&str, WindowPlace, &[Monitor], Opening); 7] = [
             (
@@ -370,7 +297,11 @@ mod tests {
             ),
         ];
         for (case, place, monitors, want) in cases {
-            assert_eq!(opening(&place, monitors, MIN, FRAME), Some(want), "{case}");
+            assert_eq!(
+                opening_with_scale(&place, monitors, MIN, |_| FRAME).map(|(open, _)| open),
+                Some(want),
+                "{case}"
+            );
         }
     }
 
@@ -381,7 +312,7 @@ mod tests {
             monitor: Some(corners(screen.rect)),
             ..saved(1709.33, 1076.67, [335.33, 288.67], 1.5)
         };
-        let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+        let (open, _) = opening_with_scale(&place, &[screen], MIN, |_| FRAME).unwrap();
         assert_eq!(open.size, (1709.33, 1017.0));
         assert_eq!(open.position, Some((389, 0)));
     }
@@ -394,7 +325,7 @@ mod tests {
                 position,
                 ..saved(800.0, 700.0, [0.0, 0.0], 2.0)
             };
-            let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+            let (open, _) = opening_with_scale(&place, &[screen], MIN, |_| FRAME).unwrap();
             assert_eq!(open.size, MIN);
             assert_eq!(open.position, Some((-992, 0)));
         }
@@ -407,7 +338,13 @@ mod tests {
             monitor: Some(corners(screen.rect)),
             ..saved(1000.0, 700.0, [-400.0, 500.0], 1.0)
         };
-        let at = |p: &WindowPlace| opening(p, &[screen], MIN, FRAME).unwrap().position.unwrap();
+        let at = |p: &WindowPlace| {
+            opening_with_scale(p, &[screen], MIN, |_| FRAME)
+                .unwrap()
+                .0
+                .position
+                .unwrap()
+        };
         assert_eq!(at(&place), (-400, 500));
         place.position = Some([1100.0, 100.0]);
         assert_eq!(at(&place), (904, 100));
@@ -428,61 +365,17 @@ mod tests {
             monitor: Some(corners(screen.rect)),
             ..saved(1000.0, 700.0, [-1100.0, -820.0], 1.0)
         };
-        let open = opening(&place, &[screen], MIN, FRAME).unwrap();
+        let (open, _) = opening_with_scale(&place, &[screen], MIN, |_| FRAME).unwrap();
         assert_eq!(open.position, Some((-1310, -924)));
         assert_eq!(open.size, (1000.0, 700.0));
     }
 
     #[test]
-    fn maximised_it_covers_the_work_area_of_its_monitor() {
-        let main = monitor((0, 0, 3840, 2160), 1.5, true);
-        let left = monitor((-1920, 0, 0, 1080), 1.0, false);
-        // Windows 11's frame at 150 %.
-        let insets = |scale: f32| {
-            if scale == 1.5 {
-                (11, 45, 11, 11)
-            } else {
-                (8, 31, 8, 8)
-            }
-        };
-        let open = |position| Opening {
-            size: (1000.0, 700.0),
-            position: Some(position),
-            maximised: true,
-        };
-        let on_main = Maximised {
-            size: (2560.0, 2078.0 / 1.5),
-            position: (-11, -11),
-            normal: (300, 200, 1822, 1306),
-        };
-        let on_left = Maximised {
-            size: (1920.0, 1009.0),
-            position: (-1928, -8),
-            normal: (-1500, 100, -484, 839),
-        };
-        let monitors = [main, left];
-        assert_eq!(
-            maximised(&open((300, 200)), &monitors, FRAME, insets),
-            Some(on_main)
-        );
-        assert_eq!(
-            maximised(&open((-1500, 100)), &monitors, FRAME, insets),
-            Some(on_left)
-        );
-    }
-
-    #[test]
     fn with_no_monitor_known_only_the_size_counts() {
-        let place = WindowPlace {
-            maximised: true,
-            ..saved(1280.0, 800.0, [4000.0, 60.0], 1.0)
-        };
-        let want = Opening {
-            size: (1280.0, 800.0),
-            position: None,
-            maximised: true,
-        };
-        assert_eq!(opening(&place, &[], MIN, FRAME), Some(want));
+        let place = saved(1280.0, 800.0, [4000.0, 60.0], 1.0);
+        let (open, scale) = opening_with_scale(&place, &[], MIN, |_| FRAME).unwrap();
+        assert_eq!(open.size, (1280.0, 800.0));
+        assert_eq!((open.position, scale), (None, None));
     }
 
     #[test]
@@ -499,14 +392,13 @@ mod tests {
         };
         assert_eq!(scale(&on_left, &both), Some(1.5));
         assert_eq!(scale(&gone, &both), Some(1.0), "centred on the primary");
-        assert_eq!(scale(&on_left, &[]), None);
     }
 
     #[test]
     fn numbers_that_cant_be_used_open_as_if_nothing_was_saved() {
         let place = saved(f64::NAN, 800.0, [0.0, 0.0], 1.0);
         let primary = monitor((0, 0, 1920, 1080), 1.0, true);
-        assert_eq!(opening(&place, &[primary], MIN, FRAME), None);
+        assert_eq!(opening_with_scale(&place, &[primary], MIN, |_| FRAME), None);
     }
 
     #[test]
@@ -515,12 +407,13 @@ mod tests {
         let place = place_of(Some((-2399, 151)), (1201, 1001), 1.5, true, &[left]);
         assert_eq!(place.monitor, Some([-2560, 0, 0, 1440]));
         assert_eq!(place.position, Some([-1599.33, 100.67]));
-        let opened = opening(&place, &[left], MIN, (0.0, 0.0, 0.0, 0.0)).expect("opens");
+        let (opened, _) =
+            opening_with_scale(&place, &[left], MIN, |_| Frame::default()).expect("opens");
         assert_eq!(opened.position, Some((-2399, 151)));
         assert_eq!(
             (to_px(opened.size.0, 1.5), to_px(opened.size.1, 1.5)),
             (1201, 1001)
         );
-        assert!(opened.maximised);
+        assert!(place.maximised);
     }
 }
