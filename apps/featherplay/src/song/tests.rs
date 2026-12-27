@@ -277,7 +277,7 @@ fn a_song_that_came_without_its_album_still_shows_it() {
                 "now-artist",
                 "now-cover",
                 "now-tools",
-                "now-line",
+                "lyrics-menu",
             ];
             all.map(|key| rt.presented(key).map(|e| e.0))
         };
@@ -380,9 +380,6 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
             "now-title",
             "now-artist",
             "now-from",
-            "now-line",
-            "now-none",
-            "now-choose",
             "queue-ground",
             "player-bar",
         ] {

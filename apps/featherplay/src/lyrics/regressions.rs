@@ -275,14 +275,18 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     rt.click("lyrics-menu");
     rt.click("lyrics-choose");
     rt.click("lyrics-none");
-    wait_for(&mut rt, "now-none");
+    crate::probe::wait(&mut rt.state, |s| Ok(none(s))).unwrap();
+    arrive(&mut rt);
+    assert!(rt.find("now-none").is_none());
     assert_eq!(rt.state.lyrics.choice().pick, Some(LyricsPick::None));
     assert!(rt.state.lyrics.lines().is_empty());
-    rt.click("now-choose");
+    rt.click("lyrics-menu");
+    rt.click("lyrics-choose");
     press(&mut rt, Key::Escape);
     assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"));
     assert!(rt.find("lyrics-chooser").is_none());
-    rt.click("now-choose");
+    rt.click("lyrics-menu");
+    rt.click("lyrics-choose");
     rt.click("lyrics-auto");
     wait_lines(&mut rt);
     assert_eq!(rt.state.lyrics.lines(), original);
@@ -320,11 +324,23 @@ fn song_lyrics_stays_put_and_opens_the_words_in_one_press() {
                 rt.set_full_screen(true);
                 arrive(&mut rt);
             }
-            for open in [true, false] {
+            for (open, frames) in [
+                (true, 32),
+                (false, 32),
+                (true, 6),
+                (false, 6),
+                (true, 32),
+                (false, 32),
+            ] {
                 let top = |rt: &Runtime<State>| rt.presented("now-tools").unwrap().0[1];
                 let mut last = top(&rt);
-                rt.click(button);
-                for _ in 0..32 {
+                // Reverse mid-flight without letting the click helper settle it.
+                let [x, y, w, h] = first;
+                let (x, y) = (x + w * 0.5, y + h * 0.5);
+                rt.pointer_move(x, y);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                for _ in 0..frames {
                     rt.frame(1. / 60.);
                     assert_eq!(at(&rt), first);
                     let y = top(&rt);
@@ -335,20 +351,22 @@ fn song_lyrics_stays_put_and_opens_the_words_in_one_press() {
                     last = y;
                 }
                 assert_eq!(on_page(&rt.state), open);
-                assert_eq!(line_key(&rt).is_some(), open);
+                if frames == 32 {
+                    assert_eq!(line_key(&rt).is_some(), open);
+                }
                 assert_eq!(immersive(&rt.state), full);
             }
         }
         rt.update(|s, _| install(s, Arc::new(Sheet::default()), true));
         arrive(&mut rt);
-        assert!(rt.find("now-none").is_some());
+        assert!(rt.find("now-none").is_none());
         rt.click(button);
         assert_eq!(rt.state.page, Page::NowPlaying);
     }
 }
 
 #[test]
-fn side_lyrics_take_the_preview_line_only_and_can_open_large() {
+fn side_lyrics_leave_the_cover_alone_and_can_open_large() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-now-playing", true).unwrap();
     let mut rt = with_lines(s, (1568., 980.));
@@ -358,12 +376,12 @@ fn side_lyrics_take_the_preview_line_only_and_can_open_large() {
         ["now-title", "now-cover", "now-tools"].map(|key| rt.presented(key).unwrap().0)
     };
     let before = around(&rt);
-    assert!(rt.find("now-line").is_some());
+    assert!(rt.find("now-line").is_none());
     for tab in ["queue-tab-lyrics", "queue-tab-up-next", "queue-tab-lyrics"] {
         rt.click(tab);
         rt.frame(0.);
         assert_eq!(on_side(&rt.state), tab == "queue-tab-lyrics");
-        assert_eq!(rt.find("now-line").is_some(), !on_side(&rt.state));
+        assert!(rt.find("now-line").is_none());
         let label = if on_side(&rt.state) {
             "Show large lyrics"
         } else {
@@ -384,7 +402,7 @@ fn side_lyrics_take_the_preview_line_only_and_can_open_large() {
     assert!(on_page(&rt.state) && !rt.state.queue_visible());
     rt.click("bar-lyrics");
     arrive(&mut rt);
-    assert!(rt.find("now-line").is_some() && !on_side(&rt.state));
+    assert!(rt.find("now-line").is_none() && !on_side(&rt.state));
 }
 
 #[test]
@@ -823,7 +841,16 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
         small[2] < half[2] && half[2] < large[2],
         "{small:?} {half:?} {large:?}"
     );
-    assert!(rt.find("now-none").is_some() && rt.find("now-line").is_none());
+    let explains = |rt: &Runtime<State>, why: &str| {
+        assert!(rt.find("now-none").is_none() && rt.find("now-line").is_none());
+        assert!(
+            rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+                node.author_id() == Some("song-lyrics") && node.description() == Some(why)
+            }),
+            "{why}"
+        );
+    };
+    explains(&rt, "No lyrics for this song");
     // There is nothing to show, and the microphone says so.
     rt.click("bar-lyrics");
     arrive(&mut rt);
@@ -831,6 +858,7 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
 
     rt.update(|s, _| install(s, Arc::new(Sheet::failed()), true));
     rt.frame(0.);
+    explains(&rt, "Couldn't load lyrics");
     rt.click("bar-lyrics");
     wait_lines(&mut rt);
     arrive(&mut rt);
@@ -861,8 +889,8 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     let left = left.iter().filter_map(|e| e.key.as_deref());
     let left: Vec<_> = left.filter(|k| k.starts_with("lyrics-page")).collect();
     assert!(left.is_empty(), "words over the cover: {left:?}");
-    // The line that is sung brings the words back.
-    rt.click("now-line");
+    // The switch brings the words back.
+    rt.click("song-lyrics");
     arrive(&mut rt);
     assert_eq!(rt.state.page, Page::Lyrics);
 
@@ -1054,9 +1082,7 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
             for key in [
                 "now-title",
                 "now-artist",
-                "now-line",
-                "now-none",
-                "now-choose",
+                "now-from",
                 "now-tools",
                 "lyrics-timing",
             ] {
@@ -1067,9 +1093,17 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
                 assert!(inside, "{key}, {name}: {:?}, the bar at {foot}", at(key));
             }
             assert!(at("now-title").is_some(), "{name}");
-            assert_eq!(at("now-choose").is_some(), look == 2, "{name}");
+            assert!(
+                at("now-line").is_none() && at("now-none").is_none(),
+                "{name}"
+            );
             let Some([x, y, wide, tall]) = at("lyrics-timing") else {
                 assert!(look == 2, "no strip, {name}");
+                rt.click("lyrics-menu");
+                arrive(&mut rt);
+                assert!(rt.find("lyrics-choose").is_some(), "{name}");
+                press(&mut rt, Key::Escape);
+                arrive(&mut rt);
                 continue;
             };
             // One row, or two with as much in each.
@@ -1185,7 +1219,7 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     let mut rt = with_lines(s, (1100., 760.));
     let asks = |rt: &Runtime<State>| lookup::wanted(&rt.state).is_some();
     assert!(asks(&rt));
-    // The cover shows the line that is sung, and nothing under it.
+    // Cover needs the lookup result, but never a translation of its own.
     rt.click("bar-lyrics");
     arrive(&mut rt);
     assert!(rt.state.lyrics.request.is_some() && !asks(&rt));
@@ -1647,10 +1681,9 @@ fn crossed(rt: &Runtime<State>) -> Option<String> {
         .filter_map(|e| Some((e.key.as_deref()?, e.rect)))
         .filter(|(key, _)| key.starts_with("lyrics-page-") && key.matches('-').count() == 2)
         .collect();
-    let rows = all.iter().filter(|e| {
-        let quiet = e.text.as_deref().is_some_and(|t| t.starts_with("quiet"));
-        quiet && !e.path.contains("now-line")
-    });
+    let rows = all
+        .iter()
+        .filter(|e| e.text.as_deref().is_some_and(|t| t.starts_with("quiet")));
     for row in rows {
         let page = pages.iter().find(|p| row.path.contains(p.0));
         let page = page.expect("a row on no page").1;
@@ -1780,19 +1813,24 @@ fn try_again_keeps_the_focus_until_the_answer() {
     arrive(&mut rt);
     assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"), "with lines");
 
-    // Under the cover it goes, and has the focus again when it comes back.
+    // With no words left, retry from More. Focus returns to the opener
+    // and stays there even if the lookup fails again.
     rt.update(|s, _| s.lyrics.sheet = None);
     fails(&mut rt, "");
-    assert!(rt.find("now-offer").is_some());
-    rt.update(|_, tx| tx.focus("lyrics-retry", true));
+    rt.click("lyrics-menu");
+    rt.update(|_, tx| tx.focus("lyrics-menu-retry", true));
     arrive(&mut rt);
-    assert_eq!(rt.presented_focus_key(), key);
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu-retry"));
     press(&mut rt, Key::Enter);
     wait_lines(&mut rt);
     arrive(&mut rt);
-    assert_ne!(rt.presented_focus_key(), key);
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"));
     fails(&mut rt, "");
-    assert_eq!(rt.presented_focus_key(), key, "after it failed");
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("lyrics-menu"),
+        "after it failed"
+    );
 }
 
 /// The words alone in full screen, in a song of one minute.
@@ -1839,7 +1877,7 @@ fn names_at(rt: &mut Runtime<State>, at: u64) -> String {
 }
 
 #[test]
-fn the_cover_keeps_the_last_line_without_announcing_it_as_sung() {
+fn the_cover_shows_no_lyrics_during_or_after_the_last_line() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-now-playing", true).unwrap();
     s.settings.nowplaying_side_open = false;
@@ -1849,15 +1887,17 @@ fn the_cover_keeps_the_last_line_without_announcing_it_as_sung() {
         &[(1, "First"), (10, "Last")],
     ] {
         show_lines(&mut rt, lines);
-        rt.update(|s, _| s.position_ms = 25_000);
-        arrive(&mut rt);
-        assert!(super::sung(&rt.state).is_none());
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| e.key.as_deref() == Some("now-line")
-                    && e.accessible_name.as_deref() == Some("Last"))
-        );
+        for (ms, line) in [(10_500, Some("Last")), (25_000, None)] {
+            rt.update(|s, _| s.position_ms = ms);
+            arrive(&mut rt);
+            assert_eq!(super::sung(&rt.state).as_deref(), line);
+            assert!(rt.find("now-line").is_none());
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("Last"))
+            );
+        }
     }
 }
 
@@ -1912,7 +1952,7 @@ fn the_full_screen_tip_stays_below_the_lyrics_tools() {
     motion::long_lines(&mut rt.state);
     rt.update(|s, _| s.position_ms = 19_200);
     arrive(&mut rt);
-    assert!(rt.find("now-line").is_some());
+    assert!(rt.find("now-line").is_none());
     let key = "lyrics-immersive";
     let (x, y) = rt.find(key).unwrap();
     rt.pointer_move(x, y);

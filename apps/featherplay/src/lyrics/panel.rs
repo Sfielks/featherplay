@@ -97,7 +97,7 @@ pub(crate) fn toggle(s: &mut State) {
         return;
     }
     match status(s) {
-        // Its page says that there are none.
+        // The switch says that there are none.
         Match::Missing if s.page.is_stage() => {}
         Match::Looking if s.page == Page::Lyrics => s.navigate(Page::NowPlaying),
         state => {
@@ -151,7 +151,8 @@ pub(crate) fn sung(s: &State) -> Option<String> {
             let line = &l.lines().get(l.active(s.position_ms)?)?.text;
             (!line.is_empty()).then(|| line.to_string())
         }
-        Match::Looking | Match::Failed => None,
+        Match::Failed => Some(s.tr(failure(s))),
+        Match::Looking => None,
     }
 }
 

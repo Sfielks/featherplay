@@ -63,7 +63,10 @@ pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
         .is_some_and(|sheet| !sheet.lines.is_empty() || !sheet.plain.is_empty());
     let full = s.settings.lyrics && (!stand.small || super::immersive(s));
     let roman = l.non_latin && !stand.cover;
-    let languages = words && s.settings.lyrics && !stand.taken;
+    // On Cover, Translate sets the preference for when the words open.
+    // Waiting for the lookup would move Full screen and More under the pointer.
+    let languages =
+        (words || stand.cover && s.current().is_some()) && s.settings.lyrics && !stand.taken;
     // Keep the language pair together. More and full screen keep their places.
     let needed = 2 + usize::from(roman) + usize::from(full);
     let overflow = languages && stand.slots.is_some_and(|slots| slots < needed);
@@ -433,16 +436,24 @@ fn panel(s: &State, above: bool, languages: Option<bool>) -> El {
                 },
             ));
         }
+        if super::status(s) == super::Match::Failed {
+            rows.push(item("lyrics-menu-retry", "Try again", "", |s, tx| {
+                close(s);
+                super::reload(s);
+                tx.focus(TRIGGER, tx.focus_visible());
+            }));
+        }
         if settings.lyrics_lrclib && sheet.is_some() {
-            rows.push(item(
-                "lyrics-choose",
-                "Choose other lyrics…",
-                "",
-                |s, tx| {
-                    close(s);
-                    options::open(s, tx);
-                },
-            ));
+            let label = if super::none(s) {
+                /* tr */
+                "Choose lyrics"
+            } else {
+                "Choose other lyrics…"
+            };
+            rows.push(item("lyrics-choose", label, "", |s, tx| {
+                close(s);
+                options::open(s, tx);
+            }));
         }
         if sheet.is_some_and(|sheet| !sheet.plain.is_empty() || !l.lines().is_empty()) {
             rows.push(item(

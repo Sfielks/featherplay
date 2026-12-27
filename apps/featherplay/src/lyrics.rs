@@ -35,6 +35,7 @@ mod panel;
 pub(crate) use menu::open_song_menu;
 pub(crate) use menu::{Stand, chooser, line_menu, timing, to_clipboard, tools};
 pub(crate) use mount::{page_opacity, page_place, page_view, poll_page};
+#[cfg(all(test, feature = "probe"))]
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
     Match, covered, destination, entering, failure, microphone, none, peek, poll_panel, searched,
@@ -384,13 +385,6 @@ impl Lyrics {
         (active, anchor)
     }
 
-    /// Under the cover the line rests unlit only at the end, not in a break.
-    pub(crate) fn under_cover(&self, ms: u64) -> Option<(&str, bool)> {
-        let (active, anchor) = self.following(ms);
-        let text = &self.lines()[anchor?].text;
-        (active.is_some() || self.next_sung(ms).is_none()).then_some((text, active.is_some()))
-    }
-
     /// Word times can finish before a closing stamp. With neither, use
     /// the song page's estimate for the last verse.
     fn ending(&self, line: usize) -> Option<u64> {
@@ -586,7 +580,7 @@ pub(crate) fn effects(s: &State) -> bool {
 
 // The desktop strip can also be visible without any of the player's pages.
 fn lines_visible(s: &State) -> bool {
-    // The cover shows the line that is sung.
+    // The song's Lyrics switch and menu need the lookup result even on Cover.
     (!s.hidden && s.page.is_stage())
         || crate::queue::side_lyrics(s)
         || crate::mini::expanded(s)
@@ -613,8 +607,8 @@ pub(crate) fn toggle_label(s: &State) -> String {
     })
 }
 
-/// The desktop strip can show additions only with timed lines. The cover
-/// and the microphone's tip show only the line itself.
+/// The desktop strip can show additions only with timed lines. The
+/// microphone's tip shows only the line itself.
 fn added_visible(s: &State) -> bool {
     on_page(s)
         || on_side(s)
@@ -1022,8 +1016,7 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     assert_eq!(rt.state.lyrics.generation, generation);
     rt.click("queue-tab-up-next");
     assert!(!crate::queue::side_lyrics(&rt.state));
-    // The cover shows the line that is sung, so only without the song's page
-    // is there no use for them.
+    // The song's page still needs the result for its switch and menu.
     rt.click("song-back");
     for _ in 0..32 {
         if !rt.state.scene.holds_lyrics() {

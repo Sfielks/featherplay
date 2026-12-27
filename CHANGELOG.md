@@ -73,6 +73,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - Point at the song in the player bar to see where to click. The highlight
   follows the cover and names, even with **Now playing** open.
+- Hiding **Lyrics** now hides the line under the song title too. If no lyrics
+  turn up, open **More** on the song's page to choose a match or try again.
 - **Pause** and **Play** on the page you started from now control the current song.
   Its row shows whether it's loading, playing, paused or unable to play.
 - **Repeat this song** stays on the current song. If it keeps cutting out at the

@@ -23,7 +23,7 @@ pub(crate) mod ground;
 pub(crate) mod measure;
 
 use ground::{Ground, Light, Spread, Turn};
-use measure::{ABOVE, BUTTONS, Look, Measures, NOTE, Room};
+use measure::{ABOVE, BUTTONS, Look, Measures, Room};
 
 /// What the ground was made from.
 #[derive(Clone, PartialEq)]
@@ -55,9 +55,8 @@ pub(crate) struct Song {
     full: Cell<bool>,
     resized: Cell<bool>,
     graphics: Cell<bool>,
-    /// The row of buttons under the title, and what is offered before it.
+    /// The row of buttons under the title.
     tools: motion::Long,
-    offer: motion::Long,
 }
 
 /// The light behind the letters on a light page.
@@ -262,12 +261,6 @@ fn measure(s: &State, window: [f32; 2], look: Look, card: bool) -> Measures {
         letters: s.settings.lyrics_size,
         full: lyrics::immersive(s),
         card,
-        none: s.settings.lyrics
-            && s.current().is_some()
-            && matches!(
-                lyrics::status(s),
-                lyrics::Match::Missing | lyrics::Match::Failed
-            ),
     })
 }
 
@@ -689,109 +682,7 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
         let line = row().key("now-from").mt(1.).h(style.1).max_w(wide);
         block = block.child(line.children(album));
     }
-    if !has_words(s) && !m.small {
-        block = block.children(sung(s, inks, m));
-    }
     block.children(crate::rooms::sit_out_line(s, cx, &s.theme))
-}
-
-/// Whether the cover shows the line that is sung.
-pub(crate) fn shows_line(s: &State) -> bool {
-    s.page.is_stage() && s.settings.lyrics && !lyrics::showing(s) && !lyrics::on_side(s)
-}
-
-/// Whether the words have a place on the page. It keeps them as it closes.
-fn has_words(s: &State) -> bool {
-    s.scene.words().open()
-}
-
-/// What can be done where there are no words, and what is said there.
-fn offer(s: &State) -> Option<(&'static str, Option<(String, El)>)> {
-    let pill = |key: &str, name: &'static str| {
-        let name = s.tr(name);
-        let pill = button::pill(&s.look, Say::new(key, &name), false, None);
-        (name, pill)
-    };
-    match lyrics::status(s) {
-        lyrics::Match::Missing => {
-            let choose = s.settings.lyrics_lrclib.then(|| {
-                let (name, pill) = pill("now-choose", /* tr */ "Choose lyrics");
-                (name, pill.on_press(lyrics::choose))
-            });
-            Some(("No lyrics for this song", choose))
-        }
-        lyrics::Match::Failed => {
-            let (name, again) = pill("lyrics-retry", "Try again");
-            let again = again.on_press(|s: &mut State, tx: &mut Tx| {
-                lyrics::reload(s);
-                // It goes meanwhile. The focus is here again if it comes back.
-                tx.focus_when_shown("lyrics-retry", tx.focus_visible());
-            });
-            let again = (name, again);
-            Some((lyrics::failure(s), Some(again)))
-        }
-        _ => None,
-    }
-}
-
-/// Under the cover alone: the line that is sung, or that there are no words.
-/// Above the buttons it keeps its room, so that they stand still.
-fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
-    if !s.settings.lyrics {
-        return m.below.then(|| el().h(NOTE));
-    }
-    let wide = m.title[2];
-    let comes = |el: El| motion::answers(el, s.wheel.reduced.get());
-    let room = |above: f32| {
-        let room = col().w(wide).items_start().pt(above);
-        if m.below { room.h(NOTE) } else { room }
-    };
-    if let Some((name, button)) = offer(s) {
-        let name = s.tr(name);
-        let told = text(&*name)
-            .key("now-none")
-            .font(ui::font(14., 600.).lh(20.))
-            .color(inks.name)
-            .truncate();
-        let told = match lyrics::status(s) {
-            lyrics::Match::Missing => told.help(&*s.tr(lyrics::searched(s))),
-            _ => told,
-        };
-        let told = comes(told);
-        return Some(match button.filter(|_| !m.below) {
-            Some((_, button)) if m.low => {
-                let line = row().h(32.).mt(6.).max_w(wide).gap(10.).center_y();
-                line.child(told).child(comes(button.h(28.)))
-            }
-            Some((_, button)) => room(18.).child(told).child(comes(button.mt(12.))),
-            None => room(18.).child(told),
-        });
-    }
-    // Keep the line's seat while the panel sings it. The notice and its
-    // recovery action above still belong to the song when no words were found.
-    if s.scene.words().moving() {
-        return m.below.then(|| el().h(NOTE));
-    }
-    let line = s
-        .lyrics
-        .under_cover(s.position_ms)
-        .filter(|_| shows_line(s) && lyrics::status(s) == lyrics::Match::Found);
-    let line = line.map(|(line, lit)| {
-        let target = parts::target(&s.look, Say::new("now-line", line), false)
-            .h(24.)
-            .max_w(wide)
-            .min_w(0.)
-            .radius(4.)
-            .child(
-                text(line)
-                    .font(ui::font(15., 600.).lh(24.))
-                    .color(if lit { inks.name } else { inks.quiet })
-                    .truncate(),
-            )
-            .on_press(lyrics::toggle);
-        comes(target)
-    });
-    Some(room(if m.low { 4. } else { 14. }).children(line))
 }
 
 /// A name that is too long, up to where it ends. What stands behind it then
@@ -881,7 +772,7 @@ fn line_of(s: &State, f: &Frame, row: El, header: Option<f32>) -> (El, f32) {
         under,
         small: !under && f.size.0 < 800.,
         slots: header.map(|space| (space / BUTTONS) as usize),
-        cover: !has_words(s),
+        cover: !s.scene.words().open(),
         taken: f.card().open() && wanted(s) && under_next(s) == Some(Words::Hidden),
     };
     let [words, page] = lyrics::tools(s, stand, tool_inks(s));
@@ -904,8 +795,7 @@ fn line_of(s: &State, f: &Frame, row: El, header: Option<f32>) -> (El, f32) {
     )
 }
 
-/// The buttons under the title, as one capsule. What is offered where there
-/// are no words stands before it.
+/// The buttons under the title, as one capsule.
 fn tools(s: &State, f: &Frame) -> El {
     let t = &s.theme;
     let tone = match t.dark {
@@ -913,38 +803,11 @@ fn tools(s: &State, f: &Frame) -> El {
         true => Color::WHITE.alpha(0.07),
         false => Color::WHITE.alpha(0.42),
     };
-    let still = still_tools(s);
     let mut capsule = row().radius(BUTTONS * 0.5).fill(tone);
     if let Some(edge) = s.look.edge {
         capsule = capsule.border(1., edge);
     }
-    let capsule = line_of(s, f, capsule, None).0;
-    let offer = (s.settings.lyrics && !has_words(s)).then(|| offer(s)?.1);
-    let mut long = 0.;
-    let offer = offer.flatten().map(|(name, button)| {
-        let style = tokens::Type::Button.style();
-        let word = controls::measured(&name, style.size, style.weight);
-        let wide = (word.ceil() + 28.).max(124.);
-        long = wide + 8.;
-        let button = button.h(BUTTONS).radius(BUTTONS * 0.5).w(wide);
-        motion::seat(button.justify_center(), true, still)
-    });
-    // The capsule makes room for it, and stands still for whoever aims at it.
-    let offer = row()
-        .key("now-offer")
-        .h(BUTTONS)
-        .mount_whole()
-        .children(offer);
-    let offer = motion::spans(offer, &s.song.offer, long, None, still);
-    let row = row().mt(ABOVE).child(offer).child(capsule);
-    if f.lyrics().moving() && s.current().is_some() {
-        // The title is laid out at the destination. Give back the preview's
-        // height at the same pace as the cover, including on a reversal.
-        let end = f.end().words;
-        row.live_offset(&f.follow(move |at| [0., NOTE * (end - at.words)]))
-    } else {
-        row
-    }
+    line_of(s, f, capsule, None).0.mt(ABOVE)
 }
 
 /// The cover and even the row of tools travel when the words open. Keep the
@@ -989,9 +852,20 @@ fn lyrics_button(s: &State, small: bool, available: f32) -> (El, f32) {
         )
     };
     let base = if say.live() {
-        base.help(&*lyrics::toggle_label(s))
+        let base = base
+            .help(&*lyrics::toggle_label(s))
             .help_keys(["Ctrl", "L"])
-            .on_press(lyrics::toggle)
+            .on_press(lyrics::toggle);
+        if lyrics::status(s) == lyrics::Match::Failed {
+            let why = s.tr(lyrics::failure(s));
+            base.help(&*why)
+                .help_row(&*s.tr("Try again"))
+                .description(&*why)
+        } else {
+            base
+        }
+    } else if lyrics::none(s) {
+        base.help_row(&*s.tr(lyrics::searched(s)))
     } else {
         base
     };

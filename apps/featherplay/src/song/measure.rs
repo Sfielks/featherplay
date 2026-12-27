@@ -24,8 +24,6 @@ pub(crate) struct Room {
     pub full: bool,
     /// Up next is out as a card.
     pub card: bool,
-    /// It is said under the title that there are no words.
-    pub none: bool,
 }
 
 /// The window's own row at the top, with the way back and the tools.
@@ -37,14 +35,6 @@ const SIDE: f32 = 40.;
 /// The buttons under the title, with the gap above them.
 pub(crate) const BUTTONS: f32 = 44.;
 pub(crate) const ABOVE: f32 = 14.;
-/// Under the cover alone, between its title and the buttons: the line that is
-/// sung, or that there are no words.
-pub(crate) const NOTE: f32 = 38.;
-/// The most that stands under the title of a small cover: a second row of its
-/// name, that there are no words, and what can be done about it.
-const REST: f32 = 102.;
-/// A cover alone that would be smaller than this is left out.
-const LEAST: f32 = 96.;
 /// Where the words begin and end where no cover stands beside them.
 const CLEAR: [f32; 2] = [52., 92.];
 
@@ -101,7 +91,6 @@ impl Measures {
             letters,
             full,
             card,
-            none,
         } = room;
         let class = Class::of(w);
         let small = class == Class::Narrow;
@@ -196,53 +185,30 @@ impl Measures {
             words = [20., 128., w - 40., word];
             hold = 0.33;
         }
-        let mut out = false;
         // What the card leaves free.
         let across = if card { card_x } else { w };
         match look {
             Look::Both => {}
             Look::Cover => {
                 let most = if small { w - 96. } else { 440. + 80. * grow };
-                let below = if low { 34. } else { NOTE + 114. };
+                // The buttons are in the header in a narrow or low window.
+                // Allow a second line for a long name without moving the cover.
+                let tools = if small || low { 0. } else { ABOVE + BUTTONS };
+                let group = info + tools;
                 cover = most
                     .min(across - 64.)
-                    .min(free - info - below)
-                    .max(110.)
+                    .min(free - group - second - EDGE - 4.)
+                    .max(96.)
                     .round();
-                if small {
-                    // In the lowest window it gives its height to what stands
-                    // under the title.
-                    let under = if none { REST + EDGE } else { NOTE + 26. };
-                    let left = h - foot - TOP - 4. - info - under;
-                    cover = cover.min(left.max(LEAST));
-                    out = none && left < LEAST;
-                }
                 x = ((across - cover) / 2.).round();
-                y = if small {
-                    let most = h - foot - EDGE - cover - info - REST;
-                    let middle = TOP + (free - cover - info - 32.) / 2.;
-                    middle.min(most).max(TOP + 4.)
-                } else if low {
-                    TOP + ((free - cover - info - 32.) / 2.).max(4.)
-                } else {
-                    ((h - foot - cover - info - NOTE - BUTTONS - EDGE) / 2.).max(TOP + 4.)
-                }
-                .round();
-                let wide = if small {
-                    w - x - 20.
-                } else if low && none {
-                    // The notice and its action share a row under a small cover.
-                    (across - x - pad).min(380.)
-                } else {
-                    cover.max(200.)
-                };
+                let top = if small || low { TOP } else { 0. };
+                let left = h - foot - cover - group;
+                y = ((top + left) / 2.)
+                    .min(left - second - EDGE)
+                    .max(TOP + 4.)
+                    .round();
+                let wide = if small { w - x - 20. } else { cover.max(200.) };
                 title = [x, y + cover + 20., wide];
-                if out {
-                    // The title and what is said take the middle.
-                    let top = TOP + ((free - info - REST + 20.) / 2.).max(4.);
-                    title = [20., top.round(), w - 40.];
-                    (x, y, cover) = (title[0], title[1] - 20., 0.);
-                }
             }
             Look::Alone => {
                 let least = if small { 30. } else { 34. };
@@ -254,7 +220,7 @@ impl Measures {
             }
         }
         // The title as it is drawn, up to where the buttons begin.
-        let text = info - 20. + if look == Look::Cover { NOTE } else { 0. };
+        let text = info - 20.;
         let below = look != Look::Alone
             && !small
             && !low

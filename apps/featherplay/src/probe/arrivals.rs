@@ -14,11 +14,11 @@ enum Sees {
     Ink(&'static str),
     /// It is between the two places.
     Way(&'static str),
-    /// It is between the two widths.
-    Long(&'static str),
+    /// It stays where it was throughout.
+    Still(&'static str),
 }
 
-use Sees::{Ink, Long, Way};
+use Sees::{Ink, Still, Way};
 
 type News = fn(&mut State);
 
@@ -55,14 +55,14 @@ const CASES: &[(&str, &str, News, News, &[Sees])] = &[
         "still-now-playing",
         |s| lyrics::preview_words(s, "looking"),
         |s| lyrics::preview_words(s, "failed"),
-        &[Ink("now-none"), Way("now-tools")],
+        &[Still("now-cover"), Still("now-tools"), Still("lyrics-menu")],
     ),
     (
         "the next song has no lyrics yet",
         "still-now-playing",
         NONE,
         |s| lyrics::preview_words(s, "looking"),
-        &[Long("now-tools")],
+        &[Still("now-tools"), Still("lyrics-menu")],
     ),
     (
         "Up next ends",
@@ -146,7 +146,7 @@ fn comes(case: usize) {
         rest(&mut rt);
         let all = |rt: &Runtime<State>| -> Vec<_> {
             let key = |see: &Sees| match *see {
-                Ink(key) | Way(key) | Long(key) => look(rt, key),
+                Ink(key) | Way(key) | Still(key) => look(rt, key),
             };
             sees.iter().map(key).collect()
         };
@@ -177,7 +177,11 @@ fn comes(case: usize) {
             let far = match see {
                 Ink(_) => [ink, full - ink],
                 Way(_) => on(|r| r[0] + r[1]),
-                Long(_) => on(|r| r[2]),
+                Still(key) => {
+                    assert_eq!(rect, was[i].unwrap().0, "{name}: {key}");
+                    assert_eq!(rect, last, "{name}: {key}");
+                    continue;
+                }
             };
             if reduced {
                 assert!(far[1].abs() < 0.01, "{name}: {i} still moves, {far:?}");

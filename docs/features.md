@@ -231,7 +231,8 @@ rest** again to continue with that visibility.
   with what you added to the queue. Until you turn it off, a radio adds no more songs and
   Autoplay waits. **Repeat this song** stays on the one that plays.
 - For lyrics, press **Lyrics** beside the arrow at the top of the song's page, or `Ctrl+L`.
-  Press it again to hide them. **More** (⋯) has pictures of the page's views, such as
+  Press it again to hide all the lines on the page. Point at **Lyrics** to see
+  why there are none. **More** (⋯) has pictures of the page's views, such as
   **Cover and words**. With the focus on a picture, `Left` and `Right` switch views. `Up` and `Down` return
   to the other menu items.
   Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
@@ -271,9 +272,11 @@ rest** again to continue with that visibility.
   Copying and setting times keep the original lines, including uncertain replies.
 - If LRCLIB is down, featherplay shows the song's own lyrics when available. If YouTube
   Music returns plain lyrics or says it has none, keeping the lyrics view open lets
-  featherplay try LRCLIB once more after a minute. If both services fail, use **Try again**.
+  featherplay try LRCLIB once more after a minute. If both services fail, use
+  **More > Try again** on the song's page.
   It looks everywhere at once, and the words you have stay until better ones come.
 - In **More**, change **Text size** or use **Choose other lyrics…** to search LRCLIB.
+  If no lyrics were found, the same search is called **Choose lyrics**.
   To change the text size with the keyboard, hold `Ctrl` and press the plus or minus
   key without Shift. Use `Ctrl+0` to reset. Under **Timing**, **Sooner** and **Later**
   shift the lines by half a second. featherplay saves the timing and lyrics for the song.

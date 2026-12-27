@@ -62,7 +62,6 @@ impl Preview {
             letters: self.letters,
             full: self.full,
             card: false,
-            none: false,
         };
         Measures::new(room)
     }

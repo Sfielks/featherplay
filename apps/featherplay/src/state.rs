@@ -1447,13 +1447,14 @@ impl State {
             // The seek line and active syllable animate independently.
             // Wake for an actual lyric boundary or the bar's next second. The
             // mini player and the desktop lyrics run on by their own clocks.
-            // The song's page moves its own words. A view is only built for
-            // the line under the cover and for the panel's lines, whose words
-            // step without movement.
+            // The song's page moves its own words. Only the side panel
+            // needs a new view at a line boundary, or at each word when
+            // motion is reduced.
             let side = lyrics::on_side(self);
-            let main = side || !hidden && crate::song::shows_line(self);
-            let words = side && self.wheel.reduced.get();
-            let next_cue = |ms| main.then(|| self.lyrics.next_change(ms, words)).flatten();
+            let next_cue = |ms| {
+                side.then(|| self.lyrics.next_change(ms, self.wheel.reduced.get()))
+                    .flatten()
+            };
             let mut cue = next_cue(self.position_ms);
             let crossed = cue.is_some_and(|at| next >= at) || next < self.position_ms;
             if crossed {
@@ -1487,7 +1488,7 @@ impl State {
             let second = self.position_ms / 1_000 != next / 1_000;
             let told = tx.focused() == Some("seek") || tx.assistive_technology();
             dirty |=
-                (second && told) || (crossed && (main || (cfg!(feature = "probe") && secondary)));
+                (second && told) || (crossed && (side || (cfg!(feature = "probe") && secondary)));
             self.position_ms = next;
         } else {
             tx.cancel_wake(CLOCK);
