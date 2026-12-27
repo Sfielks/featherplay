@@ -118,9 +118,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 2. Choose a CSV, TXT, JSON or M3U file (up to 10 MB), or drop it on the window.
    featherplay searches for the songs one at a time without using your account. You can
    keep listening. If the connection drops, the search resumes when you're back online.
-   For streams, include song titles in M3U descriptions or use a table with column
-   headings. In a table without headings,
-   only what stands before a network address is read.
+   For streams, include the title in each M3U `#EXTINF` line or use a table with column
+   headings. In a table without headings, only what stands before a network address
+   is read.
 3. Review **To check** and **Not found**. Click a cover to listen first, then **Choose**
    a match, press `1` to `5`, try your own search or leave the song out. Previews don't
    count towards History, Stats or scrobbles.
@@ -129,9 +129,13 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the songs are checked, the new playlist
    appears in the sidebar. The completion message offers **Open** and **Undo**.
-   If creation gets no reply, check your library first. **Check and add** continues only
-   when the new playlist, its visibility and its first songs can be confirmed. Otherwise
-   **Make a new one** lets you start over with the same choices.
+
+If there’s no reply when you create a playlist, check Library. The playlist may be
+there already. You can choose **Remove this import** or **Make a new one**.
+
+If the reply is lost while adding songs, **Add the rest** checks the playlist first.
+If someone changed who can see it, featherplay tells you and waits. Choose **Add the
+rest** again to continue with that visibility.
 
 ## Up next
 

@@ -35,7 +35,8 @@ Notable changes to featherplay, newest first. The format follows
 
 - [Import playlists](docs/features.md#import-a-playlist) from a CSV, TXT, JSON or M3U file.
   Drop it on the window, listen to possible matches and choose which ones to keep.
-  Unfinished imports wait in Library, even after a restart.
+  Unfinished imports wait in Library, even after a restart. If a reply is lost while
+  adding songs, choose **Add the rest** to check the playlist before sending more.
 - **Copy to a new playlist…** makes your own copy of a playlist or Liked songs.
   Choose the order and who can see it. You can undo a copy or a rename.
 - Hover over **Add to playlist** in a song's menu to see your recent playlists.

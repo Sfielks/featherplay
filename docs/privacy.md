@@ -26,8 +26,9 @@ for the released interface.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
   Stream addresses are left out of searches and saved imports. A stream needs a song
   title in the file. A local audio file can supply the title from its filename.
-  Until creation is confirmed, the import keeps the playlist IDs already in your
-  library so a lost reply can't send songs to an older playlist.
+  When the service returns a playlist ID, the import keeps it along with the visibility
+  and which songs were sent. If the reply is lost, featherplay can check a batch of
+  songs only when it already has that ID.
   A pasted link to another service opens the [import instructions](features.md#import-a-playlist)
   without sending the link. If you follow a link in the instructions, your browser opens
   the service or a third-party tool. Previews don't go into History, Stats or scrobbles.
@@ -163,7 +164,7 @@ services, the local API token and your proxy's username and password there.
 |---|---|---|
 | Settings, including translation, romanization, pins, any custom proxy URL and Discord app ID. The queue and the name and ID of the playlist, album or artist you started from. Waiting scrobbles and their account names, lyrics choices and timing, blocked artists and podcast positions | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page, with the song playing now in a file of its own until it ends (stored locally, with optional ListenBrainz import and artist photo lookups as described above) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
-| Playlist imports that aren't finished: the names of the playlists and songs in your file, what was found for them, up to 20 lines of the file that weren't songs, and a hash that tells whether you are in the same account (nobody can read your account in it). Folders in your file are left out. Each goes once all of it is in your library, or when you remove it | `%APPDATA%\featherplay\imports` | `~/.config/featherplay/imports` |
+| Playlist imports that aren't finished: the names of the playlists and songs in your file, what was found for them, up to 20 lines of the file that weren't songs, and a hash that tells whether you are in the same account (nobody can read your account in it). Folders in your file are left out. Once the import is complete or you remove it, featherplay deletes the main file first | `%APPDATA%\featherplay\imports` | `~/.config/featherplay/imports` |
 | Covers, your account's photo, library pages, suggestions for Home shortcuts, your last picks in Quick search (separately for each identity and for use without an account), where the last 500 songs played with Skip silence on are silent (by video ID; **Clear listening stats** leaves it), helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs of the last 5 runs: the IDs of the songs played, settings changed, times and errors. No titles, artists or names of playlists, sound devices or speakers | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
 
@@ -172,7 +173,10 @@ On macOS, see [the folder locations](macos.md#building).
 A damaged settings file stays in the settings folder as `settings.toml.broken-<date>-<time>`,
 with what it holds, your pins included, until you delete it. Signing out leaves it there too.
 A damaged import stays beside the others in the same way. If another program has its file,
-featherplay tries again at the next start.
+featherplay tries again at the next start. Changes to an import are saved in separate
+`.more` files. If one of these files cannot be deleted with the import, it can still
+contain song details. At startup featherplay tries to delete any left without a main
+file. It keeps those belonging to damaged imports too.
 
 Signing out of YouTube Music removes the session, the library pages and the positions of
 podcast episodes you heard while signed in. The queue, the pins, the
