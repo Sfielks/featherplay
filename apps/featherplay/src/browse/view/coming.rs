@@ -6,11 +6,9 @@ use rune::{El, Live, Tx};
 
 use super::super::Fill;
 use super::{Page, State, empty_groups};
-use crate::ui::motion::{Swell, Tick, speed};
+use crate::ui::motion::{PATIENCE, Swell, Tick, speed};
 
 const REACH: f32 = 12.;
-/// An answer sooner than this is shown without anything in its place.
-pub(super) const PATIENCE: f64 = 0.15;
 /// A refresh already has something to show. Only mention a long wait.
 const SLOW: f64 = 3.;
 
@@ -188,6 +186,7 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
             Some((page, s.home.prepare_generation()))
         }
         Page::Stats if s.stats.waiting() => Some((page, 0)),
+        Page::List | Page::Search => Some((page, s.browse.visit)),
         _ => None,
     };
     let b = &s.browse;

@@ -759,12 +759,12 @@ pub(super) fn render<T: Target>(
     };
     let of = if input.rows.count() >= MANY { 6. } else { 10. };
     if let Some(y) = places.head {
-        let words = if *status == Status::Waiting {
-            tr!("Searching…")
+        let line = if *status == Status::Waiting {
+            crate::ui::motion::waiting(head(tr!("Searching…"), y, of).key("quick-wait"))
         } else {
-            tr!("Recent")
+            head(tr!("Recent"), y, of)
         };
-        list = list.child(head(words, y, of));
+        list = list.child(line);
     }
     if let Some(y) = places.searches {
         list = list.child(head(tr!("Searches"), y, of));

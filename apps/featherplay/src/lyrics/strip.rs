@@ -176,11 +176,7 @@ impl Told {
                 end: track.duration,
             };
         }
-        let status = if s.lyrics.sheet.is_none() {
-            "Finding lyrics…"
-        } else {
-            status_text(s)
-        };
+        let status = status_text(s);
         let missing = status == "No lyrics for this song";
         let status = featherplay_core::i18n::text("", status);
         let artists = track.artists.iter().map(|a| a.name.as_str());

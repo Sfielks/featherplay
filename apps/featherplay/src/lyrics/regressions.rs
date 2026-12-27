@@ -431,6 +431,14 @@ fn a_miss_allows_manual_search_in_the_side_tab_and_only_a_choice_offers_recovery
     rt.frame(0.);
     assert!(rt.find("lyrics-status").is_some());
     assert!((rt.find("lyric-0").unwrap().1 - before).abs() < 0.1);
+    rt.state.post().send(|s| preview_words(s, "looking"));
+    rt.frame(1. / 60.);
+    assert_eq!(view::status_text(&rt.state), "Finding lyrics…");
+    assert_eq!(rt.presented("lyrics-wait").unwrap().1, 0.);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.presented("lyrics-wait").unwrap().1, 1.);
     rt.update(|s, _| install(s, Arc::new(Sheet::default()), true));
     rt.frame(0.);
     assert!(rt.find("lyrics-auto").is_none());

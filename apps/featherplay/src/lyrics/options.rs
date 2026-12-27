@@ -62,15 +62,26 @@ pub(super) struct Picker {
     revision: u64,
     job: Option<Job>,
     failed: bool,
-    matches: Vec<(Record, bool, String)>,
+    answer: Option<Box<Matches>>,
+}
+
+struct Matches {
+    query: String,
+    rows: Vec<(Record, bool, String)>,
 }
 
 impl Picker {
+    fn matches(&self) -> &[(Record, bool, String)] {
+        self.answer.as_ref().map_or(&[], |a| a.rows.as_slice())
+    }
+
     #[cfg(all(test, feature = "probe"))]
     pub fn turned(&mut self) {
         self.revision += 1;
-        if !self.matches.is_empty() {
-            self.matches.rotate_left(1);
+        if let Some(answer) = &mut self.answer
+            && !answer.rows.is_empty()
+        {
+            answer.rows.rotate_left(1);
         }
     }
 
@@ -120,6 +131,24 @@ pub(super) fn dismiss(s: &mut State, tx: &mut Tx) {
     tx.focus(from, true);
 }
 
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn asking_again_keeps_the_lyrics_matches_only_for_the_same_query() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.lyrics_lrclib = true;
+    let mut rt = crate::probe::mount(s, (1100., 800.));
+    rt.update(open);
+    crate::browse::tests::wait_for(&mut rt, "matches", |rt| rt.find("lyrics-match-0").is_some());
+    rt.update(|s, _| {
+        search(s);
+        assert!(!s.lyrics.picker.matches().is_empty());
+        s.lyrics.picker.query = TextEdit::new("other");
+        search(s);
+        assert!(s.lyrics.picker.matches().is_empty());
+    });
+}
+
 fn search(s: &mut State) {
     let source = s.source();
     if !s.settings.lyrics_lrclib || !(online(&source) || matches!(&*source, Source::Fixtures(_))) {
@@ -137,7 +166,7 @@ fn search(s: &mut State) {
     picker.revision = picker.revision.wrapping_add(1);
     let revision = picker.revision;
     picker.failed = false;
-    picker.matches.clear();
+    picker.answer.take_if(|a| a.query != query);
     picker.job = Some(Job(task::boxed_on(&s.transport.runtime, async move {
         let records = if let Source::Fixtures(f) = &*source {
             let f = f.clone();
@@ -171,7 +200,14 @@ fn search(s: &mut State) {
         post.send(move |s: &mut State| {
             let picker = &mut s.lyrics.picker;
             if picker.revision == revision {
-                picker.matches = matches;
+                if !failed {
+                    // A press on an old row cannot select its replacement.
+                    picker.revision = picker.revision.wrapping_add(1);
+                    picker.answer = Some(Box::new(Matches {
+                        query,
+                        rows: matches,
+                    }));
+                }
                 picker.failed = failed;
                 picker.job = None;
             }
@@ -184,7 +220,7 @@ fn choose(s: &mut State, revision: u64, index: usize) {
     if picker.revision != revision {
         return;
     }
-    let Some((record, ..)) = picker.matches.get(index) else {
+    let Some((record, ..)) = picker.matches().get(index) else {
         return;
     };
     let Some(id) = record.id else { return };
@@ -265,14 +301,7 @@ pub(super) fn chooser(s: &State) -> El {
             ),
     );
     let mut list = scroll("lyrics-matches");
-    if p.job.is_some() || p.failed {
-        let status = if p.failed {
-            "LRCLIB isn't answering. Try again later."
-        } else {
-            "Finding lyrics…"
-        };
-        list = list.child(quiet(&s.tr(status)));
-    } else {
+    if p.answer.is_some() || (p.job.is_none() && !p.failed) {
         if let Some(sheet) = sheet.filter(|sheet| sheet.from_song)
             && let Some(track) = s.current()
         {
@@ -288,11 +317,11 @@ pub(super) fn chooser(s: &State) -> El {
             list = list.child(
                 match_row(s, "lyrics-match-song", &name, &source, first, true).on_press(dismiss),
             );
-        } else if p.matches.is_empty() {
+        } else if p.matches().is_empty() {
             list = list.child(quiet(&s.tr("No matches on LRCLIB. Try other words.")));
         }
         let revision = p.revision;
-        for (i, (record, synced, first)) in p.matches.iter().enumerate() {
+        for (i, (record, synced, first)) in p.matches().iter().enumerate() {
             let name = record.track_name.as_deref().unwrap_or_default();
             let artist = record.artist_name.as_deref().unwrap_or_default();
             let kind = s.tr(if *synced { "Synced" } else { "Plain" });
@@ -323,6 +352,12 @@ pub(super) fn chooser(s: &State) -> El {
                 move |s: &mut State, _| choose(s, revision, i),
             ));
         }
+    }
+    if p.failed {
+        list = list.child(quiet(&s.tr("LRCLIB isn't answering. Try again later.")));
+    } else if p.job.is_some() && p.answer.is_none() {
+        let line = quiet(&s.tr("Finding lyrics…")).key("lyrics-finding");
+        list = list.child(crate::ui::motion::waiting(line));
     }
     let choice = if sheet.is_some_and(|sheet| sheet.picked) {
         pill("lyrics-auto", &s.tr("Back to the automatic match"))

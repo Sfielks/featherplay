@@ -328,7 +328,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             if !choice {
                 return el;
             }
-            let patience = super::coming::PATIENCE as f32;
+            let patience = motion::PATIENCE as f32;
             motion::rests(el, !enabled, patience, s.wheel.reduced.get())
         };
         let (play, plays, act) = play_all(s, first);

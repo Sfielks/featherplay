@@ -680,7 +680,13 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         } else {
             s.tr("No suggestions found")
         };
-        items = items.child(row().h(height).center_y().px(12.).child(muted(t, &status)));
+        let line = muted(t, &status);
+        let line = if search.pending {
+            crate::ui::motion::waiting(line.key("suggestions-wait"))
+        } else {
+            line
+        };
+        items = items.child(row().h(height).center_y().px(12.).child(line));
     }
     let playable = music.results.len();
     let queries = playable + search.settings.len();

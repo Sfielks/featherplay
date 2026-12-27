@@ -58,7 +58,11 @@ pub(super) fn menu(s: &State) -> El {
     };
     if people.list.is_empty() {
         panel = panel.child(if people.loading {
-            menu::sub(look, &s.tr("Loading accounts…")).role("status")
+            crate::ui::motion::waiting(
+                menu::sub(look, &s.tr("Loading accounts…"))
+                    .role("status")
+                    .key("account-loading"),
+            )
         } else {
             command(
                 "account-menu-refresh",

@@ -543,7 +543,9 @@ impl Draw<'_> {
         let look = &s.look;
         if of.loading {
             let line = words(&s.tr("Loading accounts…"), Type::Text, look.ink2);
-            return Some(line.pt(22.).role("status"));
+            return Some(crate::ui::motion::waiting(
+                line.pt(22.).role("status").key("account-loading"),
+            ));
         }
         if of.list.is_empty() {
             return None;

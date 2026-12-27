@@ -205,6 +205,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_quick_radio_answer_never_flashes_a_loading_line() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-now-playing", true).unwrap();
+        s.settings.nowplaying_side_open = true;
+        let mut rt = crate::probe::mount(s, (1100., 800.));
+        for reduced in [false, true] {
+            rt.set_system_reduced_motion(reduced);
+            rt.frame(0.);
+            rt.state.post().send(|s| {
+                let id = s.current().unwrap().id.clone();
+                s.queue.tab = Tab::Related;
+                let related = &mut s.queue.related;
+                related.forget(&id);
+                let task = s.transport.runtime.spawn(std::future::pending());
+                related.recent.push_back((id, Answer::Coming(task)));
+            });
+            let key = "related-loading";
+            for frame in 0..40 {
+                rt.frame(1. / 60.);
+                if frame < 8 {
+                    assert!(
+                        rt.presented(key).is_none_or(|(_, ink)| ink == 0.),
+                        "reduced={reduced}, frame={frame}"
+                    );
+                }
+            }
+            assert_eq!(rt.presented(key).unwrap().1, 1.);
+            rt.update(|s, _| fill(s, vec![]));
+            rt.frame(1. / 60.);
+            assert!(rt.presented(key).is_none());
+        }
+    }
+
+    #[test]
     fn a_song_is_asked_about_once_also_on_the_way_back_to_it() {
         let mut s = crate::probe::start("now-playing", true).unwrap();
         s.settings.nowplaying_side_open = true;

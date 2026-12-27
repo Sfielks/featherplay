@@ -302,12 +302,17 @@ fn status(s: &State) -> El {
         .as_ref()
         .filter(|_| s.current().is_some() && s.lyrics.loading.is_none())
     else {
-        return col()
+        let line = col()
             .key("lyrics-wait")
             .grow(1.)
             .center()
             .px(INSET)
             .child(quiet(s, &message).wrap());
+        return if s.current().is_some() {
+            crate::ui::motion::waiting(line)
+        } else {
+            line
+        };
     };
     let library = s.settings.lyrics_lrclib;
     let why = super::searched(s);
@@ -344,7 +349,7 @@ fn status(s: &State) -> El {
 pub(super) fn status_text(s: &State) -> &'static str {
     if s.current().is_none() {
         "Play a song to see its lyrics here"
-    } else if s.lyrics.loading.is_some() {
+    } else if super::status(s) == Match::Looking {
         "Finding lyrics…"
     } else if super::status(s) == Match::Failed {
         super::failure(s)

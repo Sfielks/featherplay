@@ -17,6 +17,8 @@ use crate::frosted::blurs;
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
 pub const DRAWER: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 pub const HOVER: Curve = Curve::linear(0.1);
+/// Short reads finish before a loading line or a row of places appears.
+pub(crate) const PATIENCE: f64 = 0.15;
 pub const FAST: Curve = Curve::tween(0.14, EASE_OUT);
 pub const REDUCED_FAST: Curve = Curve::tween(0.1, EASE_OUT);
 pub const MORPH: Spring = Spring::new(0.24, 0.25);
@@ -339,6 +341,12 @@ pub(crate) fn answers(el: El, reduced: bool) -> El {
     }
     let ink = Transition::opacity();
     shown("answer", el, ink, TURN, Anim::INSTANT).enter_in_instant()
+}
+
+/// A single status line, without the list's crossing of places and rows.
+/// Rune keeps the delay when motion is reduced.
+pub(crate) fn waiting(el: El) -> El {
+    answers(el, false).enter_delay(PATIENCE as f32)
 }
 
 /// One of several that stand together, told apart by its key. The others go to their

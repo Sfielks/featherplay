@@ -1352,8 +1352,13 @@ impl State {
         // and everything else stands still either way. Colours land, as what is new
         // would else begin in those of whatever stood in its place. Nobody sees it in a
         // window that is hidden or covered.
-        if news && !self.art.unseen && !self.wheel.reduced.get() {
+        if news && !self.art.unseen {
             tx.animated();
+            if self.wheel.reduced.get() {
+                // Land layout changes, but let a waiting line keep its delay.
+                // An unprompted commit would skip even enter_in_instant.
+                tx.instant();
+            }
             tx.color_motion(rune::Spring::NONE);
         }
         if crate::shell::ground_turns(self) {
