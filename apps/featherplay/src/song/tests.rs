@@ -322,7 +322,13 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
                 .map(|e| e.rect)
         };
         assert_eq!(rect("queue-ground").is_some(), open, "{case}");
-        for key in ["song-back", "now-tools", "player-bar", "bar-lyrics"] {
+        for key in [
+            "song-back",
+            "song-lyrics",
+            "now-tools",
+            "player-bar",
+            "bar-lyrics",
+        ] {
             assert!(rect(key).is_some(), "missing {key}, {case}");
         }
         let visible = !open || w >= 800.;
@@ -332,6 +338,7 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
         let mut boxes: Vec<(&str, [f32; 4])> = Vec::new();
         for key in [
             "song-back",
+            "song-lyrics",
             "song-room",
             "caption",
             "now-tools",
