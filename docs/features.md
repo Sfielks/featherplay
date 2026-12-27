@@ -100,11 +100,12 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more. If the number read differs from the playlist's count,
   choose **Try again**. If the same counts come back, you can copy the songs available.
-  The success message offers **Open** and **Delete…**. Check the playlist name
-  and choose **Keep it** or **Delete**. Deletion is permanent on every device.
+  When the copy is created, the success message offers **Open** and **Delete…**.
+  Check the playlist name and choose **Keep it** or **Delete**.
+  Deletion is permanent on every device.
   Once the service creates the playlist, it appears in the sidebar and **Add to playlist**
   even if adding songs stops or the first count fails.
-  **Add the rest** continues on that playlist.
+  **Add the rest** continues on that playlist. On success, the message offers only **Open**.
   For a copy or a new playlist made from selected songs, the count includes every
   row featherplay read back, even songs it couldn't identify. If checking the count
   requires consent or a new sign-in, follow the message and open the playlist to
@@ -164,7 +165,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the service confirms creation, the
    playlist appears in the sidebar and **Add to playlist**, even if adding songs
-   stops or the first count fails. The success message offers **Open** and
+   stops or the first count fails. Only the initial creation offers both **Open** and
    **Delete…**. You can check the name before confirming deletion of the whole
    playlist. Adding more songs later offers **Open**.
 

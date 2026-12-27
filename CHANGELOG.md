@@ -36,7 +36,8 @@ Notable changes to featherplay, newest first. The format follows
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - Drag songs, albums or artists onto a sidebar playlist or **New playlist**. Drop a
   song on **Liked songs** to like it. You can undo additions and renames.
-- After a copy or import, choose **Open** or **Delete…** in the success message.
+- When a copy or import creates a playlist, the success message offers **Open**
+  and **Delete…**. After **Add the rest**, it offers **Open** only.
   featherplay asks for confirmation before deleting the playlist.
 - Playlists include the audio of videos that aren't music. The last line tells you
   how many items were unavailable.
