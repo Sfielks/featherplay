@@ -1261,7 +1261,7 @@ fn details(s: &State, i: usize) -> (String, String, bool) {
 }
 
 /// A playlist without a picture of its own shows the covers of its songs.
-fn picture(s: &State, entry: &Entry, side: f32, corner: f32) -> El {
+fn entry_art(s: &State, entry: &Entry, side: f32, corner: f32) -> El {
     let four = match entry.place() {
         Place::Playlist(id) if entry.thumbnail.is_none() => browse::of_songs(s, &id, side, 1.),
         _ => None,
@@ -1352,7 +1352,7 @@ fn artwork(s: &State, i: usize, size: f32, radius: f32) -> El {
     } else {
         radius
     };
-    picture(s, entry, size, radius).border(1., t.overlay(0.078, 0.102))
+    entry_art(s, entry, size, radius).border(1., t.overlay(0.078, 0.102))
 }
 
 fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) -> El {

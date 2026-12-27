@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rune::live::{Bound, LiveValue};
 use rune::{
-    Anim, AnimExt, Curve, Easing, El, LineCap, Live, LiveShape, Shape, Spring, Transition,
+    Anim, AnimExt, Color, Curve, Easing, El, LineCap, Live, LiveShape, Shape, Spring, Transition,
     Velocity, canvas, col, el,
 };
 

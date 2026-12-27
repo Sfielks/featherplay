@@ -721,7 +721,7 @@ fn sidebar_item(
         name.to_string()
     };
     let round = if entry.kind == Kind::Artist { 14. } else { 3. };
-    let art = picture(s, &entry, 28., round);
+    let art = entry_art(s, entry, 28., round);
     let mut item = drawn
         .row(s, Say::new(key, &label), active, marked)
         .a11y_selected(active);
@@ -890,7 +890,7 @@ fn context_menu(s: &State) -> Option<El> {
                         .child(Icon::Like.element(20., t.dim))
                 } else {
                     let corner = if entry.kind == Kind::Artist { 20. } else { 4. };
-                    picture(s, &entry, 40., corner)
+                    entry_art(s, &entry, 40., corner)
                 })
                 .child(caption),
         )
