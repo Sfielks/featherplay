@@ -451,11 +451,17 @@ pub(super) fn picture(now: &Look) -> Vec<String> {
         .iter()
         .filter(|e| e.drawn())
         // Going somewhere and back leaves a history, and what was opened
-        // stands in the sidebar's short list.
+        // stands in the sidebar's short list and Home's shortcuts. One more
+        // there can turn their page into a row of pages in the same place.
         .filter(|e| {
-            !["navigation", "sidebar-list-name", "sidebar-list-3"]
-                .iter()
-                .any(|key| e.within(key))
+            ![
+                "navigation",
+                "sidebar-list-name",
+                "sidebar-list-3",
+                "home-shortcuts",
+            ]
+            .iter()
+            .any(|key| e.within(key))
         })
         .map(|e| {
             let rect = e.visible.map(|v| (v * 2.).round() / 2.);
