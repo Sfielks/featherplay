@@ -111,6 +111,8 @@ pub enum Action {
     },
     /// The album of a queued song that came without one, as this source has it.
     AlbumFound(TrackId, AlbumRef, Arc<crate::catalog::Source>),
+    /// The account confirmed a new name for a playlist that may be playing.
+    PlaylistRenamed(PlaylistId, String, Arc<crate::catalog::Source>),
     /// The song menu and the artist page: block this artist (`true`), so moving on passes
     /// over the songs where they're the main artist, or unblock it (`filters.rs`).
     BlockArtist(ArtistRef, bool),

@@ -611,6 +611,14 @@ impl Controller {
                 let source = std::sync::Arc::new(crate::catalog::Source::Live(api));
                 self.action(Action::RateFrom(id, status, source));
             }
+            Action::PlaylistRenamed(id, title, source) => {
+                if self.ui.catalog.accepts_write(&source)
+                    && self.playing_from.rename_playlist(&id, &title)
+                {
+                    self.persist();
+                    self.push_state();
+                }
+            }
             Action::AlbumFound(id, album, source) => {
                 let (queue, _) = self.player.queue().all();
                 if self.ui.catalog.accepts_write(&source)
@@ -1040,7 +1048,8 @@ impl Controller {
     /// Saves the session in the background, sharing the entries of a changed queue.
     fn persist(&mut self) {
         if self.player.queue().current().is_some() {
-            self.session_file.playing_from = self.playing_from.saved();
+            self.session_file
+                .set_playing_from(self.playing_from.saved());
             self.session_file.save_later(&self.player);
         }
     }
@@ -1048,7 +1057,8 @@ impl Controller {
     /// Saves the whole session before returning, after any save on its way (at quit).
     fn persist_now(&mut self) {
         if self.player.queue().current().is_some() {
-            self.session_file.playing_from = self.playing_from.saved();
+            self.session_file
+                .set_playing_from(self.playing_from.saved());
             self.session_file.save_now(&self.player);
         } else {
             // The queue was emptied, and saving that may have failed.
@@ -1701,6 +1711,26 @@ mod tests {
             assert!(saves.load().is_some());
             saves.playing_from.map(PlayingFrom::from)
         };
+        assert_eq!(saved().as_ref(), Some(&from));
+
+        // A rename changes no tracks. Even the next background save must keep it.
+        let mut from = from;
+        from.label = "Night ride".into();
+        let source = Arc::new(crate::catalog::Source::Fixtures(Arc::new(
+            crate::fixtures::Fixtures::load_set(crate::fixtures::FixtureSet::Demo).unwrap(),
+        )));
+        c.ui.catalog.set((*source).clone());
+        let rename = |id: &str| {
+            Action::PlaylistRenamed(PlaylistId(id.into()), from.label.clone(), source.clone())
+        };
+        c.action(rename("PL2"));
+        assert_eq!(c.playing_from.label, "Late drive");
+        let mut radio = PlayingFrom::named("Late drive radio");
+        assert!(!radio.rename_playlist(&PlaylistId("PL1".into()), "Night ride"));
+        assert_eq!(radio.label, "Late drive radio");
+        c.action(rename("VLPL1"));
+        assert_eq!(c.queue_info().playing_from, from);
+        assert!(crate::task::writes_done(Duration::from_secs(30)).await);
         assert_eq!(saved().as_ref(), Some(&from));
 
         // It stays and goes with the queue, which signing out keeps (without the ratings).

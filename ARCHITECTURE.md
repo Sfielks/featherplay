@@ -376,6 +376,9 @@ Under `apps/featherplay/src/`, start with these modules.
   does what has the focus.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
+  A confirmed rename updates the source of later playlist pages and sends
+  `Action::PlaylistRenamed` to the controller. If the queue came from that playlist,
+  the controller updates its label and saves the whole session even with no track change.
   Cancelling Add to playlist keeps the songs selected and returns focus to their Add button.
   A delayed creation leaves a newer form alone and offers Open on its message.
   A question over the window takes its place and gives it back, one fading into the other.

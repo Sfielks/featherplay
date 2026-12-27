@@ -335,6 +335,10 @@ impl Browse {
 
     pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
         self.saves.renamed(id, title);
+        // Later pages must still match the source of the playing queue.
+        if let Some(playing) = &mut self.playing {
+            playing.from.rename_playlist(id, title);
+        }
         let shown = self.content.groups.iter_mut().map(|g| &mut g.rows);
         let same = |p: &PlaylistSummary| bare_playlist_id(&p.id.0) == bare_playlist_id(&id.0);
         let mut cards = false;

@@ -110,6 +110,7 @@ fn local(action: &Action) -> bool {
         | Action::RateAlbum(..)
         | Action::BackTo { .. }
         | Action::AlbumFound(..)
+        | Action::PlaylistRenamed(..)
         | Action::BlockArtist(..)
         | Action::PlayNext(_)
         | Action::AddToQueue(_)

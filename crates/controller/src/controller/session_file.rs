@@ -366,6 +366,14 @@ impl SessionSaves {
         }
     }
 
+    /// A rename changes the whole session even when the tracks stay the same.
+    pub fn set_playing_from(&mut self, from: Option<PlayedFrom>) {
+        if self.playing_from != from {
+            self.playing_from = from;
+            self.saved = None;
+        }
+    }
+
     /// Saves in the background. Only a whole save keeps a handle on the queue.
     pub fn save_later(&mut self, player: &Player) {
         let copy = self.copy(player);

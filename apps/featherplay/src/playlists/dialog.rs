@@ -752,6 +752,11 @@ fn rename(
             Ok(()) if !latest(s, &id, &token) => {}
             Ok(()) => {
                 s.browse.renamed(&id, &title);
+                s.send(Action::PlaylistRenamed(
+                    id.clone(),
+                    title.clone(),
+                    origin.clone(),
+                ));
                 crate::home::playlist_changed(s, &id, Some(&title));
                 if let Some(d) = &mut s.playlists.dialog {
                     if let Mode::Delete(target) | Mode::Rename(target) = &mut d.mode

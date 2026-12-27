@@ -81,7 +81,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   keeps repeated songs. When you start with songs or save
   **Up next**, choose **Open** in the message to see the new playlist.
   **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
-  from the message over the player bar. Deleting a playlist is permanent.
+  from the message over the player bar. If the playlist is playing, its name changes
+  in **Up next** and on Home too. Its radio keeps its name. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before

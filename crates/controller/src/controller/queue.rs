@@ -121,6 +121,20 @@ pub struct PlayingFrom {
 }
 
 impl PlayingFrom {
+    /// A radio has a name of its own and no playlist page.
+    pub fn rename_playlist(&mut self, id: &PlaylistId, title: &str) -> bool {
+        use featherplay_ytm::convert::bare_playlist_id;
+
+        if let Some(Place::Playlist(page)) = &self.page
+            && bare_playlist_id(&page.0) == bare_playlist_id(&id.0)
+            && self.label != title
+        {
+            title.clone_into(&mut self.label);
+            return true;
+        }
+        false
+    }
+
     /// A source with no page of its own: a radio, Autoplay.
     pub fn named(label: impl Into<String>) -> Self {
         Self {

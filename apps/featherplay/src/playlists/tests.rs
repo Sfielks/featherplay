@@ -12,6 +12,13 @@ fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
     let mut rt = browse::tests::still(s, (1280., 800.));
     let before = browse::playlist(&rt.state).unwrap().clone();
     let source = browse::playlist_source(&rt.state).unwrap();
+    rt.click("browse-play-0");
+    let playing = |s: &State, title: &str| {
+        s.player
+            .as_ref()
+            .is_some_and(|p| p.queue.playing_from.label == title)
+    };
+    probe_wait(&mut rt, |s| playing(s, &before.summary.title));
     rt.click("playlist-tools");
     rt.click("playlist-rename");
     rt.update(|s, _| s.playlists.draft = TextEdit::new("After hours"));
@@ -21,6 +28,7 @@ fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
     let now = browse::playlist(&rt.state).unwrap();
     assert_eq!(now.tracks, before.tracks);
     assert_eq!(now.summary.title, "After hours");
+    probe_wait(&mut rt, |s| playing(s, "After hours"));
     let mut stale = vec![featherplay_ytm::HomeItem::Playlist(before.summary.clone())];
     let list = featherplay_store::LibraryList::Playlists;
     rt.state
