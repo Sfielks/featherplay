@@ -256,7 +256,7 @@ Under `apps/featherplay/src/`, start with these modules.
   Translate uses the sung lines, including any translations in the file. The two
   options have separate requests and cache answers by text. A language change keeps
   the last translation while waiting. A failure clears that fallback and offers
-  Try again on the message card. The reading stays. Words that show stay
+  Try again on the message card; without a fallback nothing is said. The reading stays. Words that show stay
   until better ones come (`Lyrics::stays`).
 - `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for

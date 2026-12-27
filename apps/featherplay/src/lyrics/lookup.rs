@@ -858,13 +858,18 @@ fn answered(
         extra.laid = None;
     } else if kind.is_some() {
         // The last language was useful only while the new one was on its way.
+        let fell_back = extra.said.is_some() && extra.said != kind;
         extra.said = None;
         extra.laid = None;
-        let failed = Message::new(s.tr("Couldn't translate the lyrics."))
-            .failed()
-            .topic(Topic::Translation)
-            .act(s.tr("Try again"), move |s| retry_translation(s, kind, id));
-        s.tell(failed);
+        // Its lines vanish. A song that had none would say so at every song
+        // for as long as the service is down.
+        if fell_back {
+            let failed = Message::new(s.tr("Couldn't translate the lyrics."))
+                .failed()
+                .topic(Topic::Translation)
+                .act(s.tr("Try again"), move |s| retry_translation(s, kind, id));
+            s.tell(failed);
+        }
     }
     decorate(s);
 }
@@ -1235,6 +1240,7 @@ mod tests {
         answered(&mut s, id, en, &asked, None);
         assert_eq!(runs(&s), [true, false, false]);
         assert!(s.lyrics.extra.jobs.contains_key(&en), "asked again at once");
+        assert!(s.said().is_none(), "no translation was showing");
         // Not for other lines, whether they came before it failed or after.
         s.lyrics.extra.turn();
         assert!(!s.lyrics.extra.jobs.contains_key(&en));
