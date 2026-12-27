@@ -29,6 +29,30 @@ pub(crate) fn controls_visible(s: &State) -> bool {
     !immersive(s) || s.lyrics.controls != Controls::Hidden
 }
 
+fn full_screen(_s: &State, tx: &mut Tx, on: bool) {
+    #[cfg(all(windows, not(feature = "probe")))]
+    if let Some(handle) = &_s.desktop.window
+        && let Some(window) = handle.native_window()
+    {
+        use rune_window::platform::windows::WindowExtWindows;
+
+        // Rune buffers resize events during the current turn. Run the native
+        // transition between turns so its proposed size can be drawn in time.
+        let target = std::sync::Arc::downgrade(&window);
+        let handle = handle.clone();
+        if window.post_win32_deferred_action(Box::new(move |live| {
+            if live && let Some(window) = target.upgrade() {
+                rune_host::window::chrome::set_full_screen(&window, on);
+                handle.reapply_win32_styles_base(&window);
+                handle.reapply_win32_opacity(&window);
+            }
+        })) {
+            return;
+        }
+    }
+    tx.set_full_screen(on);
+}
+
 // Navigation, sign-out and tray actions can leave immersive mode without
 // passing through a button handler. Apply both transitions here.
 pub(crate) fn poll_immersive(s: &mut State, tx: &mut Tx) -> bool {
@@ -40,13 +64,13 @@ pub(crate) fn poll_immersive(s: &mut State, tx: &mut Tx) -> bool {
         if before == Controls::Windowed {
             return false;
         }
-        tx.set_full_screen(false);
+        full_screen(s, tx, false);
         tx.cancel_wake(IDLE);
         s.lyrics.controls = Controls::Windowed;
         return true;
     }
     if before == Controls::Windowed {
-        tx.set_full_screen(true);
+        full_screen(s, tx, true);
     }
     let hold = s.lyrics.menu
         || s.lyrics.fit
