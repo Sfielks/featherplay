@@ -44,8 +44,7 @@ pub(crate) struct Playlists {
     privacy: PlaylistPrivacy,
     revision: u64,
     created: VecDeque<PlaylistId>,
-    /// None while a rename or deletion is pending, then the notice it left.
-    edits: std::collections::HashMap<String, Option<u64>>,
+    edits: std::collections::HashMap<String, Edit>,
     saving: HashSet<PlaylistId>,
     pending: Option<PendingRemovalState>,
     /// What goes out of which playlist, for the message that tells of it.
@@ -64,6 +63,15 @@ pub(crate) struct Playlists {
 }
 
 type After = Box<dyn FnOnce(&mut State)>;
+
+enum Edit {
+    /// A rename or deletion is pending, then leaves a notice.
+    Pending,
+    Told(u64),
+    /// Only this short notice can undo the creation.
+    Created(u64),
+    Changed,
+}
 
 struct Leaving {
     id: u64,
@@ -407,7 +415,21 @@ pub(crate) fn unimport(
 }
 
 pub(crate) fn editing(s: &State, id: &str) -> bool {
-    matches!(s.playlists.edits.get(bare_playlist_id(id)), Some(None))
+    matches!(
+        s.playlists.edits.get(bare_playlist_id(id)),
+        Some(Edit::Pending)
+    )
+}
+
+/// A song edit may arrive silently, even before the create operation's final count.
+pub(crate) fn edited(s: &mut State, id: &PlaylistId) {
+    let key = bare_playlist_id(&id.0);
+    match s.playlists.edits.get(key) {
+        Some(Edit::Created(number)) => s.withdraw(*number),
+        None if s.playlists.copying.is_some() || crate::imports::writes(s) => {}
+        _ => return,
+    }
+    s.playlists.edits.insert(key.into(), Edit::Changed);
 }
 
 fn edit_request<
@@ -423,12 +445,14 @@ fn edit_request<
     if editing(s, &key) || s.browse.saves.gone(&key) || !menus::current(s, &source) {
         return;
     }
-    if let Some(Some(notice)) = s.playlists.edits.insert(key.clone(), None) {
+    if let Some(Edit::Told(notice) | Edit::Created(notice)) =
+        s.playlists.edits.insert(key.clone(), Edit::Pending)
+    {
         s.withdraw(notice);
     }
     menus::request(s, source, work, move |s, result| {
         done(s, result);
-        s.playlists.edits.insert(key, Some(s.messages.last()));
+        s.playlists.edits.insert(key, Edit::Told(s.messages.last()));
     });
 }
 
@@ -439,6 +463,12 @@ fn unmake(
     name: String,
     then: impl FnOnce(&mut State, String) + Send + 'static,
 ) {
+    if !matches!(
+        s.playlists.edits.get(bare_playlist_id(&id.0)),
+        Some(Edit::Created(_))
+    ) {
+        return;
+    }
     let list = id.clone();
     let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
     let key = bare_playlist_id(&id.0).to_owned();
@@ -524,6 +554,7 @@ fn take_out(
     let work = move |src: Arc<Source>| async move { src.remove_from_playlist(&to, &added).await };
     menus::request(s, source, work, move |s, result| match result {
         Ok(()) => {
+            edited(s, &id);
             refresh(s, &id);
             let gone = songs.iter().map(|song| song.id.clone());
             s.playlists.marks.went(&id, gone);
@@ -714,6 +745,24 @@ pub(crate) fn confirmed(
     Some(list)
 }
 
+/// Only a fresh, successful creation can offer to delete the entire playlist.
+pub(crate) fn announce_creation(
+    s: &mut State,
+    list: PlaylistSummary,
+    message: Message,
+    undo: impl Fn(&mut State) + 'static,
+) {
+    let key = bare_playlist_id(&list.id.0).to_owned();
+    if !message.succeeded() || s.playlists.edits.contains_key(&key) {
+        announce(s, list, message, false);
+        return;
+    }
+    announce(s, list, message.act(s.tr("Undo"), undo), false);
+    s.playlists
+        .edits
+        .insert(key, Edit::Created(s.messages.last()));
+}
+
 pub(crate) fn announce(s: &mut State, list: PlaylistSummary, message: Message, open_now: bool) {
     let origin = s.source();
     let open = move |s: &mut State| {
@@ -793,6 +842,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                     ));
                     restore(s, *id, playlist);
                 } else {
+                    edited(s, playlist);
                     let gone = items.iter().map(|item| item.track.clone());
                     s.playlists.marks.went(playlist, gone);
                     s.browse.forget_playlist(playlist);

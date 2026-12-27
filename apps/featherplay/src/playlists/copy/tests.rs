@@ -5,6 +5,72 @@ use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
 use super::*;
 
+#[test]
+fn a_failed_count_cannot_delete_a_copy_after_a_later_save() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, songs) = page(Book {
+        check_failure: Some(ApiError::ConsentRequired),
+        ..Book::default()
+    });
+    copied(&mut rt);
+    book.lock().unwrap().check_failure = None;
+    let id = PlaylistId("PLcopy1".into());
+    let mut extra = songs[0].clone();
+    extra.id = TrackId("later".into());
+    rt.update(|s, _| {
+        let name = s.home.sidebar_playlist(&id.0).unwrap().0.to_owned();
+        marks::put(s, s.source(), (id.clone(), name), vec![extra], vec![]);
+    });
+    until(&mut rt, |s| {
+        s.said().is_some_and(|text| text.contains("Saved to"))
+    });
+    assert_eq!(
+        rt.state.transport.catalog.fixtures().unwrap().added(&id),
+        vec![TrackId("later".into())]
+    );
+    rt.pointer_move(4., 4.);
+    for time in [0.1, 0.1, 12., 0.1, 0.1, 600., 0.1] {
+        rt.frame(time);
+    }
+    if rt.find("notice-copy-undo").is_some() {
+        rt.click("notice-copy-undo");
+        until(&mut rt, |s| s.browse.saves.gone("PLcopy1"));
+    }
+    assert!(
+        rt.state.home.sidebar_playlist("PLcopy1").is_some(),
+        "an old Undo deleted the playlist after a later song was saved"
+    );
+    assert!(rt.find_by_role("button", "Open in browser").is_ok());
+    assert!(rt.find_by_role("button", "Undo").is_err());
+}
+
+#[test]
+fn a_confirmed_move_retires_the_creation_undo() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let list = browse::playlist(&s).unwrap();
+    let new = New {
+        name: list.summary.title.clone(),
+        privacy: PlaylistPrivacy::Private,
+        songs: list.tracks.iter().map(|t| t.id.clone()).collect(),
+    };
+    let mut wish = Wish::copy(&new);
+    wish.writing.as_mut().unwrap().id = Some(list.summary.id.clone());
+    let n = new.songs.len();
+    let job = Arc::new(Job {
+        source: s.source(),
+        art: None,
+        new,
+        picks: false,
+    });
+    ended(&mut s, job, wish, true, Ok(n));
+    let notice = s.messages.last();
+    assert!(s.tells(notice));
+    let source = browse::playlist_source(&s).unwrap();
+    let reply = s.hold_reply(|s| assert!(reorder::by_key(s, source, &[0], &Key::Down, None)));
+    reply(&mut s);
+    assert!(!s.tells(notice));
+}
+
 /// The page of a playlist with doubles in it, and an account that writes down what it gets.
 fn page(book: Book) -> (Runtime<State>, Arc<Mutex<Book>>, Vec<Track>) {
     let mut s = crate::probe::start("playlist", true).unwrap();
@@ -320,7 +386,7 @@ fn the_final_count_offers_consent_or_sign_in_without_another_write() {
         assert_eq!(book.lock().unwrap().writes, 1);
         assert!(rt.find_by_role("button", "Add the rest").is_err());
         assert!(rt.find_by_role("button", "Open").is_ok());
-        assert!(rt.find_by_role("button", "Undo").is_ok());
+        assert!(rt.find_by_role("button", "Undo").is_err());
         rt.find_by_role("button", action).is_ok()
     });
     assert_eq!(actions, [true, true]);

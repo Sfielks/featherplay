@@ -736,6 +736,9 @@ fn ended(
         if missing || !known {
             return None;
         }
+        if !makes && does == Does::Adds {
+            crate::playlists::edited(s, target);
+        }
         crate::playlists::confirmed(
             s,
             target,
@@ -786,18 +789,17 @@ fn ended(
                 return;
             };
             let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
-            let told = if quiet && whole {
-                None
-            } else if whole && makes {
+            let message = about(s, line);
+            if whole && makes {
                 let list_id = playlist.id.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
-                Some(about(s, line).done().act(s.tr("Undo"), undo))
-            } else if whole {
-                Some(about(s, line).done())
-            } else {
-                Some(about(s, line).failed().act(s.tr("Open import"), open))
-            };
-            if let Some(message) = told {
+                crate::playlists::announce_creation(s, playlist, message.done(), undo);
+            } else if !quiet || !whole {
+                let message = if whole {
+                    message.done()
+                } else {
+                    message.failed().act(s.tr("Open import"), open)
+                };
                 crate::playlists::announce(s, playlist, message, false);
             }
         }

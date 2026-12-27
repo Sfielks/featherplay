@@ -140,6 +140,10 @@ impl Message {
         }
     }
 
+    pub(crate) fn succeeded(&self) -> bool {
+        self.mark == Mark::Done
+    }
+
     pub(crate) fn done(self) -> Self {
         Self {
             mark: Mark::Done,

@@ -522,10 +522,6 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
     if item.title != job.new.name {
         Arc::make_mut(&mut job).new.name.clone_from(&item.title);
     }
-    let undo = {
-        let (job, id) = (job.clone(), id.clone());
-        move |s: &mut State| take_back(s, &job, id.clone())
-    };
     let notice = match end {
         Ok(has) => {
             let mut event = counted(has, job.new.songs.len());
@@ -572,14 +568,11 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
             return;
         }
     };
-    let notice = if job.picks || !makes {
-        notice
-    } else if wish.unseen() {
-        notice.button("notice-copy-undo", s.tr("Undo"), false, undo)
+    if makes && !job.picks {
+        announce_creation(s, item, notice, move |s| take_back(s, &job, id.clone()));
     } else {
-        notice.act(s.tr("Undo"), undo)
-    };
-    announce(s, item, notice, false);
+        announce(s, item, notice, false);
+    }
 }
 
 /// The playlist goes again.

@@ -206,6 +206,8 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
             tr!("Couldn't reorder the playlist."),
             &e,
         ));
+    } else {
+        edited(s, &write.playlist);
     }
     next(s);
 }
