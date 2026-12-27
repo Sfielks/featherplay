@@ -180,7 +180,7 @@ rest** again to continue with that visibility.
 
 - Press `U` to open or close **Up next**. Expand the count of earlier songs above the
   current one to replay any of your last 50 plays from this session without losing your
-  queue. **Related** shows similar songs. When lyrics are available and aren't already
+  queue. A song on repeat is listed once. **Related** shows similar songs. When lyrics are available and aren't already
   on the song's page, **Lyrics** shows them here.
 - Drag songs into order, remove them or clear the queue. **Save** makes the
   queue a new playlist (Private, Unlisted or Public).

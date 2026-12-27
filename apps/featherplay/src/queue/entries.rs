@@ -167,8 +167,10 @@ fn a_copy_does_not_take_over_the_pick_of_the_one_that_was_removed() {
 fn earlier_and_related_songs_under_the_bar_are_revealed_first() {
     let mut d = Desk::new();
     let song = d.rt.state.current().unwrap().clone();
-    for _ in 0..30 {
-        d.rt.state.queue.previous.started(song.clone());
+    for i in 0..30 {
+        let mut song = song.clone();
+        song.id.0 = format!("earlier-{i}");
+        d.rt.state.queue.previous.started(song);
     }
     d.rt.state.queue.previous.expanded = true;
     let earlier = format!("replay-{}-15", d.rt.state.queue.previous.revision);
@@ -319,8 +321,10 @@ fn earlier_and_related_reveal_an_unmounted_song_before_playing() {
     let mut d = Desk::card();
     let s = &mut d.rt.state;
     let song = s.player.as_ref().unwrap().upcoming[0].clone();
-    for _ in 0..30 {
-        s.queue.previous.started(song.clone());
+    for i in 0..30 {
+        let mut song = song.clone();
+        song.id.0 = format!("earlier-{i}");
+        s.queue.previous.started(song);
     }
     s.queue.previous.expanded = true;
     let first = format!("replay-{}-0", s.queue.previous.revision);

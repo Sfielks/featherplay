@@ -176,6 +176,10 @@ impl Previous {
         let Some(old) = self.last.replace(track) else {
             return;
         };
+        // On repeat, one song would push all the others out.
+        if self.last.as_ref().is_some_and(|new| new.id == old.id) {
+            return;
+        }
         if self.tracks.len() == LIMIT {
             self.tracks.pop_front();
         }

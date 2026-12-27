@@ -62,6 +62,9 @@ fn an_evicted_row_or_a_collapsed_list_invalidates_the_press() {
     assert_eq!(p.tracks.len(), 50);
     assert_eq!(p.tracks.front(), Some(&track(1)));
     assert_eq!(p.tracks.back(), Some(&track(LIMIT)));
+    // A song on repeat takes no more places.
+    p.started(track(LIMIT + 1));
+    assert_eq!(p.tracks.back(), Some(&track(LIMIT)));
     assert!(p.shown(0, before).is_none());
     assert!(p.shown(LIMIT, p.revision).is_none());
     let before = p.revision;
