@@ -14,7 +14,7 @@ use rune::{El, HasPopup, Key, KeyEvent, Live, Mods, PointerEvent, Tx, col, el};
 use super::Pick;
 use crate::browse::sleeve;
 use crate::playlists::marks::{self, Holds};
-use crate::ui::parts::pop::{self, Aimed as _, Entry as _, Pop, meant};
+use crate::ui::parts::pop::{Aimed as _, Entry as _, Pop, meant};
 use crate::ui::parts::{Glyph, menu};
 use crate::ui::{body, hit, meta};
 use crate::{State, chrome, playlists};
@@ -151,11 +151,20 @@ impl Aside {
         self.open && self.aim.until.is_some()
     }
 
-    fn keys(&self) -> Vec<String> {
-        let lists = self.lists.iter().map(list_key);
-        let more = self.more.then_some(ALL);
-        let acts = [NEW].into_iter().chain(more).map(str::to_owned);
-        lists.chain(acts).collect()
+    fn choices(&self, s: &State) -> Vec<(String, String)> {
+        let mut choices: Vec<_> = self
+            .lists
+            .iter()
+            .filter_map(|p| {
+                let name = playlists::owned(s, &p.id.0)?;
+                Some((list_key(p), name.to_owned()))
+            })
+            .collect();
+        choices.push((NEW.into(), s.tr("New playlist…")));
+        if self.more {
+            choices.push((ALL.into(), s.tr("All playlists…")));
+        }
+        choices
     }
 
     fn high(&self) -> f32 {
@@ -206,8 +215,7 @@ fn open(s: &mut State, tx: &mut Tx, by_key: bool) {
     if !s.menus.aside.open {
         if !s.menus.aside.pop.shown() {
             let suggest = s.settings.shortcut_suggestions;
-            let made = |id: &str| playlists::made(s, id);
-            let (mut lists, whole) = s.home.own_playlists(FEW + 2, suggest, made);
+            let (mut lists, whole) = s.home.own_playlists(FEW + 2, suggest);
             let more = !whole || lists.len() > FEW + 1;
             lists.truncate(if more { FEW } else { FEW + 1 });
             let aside = &mut s.menus.aside;
@@ -223,7 +231,7 @@ fn open(s: &mut State, tx: &mut Tx, by_key: bool) {
         aside.aim.with &= !by_key;
     }
     if by_key {
-        tx.focus(&s.menus.aside.keys()[0], true);
+        tx.focus(&s.menus.aside.choices(s)[0].0, true);
     }
 }
 
@@ -346,12 +354,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let (open, reduced) = (s.menus.aside.open && song, s.wheel.reduced.get());
     if open
         && let Some(id) = tx.focused().and_then(|k| k.strip_prefix(LIST))
-        && !s
-            .menus
-            .aside
-            .lists
-            .iter()
-            .any(|p| bare_playlist_id(&p.id.0) == id)
+        && playlists::owned(s, id).is_none()
     {
         tx.focus(PANEL, true);
     }
@@ -381,10 +384,10 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::appearance::zoom_key(s, event, tx) {
         return true;
     }
-    let keys = s.menus.aside.keys();
+    let keys = s.menus.aside.choices(s);
     let at = keys
         .iter()
-        .position(|key| Some(key.as_str()) == tx.focused());
+        .position(|(key, _)| Some(key.as_str()) == tx.focused());
     let to = match (&event.key, event.mods) {
         (Key::Left | Key::Escape, Mods::NONE) => {
             gone(s);
@@ -393,7 +396,7 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         (Key::Text(letters), _) => {
-            let Some(to) = named(s, letters, at) else {
+            let Some(to) = named(&keys, letters, at) else {
                 return false;
             };
             to
@@ -405,28 +408,25 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             to
         }
     };
-    tx.focus(&keys[to], true);
+    tx.focus(&keys[to].0, true);
     if s.menus.aside.high() > s.menus.aside.rect.get()[3] {
         s.wheel.stop();
-        tx.scroll_into_view_in(SCROLL, &keys[to]);
+        tx.scroll_into_view_in(SCROLL, &keys[to].0);
     }
     true
 }
 
 /// The next one after `at` whose name begins with this.
-fn named(s: &State, letters: &str, at: Option<usize>) -> Option<usize> {
+fn named(choices: &[(String, String)], letters: &str, at: Option<usize>) -> Option<usize> {
     let letters = letters.to_lowercase();
-    let lists = s.menus.aside.lists.iter().map(|list| list.title.clone());
-    let acts = [s.tr("New playlist…"), s.tr("All playlists…")];
-    let names: Vec<_> = lists.chain(acts).collect();
-    let n = s.menus.aside.keys().len();
+    let n = choices.len();
     let from = at.map_or(0, |at| at + 1);
     let mut all = (0..n).map(|i| (from + i) % n);
-    all.find(|&i| !letters.trim().is_empty() && names[i].to_lowercase().starts_with(&letters))
+    all.find(|&i| !letters.trim().is_empty() && choices[i].1.to_lowercase().starts_with(&letters))
 }
 
 /// The song goes into this playlist. One that has it says so, and the menu stays.
-fn choose(s: &mut State, tx: &mut Tx, list: (PlaylistId, String)) {
+fn choose(s: &mut State, tx: &mut Tx, list: PlaylistId) {
     let Some((track, source)) = song(s) else {
         return;
     };
@@ -470,12 +470,6 @@ fn line(s: &State, key: &str, name: &str, spoken: &str, picture: El) -> El {
         .child(words)
 }
 
-pub(crate) fn destinations_changed(s: &mut State) {
-    let now = std::time::Instant::now();
-    let lists = &mut s.menus.aside.lists;
-    lists.retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
-}
-
 fn list_key(list: &PlaylistSummary) -> String {
     format!("{LIST}{}", bare_playlist_id(&list.id.0))
 }
@@ -483,35 +477,33 @@ fn list_key(list: &PlaylistSummary) -> String {
 fn list(s: &State, list: &PlaylistSummary) -> El {
     let has = marks::of(s, &list.id) == Some(Holds::All);
     let told = has && marks::tells(s, &list.id);
-    let mut spoken = list.title.clone();
+    let (name, enabled) =
+        playlists::current_playlist(s, &list.id.0).unwrap_or((&list.title, false));
+    let mut spoken = name.to_owned();
     if has {
         spoken = format!("{spoken}, {}", s.tr("already added"));
     }
     let art = list.thumbnail.as_deref();
     let art = art.or_else(|| s.home.playlist_detail(bare_playlist_id(&list.id.0)).0);
-    let (id, to) = (list.id.clone(), (list.id.clone(), list.title.clone()));
+    let (id, to) = (list.id.clone(), list.id.clone());
     let key = list_key(list);
     // Both the tick and the end of a row are lit by their own.
     let tick = playlists::tick(s, has).key(format!("{key}-tick"));
-    line(
-        s,
-        &key,
-        &list.title,
-        &spoken,
-        sleeve(s, &list.id, art, COVER),
-    )
-    .h(HIGH)
-    .children(told.then(|| meta(&s.theme, &s.tr("Already in it")).shrink_by(0.)))
-    .child(el().child(tick))
-    // The mark can come while the pointer is down.
-    .on_aimed_press(
-        move |s| (id.clone(), marks::of(s, &id)),
-        move |s, tx| {
-            if meant(s, tx) {
-                choose(s, tx, to.clone());
-            }
-        },
-    )
+    line(s, &key, name, &spoken, sleeve(s, &list.id, art, COVER))
+        .h(HIGH)
+        .disabled(!enabled)
+        .opacity(if enabled { 1. } else { 0.5 })
+        .children(told.then(|| meta(&s.theme, &s.tr("Already in it")).shrink_by(0.)))
+        .child(el().child(tick))
+        // The mark can come while the pointer is down.
+        .on_aimed_press(
+            move |s| (id.clone(), marks::of(s, &id)),
+            move |s, tx| {
+                if meant(s, tx) {
+                    choose(s, tx, to.clone());
+                }
+            },
+        )
 }
 
 /// Beside the song's menu, which lies at `menu`, and `low` is as far down as a menu goes.
@@ -541,8 +533,6 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         act(ALL, /* tr */ "All playlists…", Glyph::Rows)
             .on_entry(|s, tx| super::apply(s, tx, Pick::Add))
     });
-    // An answer can take a playlist away and move the entries below it.
-    let guard = |row| pop::guard_row(row, SCROLL);
     // Keep every shortcut reachable above the bar in a short or zoomed window.
     let base = if high < aside.high() {
         crate::ui::scroll(SCROLL)
@@ -551,10 +541,10 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
     };
     let rows = base
         .w_full()
-        .children(lists.map(|one| guard(list(s, one))))
+        .children(lists.map(|one| list(s, one)))
         .children(divider)
-        .child(guard(new))
-        .children(all.map(guard));
+        .child(new)
+        .children(all);
     let inside = col()
         .key(PANEL)
         .focusable(true)

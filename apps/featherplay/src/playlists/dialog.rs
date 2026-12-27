@@ -216,33 +216,22 @@ fn help(s: &State, d: &Dialog) -> Option<El> {
 
 // If an answer takes the focused row away, leave the focus on the dialog.
 // Rune would otherwise give Enter to its first command, New playlist.
-pub(super) fn keep_focus(d: &Dialog, changed: bool, tx: &mut Tx) {
-    if !tx.focus_within("playlist-destinations") {
-        return;
-    }
+pub(super) fn keep_focus(s: &State, d: &Dialog, tx: &mut Tx) {
     let here = match tx.focused() {
-        Some(NEW) | None => true,
         Some("playlist-retry") => d
             .library
             .as_ref()
             .is_some_and(|p| !p.complete && !d.refreshing),
-        Some(key) if key.starts_with("destination:") => {
-            !changed
-                || d.library
-                    .as_ref()
-                    .is_some_and(|page| position(&page.rows, key).is_some())
+        key @ Some("playlist-help" | "review-consent") => {
+            key == trouble(d).and_then(|why| why.action_key("playlist-help"))
         }
-        key => key == trouble(d).and_then(|why| why.action_key("playlist-help")),
+        key => key
+            .and_then(|k| k.strip_prefix("destination:"))
+            .is_none_or(|id| owned(s, id).is_some()),
     };
     if !here {
         tx.focus("actions-panel", true);
     }
-}
-
-fn position(rows: &[PlaylistSummary], key: &str) -> Option<usize> {
-    let id = key.strip_prefix("destination:")?;
-    rows.iter()
-        .position(|row| bare_playlist_id(&row.id.0) == id)
 }
 
 // Include the fixed back button and any retry row in the same keyboard
@@ -255,6 +244,10 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         Some(page) => (!page.complete && !d.refreshing, page.rows.as_slice()),
         None => (false, &[][..]),
     };
+    let rows: Vec<_> = rows
+        .iter()
+        .filter(|p| owned(s, &p.id.0).is_some())
+        .collect();
     let count = rows.len();
     let advice = trouble(d).and_then(|why| why.action_key("playlist-help"));
     let back = menus::picked_track(s).is_some();
@@ -279,7 +272,10 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         Some("destination-new") => Some(1),
         Some("playlist-retry") if retry => Some(first + count),
         Some(k) if Some(k) == advice => Some(last),
-        Some(k) => position(rows, k).map(|i| first + i),
+        Some(k) => k
+            .strip_prefix("destination:")
+            .and_then(|id| rows.iter().position(|p| bare_playlist_id(&p.id.0) == id))
+            .map(|i| first + i),
         None => None,
     };
     let Some(next) = menus::menu_step(event, at, last + usize::from(advice.is_some())) else {
@@ -299,18 +295,11 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             tx.scroll_to_instant("playlist-destinations", 0., 0.);
             tx.focus("destination-new", true);
         }
-        i if retry && i == first + count => {
-            tx.scroll_into_view("playlist-retry");
-            tx.focus_when_shown("playlist-retry", true);
-        }
-        i if i == last => {
-            let key = advice.unwrap();
-            tx.scroll_into_view(key);
-            tx.focus_when_shown(key, true);
-        }
+        i if retry && i == first + count => tx.focus("playlist-retry", true),
+        i if i == last => tx.focus(advice.unwrap(), true),
         _ => {
             let i = next - first;
-            let key = destination_key(&rows[i]);
+            let key = destination_key(rows[i]);
             tx.scroll_into_view(&key);
             tx.focus_when_shown(key, true);
         }
@@ -346,15 +335,9 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
         .fill(s.look.tone)
         .center()
         .child(Glyph::Plus.el(18., s.look.ink2));
-    let (rows, retries) = match &d.library {
-        // The words that there is none, or that it is loading, have a row.
-        Some(page) if page.complete => (page.rows.len().max(1), false),
-        Some(page) => (page.rows.len(), true),
-        None => (1, false),
-    };
-    let advice = help(s, d);
-    let actions = usize::from(retries) + usize::from(advice.is_some());
-    let high = ROW * (1 + rows) as f32 + actions as f32 * menus::CHOICE;
+    let rows = d.library.as_ref().map_or(1, |page| page.rows.len().max(1));
+    let retries = d.library.as_ref().is_some_and(|page| !page.complete);
+    let high = ROW * (1 + rows) as f32;
     let foot = if high + LAST <= MOST { LAST } else { 20. };
     let words = |line: &'static str| {
         let line = muted(&s.theme, &s.tr(line));
@@ -418,7 +401,12 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                         },
                     )
                     // A row that is kept learns of its mark by this.
-                    .virtual_rows_version((revision, s.playlists.marks.seen(), count)),
+                    .virtual_rows_version((
+                        revision,
+                        s.home.playlist_version(),
+                        s.playlists.marks.seen(),
+                        count,
+                    )),
             );
         }
         None => {
@@ -427,11 +415,34 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
             ))
         }
     }
-    let list = list.children(retries.then(|| retry(s))).children(advice);
-    let list = col().w_full().shrink().min_h(0.).child(menu::guarded(list));
-    let list = list.key("playlist-picks");
+    // Give recovery buttons their own strip. Once shown it stays outside the
+    // scroll area for this opening, even after a successful retry.
+    const STRIP: f32 = menus::CHOICE + LAST;
     let high = (high + foot).min(MOST);
-    let list = motion::fits(list, high, s.wheel.reduced.get());
+    if retries {
+        d.footer.get_or_init(|| high.min(MOST - STRIP));
+    }
+    let footer = d.footer.get().map(|_| {
+        row()
+            .w_full()
+            .h(STRIP)
+            .pb(LAST)
+            .children(retries.then(|| retry(s).w((frame_parts::wide(width) - 24.) * 0.45)))
+            .children(help(s, d))
+    });
+    let high = d.footer.get().map_or(high, |top| top + STRIP);
+    let list = col()
+        .w_full()
+        .shrink()
+        .min_h(0.)
+        .key("playlist-picks")
+        .child(menu::guarded(list))
+        .children(footer);
+    let list = motion::fits(
+        list,
+        high,
+        s.wheel.reduced.get() || d.footer.get().is_some(),
+    );
     let track = menus::picked_track(s);
     let songs: &[_] = match &d.mode {
         Mode::Add(songs) => songs,
@@ -630,17 +641,21 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
         several: s.playlists.marks.several(),
     };
     let key = destination_key(p);
-    let row = destination_button(s, &key, &p.title, picture, p.count, Some(has)).child(tick(s, on));
-    // The mark can come while the pointer is down.
-    let row = row.on_aimed_press(
-        move |s| (s.playlists.revision, s.playlists.marks.of(&id)),
-        move |s, tx| {
-            if s.playlists.revision == revision && meant(s, tx) {
-                save_to(s, tx, index);
-            }
-        },
-    );
-    parts::pop::guard_row(row, "playlist-destinations")
+    let (title, enabled) = current_playlist(s, &id.0).unwrap_or((&p.title, false));
+    let to = id.clone();
+    destination_button(s, &key, title, picture, p.count, Some(has))
+        .child(tick(s, on))
+        .disabled(!enabled)
+        .opacity(if enabled { 1. } else { 0.5 })
+        // A mark can arrive while the pointer is down.
+        .on_aimed_press(
+            move |s| (s.playlists.revision, id.clone(), s.playlists.marks.of(&id)),
+            move |s, tx| {
+                if s.playlists.revision == revision && meant(s, tx) {
+                    save_to(s, tx, to.clone());
+                }
+            },
+        )
 }
 
 pub(super) fn import_wait(s: &State) -> Option<String> {
@@ -846,41 +861,20 @@ fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
         title.map(str::to_owned),
         s.source(),
     ));
-    let now = std::time::Instant::now();
-    if let Some(dialog) = &mut s.playlists.dialog
-        && let Some(page) = &mut dialog.library
-    {
-        let before = page.rows.len();
-        page.rows
-            .retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
-        if page.rows.len() != before {
-            s.playlists.revision = s.playlists.revision.wrapping_add(1);
-            if dialog.refreshing {
-                dialog.refreshing = false;
-                page.complete = false;
-            }
-        }
-    }
-    menus::destinations_changed(s);
     crate::search::playlists_changed(s);
     crate::quick::playlists_changed(s);
 }
 
-fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
+fn save_to(s: &mut State, tx: &mut Tx, to: PlaylistId) {
     let Some(Dialog {
         source,
         mode: Mode::Add(songs),
-        library: Some(page),
         picks,
         ..
     }) = &s.playlists.dialog
     else {
         return;
     };
-    let Some(dest) = page.rows.get(index).filter(|p| destination(p)) else {
-        return;
-    };
-    let to = (dest.id.clone(), dest.title.clone());
     let consume = *picks && s.playlists.selection.on(source);
     let (source, songs) = (source.clone(), songs.clone());
     // One that has them stays to choose another.

@@ -3,7 +3,6 @@
 //! that one's size.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -53,55 +52,9 @@ pub(crate) struct Presses {
     brought: Cell<Option<u64>>,
     /// What the button was for that the last one went down on.
     aimed: Cell<Option<u64>>,
-    /// Rune reports a layout in the next frame, after the pointer may have moved.
-    drawn: [Pointer; 2],
-    rows: HashMap<u64, Row>,
-    opened_list: Option<(u64, u64)>,
-    pressed_row: Option<u64>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Pointer {
-    frame: u64,
-    time: f64,
-    at: [f32; 2],
-    movement: u64,
-    scrolled: bool,
-}
-
-#[derive(Default)]
-struct Row {
-    rect: [f32; 4],
-    /// Which pointer movement the row came after, and when it can answer.
-    wait: Option<(u64, f64)>,
-}
-
-fn identity(value: impl Hash) -> u64 {
-    let mut hash = DefaultHasher::new();
-    value.hash(&mut hash);
-    hash.finish()
 }
 
 impl Presses {
-    pub(crate) fn pointer(&mut self, at: [f32; 2], movement: u64, scrolled: bool, tx: &Tx) {
-        if self.drawn[0].frame != tx.frame_id() {
-            self.drawn[1] = self.drawn[0];
-            self.drawn[0] = Pointer {
-                frame: tx.frame_id(),
-                time: tx.clock(),
-                at,
-                movement,
-                scrolled,
-            };
-        } else {
-            self.drawn[0].scrolled |= scrolled;
-        }
-    }
-
-    pub(super) fn placed(&mut self, list: &str, tx: &Tx) {
-        self.opened_list = Some((identity(list), tx.frame_id()));
-    }
-
     /// The rest of the double click that opened a dialog is not an answer.
     pub(crate) fn opened(&self) {
         self.brought.set(Some(self.run.get()));
@@ -136,73 +89,6 @@ impl Presses {
             self.run.set(self.run.get() + 1);
         }
     }
-}
-
-/// For lists that an answer can change. A different row has to stand under
-/// a resting pointer for a moment. Menus that only the listener changes
-/// take every press at once.
-/// Read the clock on down, never wake the window to expire the wait.
-pub(crate) fn guard_row(mut row: El, list: &str) -> El {
-    let key = identity((list, row.key_ref().unwrap()));
-    let scope = identity(list);
-    let list = list.to_owned();
-    let press = row.handlers.on_press.take().unwrap();
-    row.handlers.on_press = Some(Rc::new(move |s, tx| {
-        if tx.press_point().is_none()
-            || s.as_ref()
-                .cast::<State>()
-                .is_some_and(|s| s.presses.pressed_row == Some(key))
-        {
-            press(s, tx);
-        }
-    }));
-    let unmount = row.handlers.on_unmount.take();
-    row.handlers.on_unmount = Some(Rc::new(move |mut s, tx| {
-        if let Some(s) = s.reborrow().cast::<State>() {
-            s.presses.rows.remove(&key);
-        }
-        if let Some(unmount) = &unmount {
-            unmount(s, tx);
-        } else {
-            tx.live_only();
-        }
-    }));
-    row.chain_on_layout_tx(move |s: &mut State, rect, tx| {
-        tx.live_only();
-        let p = &mut s.presses;
-        let [now, last] = p.drawn;
-        let then = if now.frame == tx.frame_id() {
-            last
-        } else {
-            now
-        };
-        let here = |[x, y, w, h]: [f32; 4]| {
-            (x..x + w).contains(&then.at[0]) && (y..y + h).contains(&then.at[1])
-        };
-        let row = p.rows.entry(key).or_default();
-        let before = std::mem::replace(&mut row.rect, rect);
-        if !here(rect)
-            || then.scrolled
-            || s.wheel.turned(&list, tx)
-            || p.opened_list == Some((scope, then.frame))
-        {
-            row.wait = None;
-        } else if !here(before) {
-            row.wait = Some((then.movement, then.time + 0.35));
-        }
-    })
-    .chain_on_pressing_change_handler(BoolHandler::new(
-        move |s: &mut State, down, tx: &mut Tx| {
-            tx.live_only();
-            if down {
-                let wait = s.presses.rows.get(&key).and_then(|row| row.wait);
-                let early = wait.is_some_and(|(movement, until)| {
-                    movement == s.wheel.movement.get() && tx.clock() < until
-                });
-                s.presses.pressed_row = (!early).then_some(key);
-            }
-        },
-    ))
 }
 
 /// Counts the presses for all of the window, also while a menu keeps them from the rest.
@@ -254,7 +140,11 @@ impl Aimed for El {
         what: impl Fn(&State) -> T + 'static,
         act: impl Fn(&mut State, &mut Tx) + 'static,
     ) -> El {
-        let what = Rc::new(move |s: &State| Some(identity(what(s))));
+        let what = Rc::new(move |s: &State| {
+            let mut hash = DefaultHasher::new();
+            what(s).hash(&mut hash);
+            Some(hash.finish())
+        });
         let begins = what.clone();
         // Others may want to know of the same press, such as what reads a page ahead.
         self.chain_on_pressing_change_handler(BoolHandler::new(

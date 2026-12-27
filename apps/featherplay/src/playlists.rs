@@ -150,6 +150,7 @@ struct Dialog {
     /// Only submission from the selection bar or its menu consumes the picks.
     picks: bool,
     refreshing: bool,
+    footer: std::cell::OnceCell<f32>,
     library: Option<LibraryRead<Vec<PlaylistSummary>>>,
 }
 
@@ -171,11 +172,15 @@ impl EditTarget {
     }
 }
 
-pub(crate) fn owned<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+pub(crate) fn current_playlist<'a>(s: &'a State, id: &str) -> Option<(&'a str, bool)> {
     if !s.signed_in || crate::account::pending(s) || s.browse.saves.gone(id) {
         return None;
     }
-    let (name, mine) = s.home.sidebar_playlist(id)?;
+    s.home.sidebar_playlist(id)
+}
+
+pub(crate) fn owned<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    let (name, mine) = current_playlist(s, id)?;
     mine.then_some(name)
 }
 
@@ -237,6 +242,7 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
         mode,
         picks,
         refreshing: false,
+        footer: Default::default(),
         library: None,
     });
     if let Some(Dialog {
@@ -246,15 +252,8 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
     {
         let songs = songs.clone();
         marks::ask(s, &source, &songs);
-        // Only lists this login can write to. Ownership checks for the
-        // rename and delete menu still wait for their own fresh answer.
-        if let Some(mut page) = s.home.destinations()
-            && let Some(dialog) = &mut s.playlists.dialog
-        {
-            s.browse
-                .saves
-                .mend_destinations(&mut page.rows, std::time::Instant::now());
-            dialog.library = Some(page);
+        if let Some(dialog) = &mut s.playlists.dialog {
+            dialog.library = s.home.destinations();
         }
     }
     if needs_library && s.signed_in && source.signed_in() {
@@ -301,54 +300,44 @@ fn destinations_read(
         complete: false,
         error: Some(error),
     });
-    s.browse.saves.mend_destinations(&mut page.rows, asked);
-    s.home.playlist_answers(page.rows.iter(), page.complete);
-    let known = dialog.library.as_ref();
-    // An omitted list can come on another page. An explicit loss of
-    // ownership takes effect immediately, even on an incomplete read.
-    if !page.complete
-        && let Some(old) = known
-    {
-        let present: HashSet<_> = page
-            .rows
-            .iter()
-            .map(|p| bare_playlist_id(&p.id.0))
-            .collect();
-        let missing: Vec<_> = old
-            .rows
-            .iter()
-            .filter(|p| !present.contains(bare_playlist_id(&p.id.0)))
-            .cloned()
-            .collect();
-        page.rows.extend(missing);
+    // The picker reads the same unfiltered library as the sidebar.
+    use featherplay_store::LibraryList;
+    use featherplay_ytm::HomeItem;
+    let mut items: Vec<_> = page.rows.into_iter().map(HomeItem::Playlist).collect();
+    if page.complete || !items.is_empty() {
+        s.browse
+            .saves
+            .mend_kind(LibraryList::Playlists, &mut items, asked, page.complete);
+        s.home.playlist_cards(&items, page.complete);
     }
-    let mut ids = HashSet::new();
-    page.rows
-        .retain(|p| destination(p) && ids.insert(bare_playlist_id(&p.id.0).to_owned()));
-    if let Some(old) = known {
-        // Leave choices under the pointer. Retire a press if a row went away.
-        let order: std::collections::HashMap<_, _> = old
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (bare_playlist_id(&p.id.0), i))
-            .collect();
-        page.rows.sort_by_key(|p| {
-            order
-                .get(bare_playlist_id(&p.id.0))
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-        if page.rows.len() < old.rows.len()
-            || old
-                .rows
-                .iter()
-                .zip(&page.rows)
-                .any(|(a, b)| !same(&a.id, &b.id))
-        {
-            s.playlists.revision = revision.wrapping_add(1);
+    // Keep every slot for this opening. A missing row stays disabled, and can
+    // become available in the same position if a later read restores it.
+    let mut rows = dialog
+        .library
+        .take()
+        .map(|old| old.rows)
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
+    let slots: std::collections::HashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (bare_playlist_id(&p.id.0).to_owned(), i))
+        .collect();
+    for item in items {
+        let HomeItem::Playlist(p) = item else {
+            continue;
+        };
+        let key = bare_playlist_id(&p.id.0);
+        if !seen.insert(key.to_owned()) {
+            continue;
+        }
+        if let Some(&slot) = slots.get(key) {
+            rows[slot] = p;
+        } else if destination(&p) {
+            rows.push(p);
         }
     }
+    page.rows = rows;
     dialog.library = Some(page);
 }
 
@@ -566,7 +555,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                 }
                 let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
                 let distinct = lists.len();
-                let rows = lists
+                let rows: Vec<_> = lists
                     .into_iter()
                     .cycle()
                     .take(n)
@@ -575,12 +564,15 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                         if i >= distinct {
                             row.id.0.push_str(&format!("-{i}"));
                         }
+                        row.owned = true;
                         row
                     })
                     .collect();
                 s.playlists.revision += 1;
+                let page = LibraryRead::complete(rows);
+                s.home.playlist_answers(page.rows.iter(), true);
                 if let Some(d) = &mut s.playlists.dialog {
-                    d.library = Some(LibraryRead::complete(rows));
+                    d.library = Some(page);
                 }
             }
             Err(_) => show(s, source, Mode::Add(some), ""),
@@ -599,6 +591,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                 let row = page.rows.get_mut(1).ok_or("Too few playlists")?;
                 row.title =
                     "Everything we played on the long drive to the coast last summer".into();
+                s.home.playlist_answers(page.rows.iter(), true);
                 s.playlists.revision += 1;
             }
             let holds = if name == "some" {

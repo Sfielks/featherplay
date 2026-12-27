@@ -27,7 +27,6 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let bar_top = state.wheel.bar_top.clone();
     let foot = state.wheel.foot.clone();
     let (at, still) = (state.wheel.at.clone(), state.wheel.still.clone());
-    let movement = state.wheel.movement.clone();
     let blind = state.wheel.blind.clone();
     let waits = state.wheel.card_waits.clone();
     app.with_state(state)
@@ -37,11 +36,8 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
             // spinning the wheel can move the mouse a few points in place.
             let pos = event.pos();
             // Windows sends moves without a movement now and then.
-            if at.replace(pos) != pos {
-                movement.set(movement.get().wrapping_add(1));
-                if still.replace(false) | waits.get() {
-                    wake();
-                }
+            if at.replace(pos) != pos && (still.replace(false) | waits.get()) {
+                wake();
             }
             if middle.observe(event.kind(), pos) {
                 wake();
@@ -135,7 +131,6 @@ pub(crate) struct Wheel {
     low: Cell<bool>,
     /// Where the pointer was last, and whether it has yet to move.
     pub at: Rc<Cell<[f32; 2]>>,
-    pub movement: Rc<Cell<u64>>,
     still: Rc<Cell<bool>>,
     /// Whether that was so when it was pressed.
     blind: Rc<Cell<bool>>,
@@ -540,12 +535,6 @@ fn clear_of_bar(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    s.presses.pointer(
-        s.wheel.at.get(),
-        s.wheel.movement.get(),
-        s.wheel.scrolled.get().is_some(),
-        tx,
-    );
     let end = clear_of_bar(s, tx);
     let ticks = s.wheel.poll(tx);
     let dirty = end | anchor::poll(s, tx) | (low(s) != s.wheel.low.get());

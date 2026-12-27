@@ -113,9 +113,9 @@ fn crossing_the_row_opens_nothing_and_resting_on_it_does() {
         rt.state
             .menus
             .aside
-            .keys()
+            .choices(&rt.state)
             .iter()
-            .filter(|key| there(key))
+            .filter(|(key, _)| there(key))
             .count()
     };
     rt.frame(0.);
@@ -178,10 +178,11 @@ fn a_deleted_shortcut_does_not_hand_its_press_to_the_next_playlist() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = opened(3);
     let [x, y] = middle(&rt, "aside-list-PLAutumn");
+    let next = middle(&rt, "aside-list-PLBridges");
     rt.pointer_move(x, y);
     rt.update(|s, _| {
         s.browse.saves.edit("PLAutumn", None);
-        destinations_changed(s);
+        crate::home::playlist_changed(s, &PlaylistId("PLAutumn".into()), None);
     });
     rt.frame(0.);
     rt.pointer_down(x, y);
@@ -189,7 +190,12 @@ fn a_deleted_shortcut_does_not_hand_its_press_to_the_next_playlist() {
     rt.frame(0.);
     assert!(is_open(&rt));
     assert!(written(&rt.state, "Bridges").is_empty());
-    assert_eq!(middle(&rt, "aside-list-PLBridges"), [x, y]);
+    assert!(written(&rt.state, "Autumn").is_empty());
+    assert_eq!(middle(&rt, "aside-list-PLAutumn"), [x, y]);
+    assert!(rt.find_by_role("menuitem", "Autumn").unwrap().disabled);
+    assert_eq!(middle(&rt, "aside-list-PLBridges"), next);
+    press(&mut rt, Key::Home);
+    assert_eq!(rt.presented_focus_key(), Some("aside-list-PLBridges"));
 }
 
 #[test]
@@ -228,7 +234,7 @@ fn a_ticked_one_takes_nothing_and_another_takes_the_song_the_menu_is_of() {
     crate::probe::wait(&mut rt.state, |s| Ok(s.said().is_some())).unwrap();
     assert_eq!(written(&rt.state, "Autumn"), [song.0]);
     // It is the likeliest one from now on, before the first of the library.
-    let first = rt.state.home.own_playlists(1, true, |_| false).0;
+    let first = rt.state.home.own_playlists(1, true).0;
     assert_eq!(first[0].title, "Autumn");
 }
 
@@ -366,7 +372,7 @@ fn what_songs_were_added_to_comes_before_what_was_played() {
     let lists = lists.map(HomeItem::Playlist);
     crate::home::library(&mut s.home, &lists, LibraryList::Playlists);
     let names = |s: &State| {
-        let (lists, whole) = s.home.own_playlists(9, true, |id| id == "PLNew");
+        let (lists, whole) = s.home.own_playlists(9, true);
         assert!(whole);
         let names = lists.into_iter().map(|list| list.title);
         names.collect::<Vec<_>>().join(" ")
@@ -376,7 +382,8 @@ fn what_songs_were_added_to_comes_before_what_was_played() {
         crate::home::filled(s, &PlaylistId(format!("VLPL{name}")), name);
     };
     add(&mut s, "Coffee");
-    add(&mut s, "New");
+    crate::playlists::confirmed(&mut s, &PlaylistId("PLNew".into()), "New", true, None, [])
+        .unwrap();
     add(&mut s, "Bridges");
     assert_eq!(names(&s), "New Coffee Autumn");
     crate::home::playlist_changed(&mut s, &PlaylistId("PLNew".into()), None);

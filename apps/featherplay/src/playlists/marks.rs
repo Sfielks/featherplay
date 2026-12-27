@@ -308,9 +308,13 @@ pub(crate) fn press(
     s: &mut State,
     tx: &mut Tx,
     source: Arc<Source>,
-    to: (PlaylistId, String),
+    id: PlaylistId,
     songs: Vec<Track>,
 ) -> bool {
+    let Some(title) = owned(s, &id.0).filter(|_| menus::current(s, &source)) else {
+        return false;
+    };
+    let to = (id, title.to_owned());
     let marks = &s.playlists.marks;
     let mine = marks.source.ptr_eq(&Arc::downgrade(&source)) && marks.songs == asked(&songs);
     if mine && marks.of(&to.0) == Some(Holds::All) {

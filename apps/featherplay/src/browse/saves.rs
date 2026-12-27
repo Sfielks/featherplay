@@ -125,20 +125,6 @@ impl Saves {
         });
     }
 
-    /// The picker only reads destinations. A filtered reply cannot confirm
-    /// a deletion or settle a change for the library itself.
-    pub(crate) fn mend_destinations(&self, rows: &mut Vec<PlaylistSummary>, asked: Instant) {
-        for save in self.changes.iter().rev() {
-            if !save.known(asked)
-                && let HomeItem::Playlist(p) = &save.item
-                && (!save.on || p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0))
-            {
-                lay(std::slice::from_ref(save), rows);
-            }
-        }
-        rows.retain_mut(|p| self.keep(&p.id.0, &mut p.title, asked));
-    }
-
     /// Reads started before the service caught up include pages kept for Back.
     pub(crate) fn title(&self, id: &str, asked: Instant) -> Option<&str> {
         let (at, title) = self.edits.get(bare_playlist_id(id))?.as_ref()?;
@@ -287,7 +273,7 @@ impl Saves {
         (!save.known(then)).then_some(save.on)
     }
 
-    /// An answer for a list that the sidebar reads.
+    /// An answer for a list that the sidebar or the picker reads.
     pub(crate) fn mend_kind(
         &mut self,
         list: featherplay_store::LibraryList,

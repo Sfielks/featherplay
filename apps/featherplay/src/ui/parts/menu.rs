@@ -226,11 +226,8 @@ pub(crate) fn guarded(mut list: El) -> El {
         true
     }));
     let mount = list.handlers.on_mount.take();
-    list.handlers.on_mount = Some(Rc::new(move |mut s, tx| {
+    list.handlers.on_mount = Some(Rc::new(move |s, tx| {
         opening.set(true);
-        if let Some(s) = s.reborrow().cast::<State>() {
-            s.presses.placed(&key, tx);
-        }
         if let Some(mount) = &mount {
             mount(s, tx);
         } else {

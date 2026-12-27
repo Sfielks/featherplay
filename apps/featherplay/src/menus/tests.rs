@@ -739,6 +739,23 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
     press(&mut rt, Key::Escape);
     menu(&mut rt, &rows, back);
     all_lists(&mut rt);
+    // The fresh account library supersedes the nine cached PLown rows.
+    crate::browse::tests::wait_for(&mut rt, "fresh playlists", |rt| {
+        rt.state.home.sidebar_playlist("PLown0").is_none()
+    });
+    let lists = rt
+        .state
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .library_playlists()
+        .unwrap();
+    let own = lists.iter().find(|p| p.owned).unwrap();
+    let key = format!(
+        "aside-list-{}",
+        featherplay_ytm::convert::bare_playlist_id(&own.id.0)
+    );
     settle(&mut rt);
     assert_eq!(middle(&rt, "picker-back"), back);
     let mut sent = rt.state.transport.capture_actions();
@@ -756,7 +773,8 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
         rt.pointer_down(add.0, add.1);
         rt.pointer_up(add.0, add.1);
         rt.frame(0.1);
-        assert!(rt.find("aside-list-PLown0").is_some());
+        assert!(rt.find(&key).is_some());
+        assert!(rt.find("aside-list-PLown0").is_none());
         press(&mut rt, Key::Escape);
         assert!(rt.find("song-add").is_some());
     }

@@ -82,7 +82,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   If you have more than six, you get five and **All playlists…**. Press `Right` to enter
   the menu and `Left` or `Esc` to go back. In a window narrower than 800 pixels, clicking
   **Add to playlist** opens the full list. Playlists already known to be yours appear
-  while the list refreshes. If the rest don't load, choose **Try again** below them.
+  while the list refreshes. New rows appear at the end. A playlist you can no
+  longer add to stays dimmed until you close the list. If the rest don't load,
+  choose **Try again** below them.
   If prompted, use **Open in browser** to review consent or **Sign in** to renew your session.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
@@ -94,7 +96,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   it's ready, unless you opened another form. A playlist made from selected songs
   keeps repeated songs. When you start with songs or save
   **Up next**, choose **Open** in the message to see the new playlist.
-  **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
+  **Playlist menu** lets you rename or delete your own playlists. If the name changes
+  while you decide, featherplay asks again with the new name. You can undo a rename
   from the message over the player bar. If the playlist is playing, its name changes
   in **Up next** and on Home too. Its radio keeps its name. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked

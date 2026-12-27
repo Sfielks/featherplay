@@ -300,7 +300,11 @@ fn update_library(home: &mut Home, items: &[HomeItem], list: LibraryList, comple
         _ => return,
     };
     if list == LibraryList::Playlists {
-        home.playlist_cards(items, complete);
+        let rows = items.iter().filter_map(|item| match item {
+            HomeItem::Playlist(p) => Some(p),
+            _ => None,
+        });
+        home.playlist_answers(rows, complete);
     }
     let sc = &mut home.shortcuts;
     sc.refreshed[slot] = complete;
@@ -638,11 +642,7 @@ pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
 
 impl Home {
     pub(crate) fn playlist_cards(&mut self, items: &[HomeItem], complete: bool) {
-        let rows = items.iter().filter_map(|item| match item {
-            HomeItem::Playlist(p) => Some(p),
-            _ => None,
-        });
-        self.playlist_answers(rows, complete);
+        update_library(self, items, LibraryList::Playlists, complete);
     }
 
     /// Every live list reports the name and owner together. The first occurrence
@@ -685,6 +685,10 @@ impl Home {
         self.shortcuts.sidebar_order += 1;
     }
 
+    pub(crate) fn playlist_version(&self) -> u64 {
+        self.shortcuts.sidebar_order
+    }
+
     /// Only a live answer for this login can say which lists are ours.
     pub(crate) fn destinations(
         &self,
@@ -709,13 +713,8 @@ impl Home {
     }
 
     /// The account's own playlists, the likeliest for one more song first, at most this many,
-    /// and whether all of them are known. `made` says which were made since they were read.
-    pub(crate) fn own_playlists(
-        &self,
-        most: usize,
-        suggest: bool,
-        made: impl Fn(&str) -> bool,
-    ) -> (Vec<PlaylistSummary>, bool) {
+    /// and whether all of them are known.
+    pub(crate) fn own_playlists(&self, most: usize, suggest: bool) -> (Vec<PlaylistSummary>, bool) {
         let sc = &self.shortcuts;
         let library = &sc.stored.library[Kind::Playlist as usize];
         let played = sc.learned.played.iter().chain(&sc.stored.record.played);
@@ -725,13 +724,13 @@ impl Home {
         let mine = |e: &&Entry| {
             e.kind == Kind::Playlist
                 && e.valid()
-                && (matches!(sc.playlists.get(&e.id), Some((_, true))) || made(&e.id))
+                && matches!(sc.playlists.get(&e.id), Some((_, true)))
         };
         let mut seen = HashSet::new();
         let lists = known.filter(mine).filter(|e| seen.insert(e.id.as_str()));
         // What was noted can have an earlier name.
         let named = |e| library.iter().find(|l| l.same(e)).unwrap_or(e);
-        let lists = lists.take(most).map(|e| match named(e).item() {
+        let lists = lists.take(most).map(|e| match sc.card_of(named(e)) {
             HomeItem::Playlist(list) => list,
             _ => unreachable!("a playlist"),
         });

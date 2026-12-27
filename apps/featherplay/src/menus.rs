@@ -8,7 +8,6 @@ mod song;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod tests;
 
-pub(crate) use aside::destinations_changed;
 pub(crate) use card::{Gathered, Many, artist_radio, gather, many, open_card, ready};
 use popup::{Anchor, Shown};
 pub(crate) use popup::{poll, view as popup};

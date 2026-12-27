@@ -30,16 +30,18 @@ Notable changes to featherplay, newest first. The format follows
 - **Copy to a new playlist…** makes your own copy of a playlist or Liked songs.
   Choose the order and who can see it. **New playlist** keeps repeated songs and
   shows the count once featherplay can check it.
-- Hover over **Add to playlist** for recent playlists. A tick marks those that
-  already have the song. When adding several songs, featherplay skips the ones
+- Hover over **Add to playlist** for recent playlists. Rows stay in place as the
+  list refreshes. A tick marks playlists that already have the song.
+  When adding several songs, featherplay skips the ones
   it recognises as duplicates
   ([#53](https://github.com/candygoogy/featherplay/issues/53)).
 - Drag songs, albums or artists onto a sidebar playlist or **New playlist**. Drop a
   song on **Liked songs** to like it. You can undo additions and renames.
 - When a copy or import creates a playlist, the success message offers **Open**
   and **Delete…**. After **Add the rest**, it offers **Open** only.
-  featherplay asks for confirmation before deleting the playlist. If the count
-  is late, the import keeps its playlist and the record of songs sent.
+  If the count is late, the import keeps its playlist and the record of songs sent.
+- featherplay asks before deleting a playlist. If its name changes while you
+  decide, Rename and Delete ask again with the new name.
 - Playlists include the audio of videos that aren't music. The last line tells you
   how many items were unavailable.
 - Mixes, Recaps and personalised playlists show their covers. If a cover fails to

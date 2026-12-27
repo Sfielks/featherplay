@@ -139,43 +139,102 @@ fn the_cached_picker_skips_an_overlapping_page() {
 }
 
 #[cfg(feature = "probe")]
-fn replaced(
-    rt: &mut rune::Runtime<State>,
-    key: &str,
-    rows: std::ops::Range<usize>,
-    id: &str,
-) -> (f32, f32) {
-    let point = rt.find(key).unwrap();
-    rt.pointer_move(point.0, point.1);
-    refresh_picker(rt, rows);
-    let [_, y, _, h] = rt.presented(&format!("destination:{id}")).unwrap().0;
-    assert!((y..y + h).contains(&point.1));
-    tap(rt, point);
-    if !dialog_open(&rt.state) {
-        probe_wait(rt, |s| s.said().is_some());
-    }
-    assert!(written(&rt.state, id).is_empty(), "{id}");
-    assert!(dialog_open(&rt.state));
-    point
-}
-
-#[cfg(feature = "probe")]
 #[test]
-fn a_playlist_moving_under_the_pointer_waits_for_a_new_aim() {
+fn refresh_at_eighty_percent_keeps_the_target() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
+    rt.update(|s, _| s.settings.zoom = 80);
+    rt.set_viewport((1400., 1000.), 1.);
+    rt.frame(0.);
     rt.settle_all();
-    let (x, y) = replaced(&mut rt, "destination:PL1", 1..3, "PL2");
-    // Even a small movement onto that same row counts at once.
-    rt.pointer_move(x + 1., y);
-    tap(&mut rt, (x + 1., y));
+    rt.frame(0.5);
+    let (x, y) = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    refresh_picker(&mut rt, 1..3);
+    assert_eq!(rt.find("destination:PL1"), Some((x, y)));
+    tap(&mut rt, (x, y));
     probe_wait(&mut rt, |s| s.said().is_some());
-    assert_eq!(written(&rt.state, "PL2"), ["song"]);
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
 }
 
 #[cfg(feature = "probe")]
 #[test]
-fn a_playlist_replacing_sign_in_waits_for_a_new_aim() {
+fn drifting_after_press_cannot_choose_another_playlist() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    let (x, y) = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.02);
+    refresh_picker(&mut rt, 1..3);
+    rt.frame(0.02);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 1., y);
+    rt.frame(0.01);
+    rt.pointer_up(x + 1., y);
+    rt.frame(0.);
+    if !dialog_open(&rt.state) {
+        probe_wait(&mut rt, |s| s.said().is_some());
+    }
+    assert!(written(&rt.state, "PL2").is_empty());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn refreshing_at_the_wheel_limit_keeps_the_target() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    refresh_picker(&mut rt, 0..50);
+    rt.settle_all();
+    let (x, y) = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    rt.wheel(x, y, 104.);
+    refresh_picker(&mut rt, 1..50);
+    assert_eq!(rt.find("destination:PL1"), Some((x, y)));
+    tap(&mut rt, (x, y));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn losing_another_row_does_not_cancel_a_held_press() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    let (x, y) = rt.find("destination:PL0").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(0.);
+    refresh_picker(&mut rt, 0..2);
+    assert_eq!(rt.find("destination:PL0"), Some((x, y)));
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(!dialog_open(&rt.state));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL0"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_touch_at_the_mouse_position_selects_the_same_playlist() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    let (x, y) = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    refresh_picker(&mut rt, 1..3);
+    rt.touch(1, rune::TouchPhase::Started, x, y, rt.clock());
+    rt.touch(1, rune::TouchPhase::Ended, x, y, rt.clock() + 0.05);
+    rt.frame(0.);
+    assert!(!dialog_open(&rt.state));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn no_playlist_takes_the_place_of_sign_in_or_retry() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for reduced in [true, false] {
         let (mut rt, _) = adding(&["song"]);
@@ -195,17 +254,19 @@ fn a_playlist_replacing_sign_in_waits_for_a_new_aim() {
         rt.update(|s, _| drop(s.hold_reply(read_destinations)));
         rt.frame(0.);
         assert_eq!(rt.find("playlist-help"), Some(point));
-        replaced(&mut rt, "playlist-help", 0..5, "PL4");
-        // The list can still be growing under the pointer.
-        for _ in 0..6 {
+        let retry = rt.find("playlist-retry").unwrap();
+        rt.pointer_move(point.0, point.1);
+        refresh_picker(&mut rt, 0..50);
+        for at in [point, retry] {
             rt.frame(0.02);
+            tap(&mut rt, at);
+            assert!(dialog_open(&rt.state));
+            let [_, top, _, h] = rt.presented("playlist-destinations").unwrap().0;
+            assert!(at.1 >= top + h);
         }
-        tap(&mut rt, point);
-        assert!(dialog_open(&rt.state));
-        rt.frame(0.24);
-        tap(&mut rt, point);
-        probe_wait(&mut rt, |s| s.said().is_some());
-        assert_eq!(written(&rt.state, "PL4"), ["song"]);
+        crate::probe::press(&mut rt, Key::End);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some("destination:PL49"));
     }
 }
 
@@ -218,7 +279,17 @@ fn enter_follows_the_focused_playlist_when_an_earlier_row_disappears() {
         crate::probe::press(&mut rt, Key::End);
         crate::probe::press(&mut rt, Key::Up);
         assert!(rt.find_by_role("button", "PL1").unwrap().focused);
+        let gone = format!("destination:PL{removed}");
+        let at = rt.presented(&gone).unwrap().0;
         refresh_picker(&mut rt, (0..3).filter(|&i| i != removed));
+        let (place, opacity) = rt.presented(&gone).unwrap();
+        assert_eq!(at, place);
+        assert!(opacity <= 0.5);
+        assert!(
+            rt.find_by_role("button", &format!("PL{removed}"))
+                .unwrap()
+                .disabled
+        );
         if removed == 0 {
             assert!(rt.find_by_role("button", "PL1").unwrap().focused);
             crate::probe::press(&mut rt, Key::Enter);
@@ -233,6 +304,18 @@ fn enter_follows_the_focused_playlist_when_an_earlier_row_disappears() {
                 rt.presented_focus_key()
             );
             assert!(written(&rt.state, "PL2").is_empty());
+            crate::probe::press(&mut rt, Key::Home);
+            for _ in 0..3 {
+                crate::probe::press(&mut rt, Key::Down);
+            }
+            assert_eq!(rt.presented_focus_key(), Some("destination:PL2"));
+            rt.update(|s, _| {
+                let d = s.playlists.dialog.take().unwrap();
+                drop(s.hold_reply(|s| show(s, d.source, d.mode, "")));
+            });
+            rt.frame(0.);
+            assert!(rt.presented(&gone).is_none());
+            assert!(rt.presented("destination:PL2").is_some());
         }
     }
 }
@@ -245,19 +328,13 @@ fn scrolling_the_picker_by_hand_allows_an_immediate_click() {
     refresh_picker(&mut rt, 0..100);
     let point = rt.find("destination:PL1").unwrap();
     rt.pointer_move(point.0, point.1);
-    // A scroll from the app puts a different playlist there too.
-    rt.update(|_, tx| tx.scroll_to_instant("playlist-destinations", 0., 104.));
-    rt.frame(0.);
-    assert_eq!(rt.find("destination:PL3"), Some(point));
-    tap(&mut rt, point);
-    assert!(dialog_open(&rt.state));
     rt.frame(0.);
     rt.wheel(point.0, point.1, -104.);
     rt.frame(0.);
-    assert_eq!(rt.find("destination:PL5"), Some(point));
+    assert_eq!(rt.find("destination:PL3"), Some(point));
     tap(&mut rt, point);
     probe_wait(&mut rt, |s| s.said().is_some());
-    assert_eq!(written(&rt.state, "PL5"), ["song"]);
+    assert_eq!(written(&rt.state, "PL3"), ["song"]);
 }
 
 #[cfg(feature = "probe")]
@@ -385,7 +462,12 @@ fn the_picker_grows_below_new_playlist_and_scrolls_to_the_last_choices() {
             rt.settle_all();
             rt.frame(0.);
             assert_eq!(rt.presented_focus_key(), Some(focus));
-            let [_, top, _, high] = rt.presented("playlist-destinations").unwrap().0;
+            let bounds = if focus == last {
+                "playlist-destinations"
+            } else {
+                "actions-panel"
+            };
+            let [_, top, _, high] = rt.presented(bounds).unwrap().0;
             let [_, y, _, h] = rt.presented(focus).unwrap().0;
             assert!(
                 y >= top && y + h <= top + high,
@@ -484,9 +566,12 @@ fn playlist_change_retires_the_pressed_destination_in_the_open_picker() {
     let rows = &d.library.as_ref().unwrap().rows;
     assert_eq!(
         rows.iter().map(|p| p.id.0.as_str()).collect::<Vec<_>>(),
-        ["PL0", "PL2"]
+        ["PL0", "PL1", "PL2"]
     );
-    assert_ne!(rt.state.playlists.revision, revision);
+    assert_eq!(rt.state.playlists.revision, revision);
+    assert_eq!(rt.presented(key).unwrap().0, [x, y, w, h]);
+    assert!(owned(&rt.state, "PL1").is_none());
+    assert!(written(&rt.state, "PL1").is_empty());
 }
 
 #[cfg(feature = "probe")]
@@ -635,9 +720,7 @@ fn dragging_playing_next_and_adding_use_the_same_liked_songs() {
     pick_two(&mut rt);
     rt.click("picked-add");
     rt.update(|s, _| {
-        s.playlists.revision += 1;
-        let rows = vec![summary("PLtarget", true)];
-        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
+        seed_picker(s, vec![summary("PLtarget", true)]);
     });
     rt.frame(0.1);
     choose(&mut rt, 0);
@@ -676,9 +759,7 @@ fn cancelling_the_picker_returns_to_the_selection_until_it_is_sent() {
     }
     press(&mut rt, Key::Enter);
     rt.update(|s, _| {
-        s.playlists.revision += 1;
-        let rows = vec![summary("PLtarget", true)];
-        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
+        seed_picker(s, vec![summary("PLtarget", true)]);
     });
     rt.frame(0.);
     choose(&mut rt, 0);
@@ -898,13 +979,9 @@ fn add_keeps_known_destinations_while_asking_again() {
     for (name, owned) in [("PLriver", true), ("PLgarden", false)] {
         let rows = vec![summary(name, owned)];
         destinations_read(&mut s, revision, asked, Ok(LibraryRead::partial(rows)));
-        if owned {
-            assert_eq!(ids(&s), ["PLgarden", "PLriver"]);
-            assert_eq!(s.playlists.revision, revision);
-        } else {
-            assert_eq!(ids(&s), ["PLriver"]);
-            assert_ne!(s.playlists.revision, revision);
-        }
+        assert_eq!(ids(&s), ["PLgarden", "PLriver"]);
+        assert_eq!(s.playlists.revision, revision);
+        assert_eq!(super::owned(&s, "PLgarden").is_some(), owned);
     }
 }
 
@@ -1284,10 +1361,10 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     menus::tests::all_lists(&mut rt);
     rt.update(|s, tx| {
         // Supersede any outstanding library request with a long destination list.
-        s.playlists.revision += 1;
-        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(
+        seed_picker(
+            s,
             (0..100).map(|i| summary(&format!("PL{i}"), true)).collect(),
-        ));
+        );
         tx.focus("picker-back", true);
     });
     rt.frame(0.);
@@ -1357,9 +1434,12 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     let panel = |rt: &rune::Runtime<State>| rt.presented("actions-panel").unwrap().0;
     let [_, _, _, most] = panel(&rt);
     rt.update(|s, _| {
-        s.playlists.revision += 1;
-        let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
-        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
+        let d = s.playlists.dialog.take().unwrap();
+        show(s, d.source, d.mode, "");
+        seed_picker(
+            s,
+            (0..3).map(|i| summary(&format!("PL{i}"), true)).collect(),
+        );
     });
     rt.frame(0.);
     rt.settle_all();
@@ -1790,6 +1870,18 @@ fn what_is_asked_stands_over_the_bar_and_keeps_its_words_while_it_leaves() {
     }
 }
 
+#[cfg(feature = "probe")]
+fn seed_picker(s: &mut State, rows: Vec<PlaylistSummary>) {
+    s.playlists.revision += 1;
+    s.playlists.dialog.as_mut().unwrap().library = None;
+    destinations_read(
+        s,
+        s.playlists.revision,
+        std::time::Instant::now(),
+        Ok(LibraryRead::complete(rows)),
+    );
+}
+
 /// The dialog for `ids` over a page, with this many own playlists, and the second of them.
 #[cfg(feature = "probe")]
 fn adding(ids: &[&str]) -> (rune::Runtime<State>, PlaylistId) {
@@ -1806,9 +1898,10 @@ fn adding(ids: &[&str]) -> (rune::Runtime<State>, PlaylistId) {
     rt.update(move |s, _| {
         let source = s.source();
         add(s, source, songs);
-        s.playlists.revision += 1;
-        let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
-        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
+        seed_picker(
+            s,
+            (0..3).map(|i| summary(&format!("PL{i}"), true)).collect(),
+        );
     });
     // The offline library knows of none.
     probe_wait(&mut rt, |s| s.playlists.marks.seen() > 0);

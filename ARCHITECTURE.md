@@ -354,11 +354,12 @@ Under `apps/featherplay/src/`, start with these modules.
   its character. A change of zoom closes the menu and stops speaker discovery if
   Play on was open.
   Nobody can press that one, and opened again it turns round. A new menu takes a press
-  at once. In the playlist picker and the playlists beside a song menu, a reply can move
-  a different row under a resting pointer. There `pop::guard_row`
-  waits for movement or 350 ms before accepting a press. A playlist keeps its focus
-  by ID as other rows come and go. The rest of the double click that opened or changed
-  the menu never picks an entry (`pop::Entry`). For that `pop::watch` at the root
+  at once. The playlist picker and the playlists beside a song menu keep each row
+  in place until closed. A refresh can append rows. A missing or unowned playlist
+  stays disabled in its slot. Recovery buttons have their own space outside the list.
+  Focus follows the playlist ID, and a press checks ownership by ID before writing.
+  The rest of the double click that opened or changed the menu never picks an
+  entry (`pop::Entry`). For that `pop::watch` at the root
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
   them brought what it shows (`pop::Presses`). The movement only sets live values, so no view
   is built on the way. `ui/parts/pop.rs` keeps the state of one menu: what it grew out of, its

@@ -370,6 +370,38 @@ fn a_late_count_on_resume_does_not_offer_another_copy() {
 }
 
 #[test]
+fn a_missing_copy_cannot_take_a_song_from_an_open_picker() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, songs) = interrupted_copy();
+    book.lock().unwrap().made.clear();
+    book.lock().unwrap().takes = Duration::from_millis(40);
+    rt.click("notice-act");
+    rt.frame(0.);
+    rt.update(|s, _| add(s, s.source(), vec![songs[0].clone()]));
+    until(&mut rt, |s| {
+        !s.playlists.dialog.as_ref().unwrap().refreshing
+    });
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    crate::browse::tests::absent_after_refresh(&mut rt.state, "PLcopy1");
+    rt.frame(0.);
+    let (x, y) = rt.find("destination:PLcopy1").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(dialog_open(&rt.state));
+    assert!(
+        rt.state
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .added(&PlaylistId("PLcopy1".into()))
+            .is_empty()
+    );
+}
+
+#[test]
 fn a_missing_copy_on_resume_offers_to_make_another() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, _) = interrupted_copy();

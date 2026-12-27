@@ -217,11 +217,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .as_ref()
         .filter(|d| matches!(d.mode, Mode::Add(_)));
     let picker = picks.map(|_| s.playlists.revision);
+    if let Some(d) = picks {
+        super::dialog::keep_focus(s, d, tx);
+    }
     let sheet = &mut s.playlists.sheet;
     let changed = picker != sheet.picker.as_ref().map(|(id, _)| *id);
-    if let Some(d) = picks {
-        super::dialog::keep_focus(d, changed, tx);
-    }
     if changed {
         // Try again makes another one of it.
         let first = sheet.picker.take().map(|(_, key)| key);
