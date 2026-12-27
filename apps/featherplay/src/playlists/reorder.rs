@@ -260,11 +260,7 @@ pub(crate) fn movable(
                 .fill(s.theme.accent),
         );
     }
-    let n = s.playlists.selection.indices.len();
-    if n > 1 && selected(s, i) {
-        tile = tile.drag_preview_label(featherplay_core::trn!("{n} song" | "{n} songs" % n));
-    }
-    let tile = tile
+    let tile = carry::shows(tile)
         .on_payload_drag_start(move |s: &mut State, held: &DragPayload, _| {
             let row = held
                 .downcast_ref::<Carry>()
