@@ -216,11 +216,8 @@ fn looks(s: &State) -> El {
                 _ => picture.child(sleeve(11., 2., 22., c)),
             };
             let name = s.tr(name);
-            // Choosing a picture can move the whole menu to another anchor.
-            // Keep the focus on that same picture wherever it lands.
             let base = parts::target(look, Say::new(key, &name).can(can), false)
                 .role("menuitemradio")
-                .focus_return(key)
                 .checked(on)
                 .focus_selected(on)
                 .grow(1.)
@@ -249,7 +246,6 @@ fn looks(s: &State) -> El {
         .focus_group_axis(rune::FocusGroupAxis::Horizontal)
         .focus_follows()
         .key("lyrics-looks")
-        .focus_return(MENU)
         .w_full()
         .gap(6.)
         .pb(2.)
@@ -549,6 +545,7 @@ fn panel(s: &State, above: bool, languages: Option<bool>) -> El {
             let to = match event.key {
                 Key::Down if pictures => Some(next),
                 Key::Up | Key::End if pictures => last.as_deref(),
+                Key::Down if tx.focused() == Some(MENU) => Some(selected),
                 Key::Home => Some(selected),
                 Key::Up if tx.focused() == Some(next) => Some(selected),
                 Key::Down if last.is_some() && tx.focused() == last.as_deref() => Some(selected),

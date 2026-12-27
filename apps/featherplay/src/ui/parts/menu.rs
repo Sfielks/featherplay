@@ -341,8 +341,25 @@ fn return_to_menu(item: &mut El, menu: &str) {
         return_to_menu(child, menu);
     }
     if item.cold.focus.enabled && item.cold.focus.return_to.is_none() {
-        *item = std::mem::replace(item, el()).focus_return(menu);
+        *item = keep_row(std::mem::replace(item, el()), menu);
     }
+}
+
+/// Moving a menu to another anchor removes every row at its old path.
+/// If the same key is still in this menu, keep the focus there. A command
+/// that moved out to the toolbar must leave the focus on the menu.
+pub(crate) fn keep_row(item: El, menu: &str) -> El {
+    let item = item.focus_return(menu);
+    let Some(key) = item.key_ref().map(str::to_owned) else {
+        return item;
+    };
+    let menu = menu.to_owned();
+    item.chain_on_focus_change(move |_: &mut State, focused, tx| {
+        if !focused && tx.focused() == Some(&*menu) {
+            tx.focus_in(&*menu, &*key, tx.focus_visible());
+        }
+        tx.live_only();
+    })
 }
 
 /// It opens with its chosen entry in view, in the middle if it has to scroll for that, and
@@ -354,9 +371,13 @@ pub(crate) fn at_chosen(mut list: El) -> El {
         for item in &mut list.children {
             return_to_menu(item, &name);
         }
-        // Prefer the menu itself over a selected descendant on return,
-        // without adding a Tab stop.
-        list = list.focusable(true).tab_index(-1).focus_selected(true);
+        // Prefer the menu over a selected descendant on return. Keep it
+        // out of the Tab order and any enclosing arrow group.
+        list = list
+            .focusable(true)
+            .tab_index(-1)
+            .focus_group_item(false)
+            .focus_selected(true);
     }
     let mut place = 0;
     let row = chosen(&mut list, &mut place).and_then(|row| row.key_ref().map(str::to_owned));

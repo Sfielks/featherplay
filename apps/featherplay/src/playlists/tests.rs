@@ -1780,10 +1780,14 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
         top >= 0. && y + row <= top + h && top + h <= 800.,
         "panel top {top}, height {h}, Delete top {y}, height {row}"
     );
+    // The short sidebar remounts this menu. Keep the same command focused.
+    crate::probe::press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-shuffle"));
     // The full menu cannot fit at 150% in a 600-point window. The wheel
     // and a wrap from Play to Delete must both reach the last command.
     rt.set_viewport((1045., 400.), 1.);
     rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("sidebar-shuffle"));
     rt.settle_all();
     rt.frame(0.);
     let [x, y, w, h] = rt.presented("sidebar-menu").unwrap().0;
@@ -1809,12 +1813,13 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.frame(0.);
     crate::probe::press(&mut rt, Key::Up);
     rt.frame(0.);
-    let visible = |rt: &Runtime<State>, key: &str| {
+    #[track_caller]
+    fn visible(rt: &Runtime<State>, key: &str) -> bool {
         assert_eq!(rt.presented_focus_key(), Some(key));
         let [_, y, _, h] = rt.presented("sidebar-menu-rows").unwrap().0;
         let [_, top, _, high] = rt.presented(key).unwrap().0;
         top >= y && top + high <= y + h
-    };
+    }
     assert!(visible(&rt, "sidebar-delete"));
     rt.set_viewport((1045., 400.), 1.);
     rt.frame(0.);

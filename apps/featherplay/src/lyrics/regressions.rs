@@ -549,6 +549,8 @@ fn full_screen_leaving_the_menu_returns_focus_to_the_menu() {
     assert_eq!(rt.presented_focus_key(), Some("lyrics-settings"));
     crate::probe::press(&mut rt, Key::Enter);
     assert!(rt.presented("lyrics-settings").is_some());
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-look-cover"));
 }
 
 #[test]
@@ -2280,6 +2282,7 @@ fn what_was_opened_for_a_line_acts_on_no_other_song() {
 
     // A menu and the strip close with their song, and act on no other.
     ask(&mut rt);
+    crate::probe::menu_wraps(&mut rt, "line-play", "line-copy-all");
     let of = rt.state.lyrics.of;
     next(&mut rt, None);
     assert!(rt.find("line-copy").is_none(), "the menu of the last song");

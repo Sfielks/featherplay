@@ -519,6 +519,23 @@ pub(crate) fn press(rt: &mut rune::Runtime<State>, key: impl Into<rune::KeyEvent
     rt.frame(0.);
 }
 
+/// A menu can catch the focus if a row goes away, but is never a row itself.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn menu_wraps(rt: &mut rune::Runtime<State>, first: &str, last: &str) {
+    use rune::Key;
+    for (key, row) in [
+        (Key::End, last),
+        (Key::Down, first),
+        (Key::Up, last),
+        (Key::Home, first),
+        (Key::Tab, first),
+    ] {
+        press(rt, key.clone());
+        assert_eq!(rt.presented_focus_key(), Some(row), "after {key:?}");
+    }
+}
+
 /// Whether something is on its way. No commit says so.
 #[cfg(test)]
 pub(crate) fn travels(s: &State) -> bool {

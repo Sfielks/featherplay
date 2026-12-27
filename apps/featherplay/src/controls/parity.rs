@@ -903,6 +903,9 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     assert_eq!(press(&mut rt, Key::Enter), at("more-dislike"));
     assert_eq!(press(&mut rt, Key::Down), at("more-play-on"));
     assert_eq!(press(&mut rt, Key::Down), at("more-speed"));
+    assert_eq!(press(&mut rt, Key::Enter), at("speed-100"));
+    crate::probe::menu_wraps(&mut rt, "bar-popup-back", "speed-200");
+    assert_eq!(press(&mut rt, Key::Escape), at("more-speed"));
     // Another panel in its place, on what is chosen there or its first row. Back and
     // Escape both lead to the row it came from, also when a pointer took the ring away.
     for (row, first, ring) in [
@@ -1427,6 +1430,8 @@ fn losing_the_focused_row_of_more_cannot_rate_or_skip_the_song() {
     rt.set_viewport((800., 680.), 1.);
     rt.frame(0.);
     assert_eq!(rt.presented_focus_key(), Some("bar-popup"));
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.presented_focus_key(), Some("bar-mini"));
     press(&mut rt, Key::Escape);
     assert_eq!(rt.presented_focus_key(), Some("more"));
 }

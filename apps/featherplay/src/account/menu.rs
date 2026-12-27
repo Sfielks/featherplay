@@ -179,6 +179,9 @@ fn account_names_and_commands_share_one_column() {
         assert!(!line.text_cut, "{label}");
     }
     assert_eq!(rt.presented_focus_key(), Some("account-menu-maren-holt"));
+    crate::probe::press(&mut rt, rune::Key::Text("s".into()));
+    assert_eq!(rt.presented_focus_key(), Some("account-menu-switch"));
+    crate::probe::menu_wraps(&mut rt, "account-menu-maren-holt", "account-menu-out");
     crate::probe::press(&mut rt, rune::Key::Down);
     assert_eq!(
         rt.presented_focus_key(),

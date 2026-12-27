@@ -350,8 +350,9 @@ Under `apps/featherplay/src/`, start with these modules.
   no opacity at all, which is why it never has less than `LEAST`. The ground takes no presses:
   beside what the menu will be they close it. Closing goes the same way back, with the last build
   of the menu under another name, since Rune gives the focus back once the menu itself has gone.
-  If just the focused row disappears, its `focus_return` gives focus to the menu.
-  Enter does nothing until the person chooses another row.
+  When a menu moves to another anchor, `menu::keep_row` restores the focused command
+  by key inside that menu. If it is gone, focus stays on the menu, outside the Tab
+  and arrow order. Enter does nothing until the person chooses another row.
   Song, card and bar menus handle zoom keys inside the modal. Each passes the same
   transaction to `appearance::zoom_key` so it can read the key before Shift changes
   its character. A change of zoom closes the menu and stops speaker discovery if

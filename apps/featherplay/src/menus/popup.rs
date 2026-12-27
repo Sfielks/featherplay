@@ -6,7 +6,7 @@ use featherplay_core::model::Track;
 use rune::{El, KeyEvent, PointerPress, Tx, col, el, row};
 
 use super::{Upcoming, card::Card};
-use crate::ui::parts::pop;
+use crate::ui::parts::{menu, pop};
 use crate::ui::{Icon, body, hit, meta, muted, scroll, title};
 use crate::{State, chrome, frosted};
 
@@ -142,7 +142,7 @@ pub(super) fn panel(
             });
     for item in items {
         list = list.child(match item {
-            Some(button) => button.h(row_height).focus_return("actions-panel"),
+            Some(button) => menu::keep_row(button.h(row_height), "actions-panel"),
             None => divider(s),
         });
     }
@@ -204,7 +204,7 @@ pub(super) fn panel(
         .padding(8.)
         .child(heading)
         .child(divider(s))
-        .child(crate::ui::parts::menu::guarded(list))
+        .child(menu::guarded(list))
         .on_key_preview(move |s: &mut State, event, tx| step(s, event, tx, &keys));
     let back = if let Some(Anchor::Button { back, .. }) = anchor {
         // A coming song can be in another row by now.
