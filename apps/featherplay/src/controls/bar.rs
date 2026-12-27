@@ -334,7 +334,9 @@ pub(super) fn lid_key(button: &str) -> String {
 /// Show a clipped message above the song target, at the bar's top edge.
 pub(super) fn cut_label(s: &State, label: El, text: &str) -> El {
     if s.settings.tooltips {
-        label.help_when_truncated(text).help_anchor("bar-current")
+        label
+            .help_when_truncated(text)
+            .help_anchor(lid_key("bar-current").as_str())
     } else {
         label
     }
@@ -729,7 +731,7 @@ fn empty(s: &State, p: &Places) -> El {
         )
 }
 
-/// The whole song column opens the page, including the space after a short name.
+/// The cover and the two lines beside it open the song.
 fn song(
     b: &Tools<'_>,
     p: &Places,
@@ -745,39 +747,36 @@ fn song(
     let name = track.display_title();
     let room = beside::wide(&name, p.title()).max(line.end()).min(p.name);
     let out = lit.and_then(|lit| lit.place.as_ref());
-    // Keep the edge fixed while the cover travels. The clock and the first
-    // transport button both stand beyond the space reserved for the name.
-    let wide = text_x + p.name + 10.;
-    // In a narrow bar the line is under it.
-    let (height, inset, corner) = if p.narrow() {
+    // Measure at rest. The names move up to eight points on a skip and
+    // towards the arrow as the cover leaves. Neither moves the target.
+    let right = text_x + room + 10.;
+    // In a narrow bar stop where the seek line's target starts.
+    let (bottom, inset, corner) = if p.narrow() {
         (57., 5., 11.)
     } else {
-        (p.class.bar(), 8., 12.)
+        (p.class.bar() - 8., 8., 12.)
     };
+    let cover = cover - inset;
     let title = p.title();
     let ground = el()
         .key("bar-ground")
-        .absolute(inset, inset)
-        .size(
-            wide - inset,
-            height - inset - if p.narrow() { 0. } else { inset },
-        )
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
         .radius(corner)
         .focus_ring_for("bar-current", 2., 0., b.s.look.ink)
         .inert()
         .a11y_hidden();
-    let placed = |base: El| {
-        base.absolute(0., 0.)
-            .size(wide, height)
-            .radius(0.)
-            .no_focus_ring()
-    };
     let by = line.artists();
     let label = tr!("Now playing: {}", name);
     let up = s.page.is_stage();
     let base = parts::target(look, Say::new("bar-current", &label), false);
     let cut = room >= p.name;
-    let mut base = parts::felt(placed(base), 1.)
+    let mut base = parts::felt(base, 1.)
+        .absolute(inset, inset)
+        .size(right - inset, bottom - inset)
+        .radius(corner)
+        .no_focus_ring()
         .press_group()
         .description(by)
         .expanded(up)
@@ -796,7 +795,7 @@ fn song(
             }
         });
     if cut {
-        base = lid(s, "bar-current", base.help(name.as_ref()).help_row(by), 0.);
+        base = lid(s, "bar-current", base.help(name.as_ref()).help_row(by), inset);
     }
     let ground = match out {
         // The place itself answers the pointer.
@@ -877,7 +876,7 @@ fn song(
     // The next song's name is there at once, and then moves to its place.
     let words = el()
         .key("bar-names")
-        .absolute(0., 0.)
+        .absolute(-inset, -inset)
         .live_offset(&s.controls.names.at[0]);
     let words = words.child(along(
         text(name.as_ref())

@@ -147,7 +147,7 @@ fn an_empty_bar_finds_music_without_choosing_a_song() {
 }
 
 #[test]
-fn the_space_beside_a_short_title_opens_the_song_but_its_links_and_neighbours_do_not() {
+fn the_song_highlight_and_target_fit_both_names_with_the_page_open_or_closed() {
     use featherplay_core::model::{ArtistId, ArtistRef};
     let _scope = HeadlessScopeGuard::enter();
     for width in [480., 799., 800., 985., 1040., 1100., 1568., 2560.] {
@@ -163,27 +163,52 @@ fn the_space_beside_a_short_title_opens_the_song_but_its_links_and_neighbours_do
         let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
         let mut long = player.clone();
         long.current.as_mut().unwrap().title = "Long ".repeat(80);
-        report(&mut rt, UiEvent::Player(long));
-        let target = rect(&rt, "bar-current");
-        report(&mut rt, UiEvent::Player(player));
-        assert_eq!(rect(&rt, "bar-current"), target);
-        let mut actions = rt.state.transport.capture_actions();
-        let [x, y, w, h] = rect(&rt, "bar-title");
-        let beside = x + w + 48.;
         let click = |rt: &mut Runtime<State>, x, y| {
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rt.frame(0.2);
         };
-        click(&mut rt, beside, y + h * 0.5);
-        assert!(
-            rt.state.page.is_stage(),
-            "{width} at {beside} in {target:?}"
-        );
-        assert_eq!(rect(&rt, "bar-current"), target);
-        click(&mut rt, beside, y + h * 0.5);
-        assert_eq!(rt.state.page, crate::Page::Home);
+        let mut artist = player.clone();
+        artist.current.as_mut().unwrap().artists[0].name = "Long ".repeat(80);
+        let mut longest = 0.;
+        let start = rect(&rt, "bar-title")[0];
+        for song in [long, artist, player] {
+            report(&mut rt, UiEvent::Player(song));
+            let target = rect(&rt, "bar-current");
+            // The names slide towards the arrow, the edge stays at rest.
+            let [_, y, w, h] = rect(&rt, "bar-title");
+            let edge = start + w + 10.;
+            let over = y + h * 0.5;
+            rt.pointer_move(edge - 5., over);
+            rt.frame(0.2);
+            for open in [false, true] {
+                assert_eq!(rt.state.page.is_stage(), open);
+                let ground = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("bar-ground"))
+                    .unwrap();
+                assert_eq!(ground.rect, target);
+                assert_eq!(rect(&rt, "bar-current"), target);
+                assert_eq!(target[0] + target[2], edge);
+                click(&mut rt, edge - 5., over);
+                assert_ne!(rt.state.page.is_stage(), open, "{width} {target:?}");
+            }
+            longest = target[2].max(longest);
+        }
+        rt.settle_all();
+        let target = rect(&rt, "bar-current");
+        assert!(target[2] < longest);
+        let mut actions = rt.state.transport.capture_actions();
+        let [_, y, _, h] = rect(&rt, "bar-title");
+        let beside = target[0] + target[2] - 5.;
+        click(&mut rt, beside + 8., y + h * 0.5);
+        assert_eq!(rt.state.page, crate::Page::Home, "{width} {target:?}");
+        rt.secondary_down(beside + 8., y + h * 0.5);
+        rt.secondary_up(beside + 8., y + h * 0.5);
+        rt.frame(0.2);
+        assert!(rt.find("actions-panel").is_none());
         let key = if width < 800. {
             "play"
         } else if width < 1040. {
@@ -980,6 +1005,8 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                 let at = rt.presented(key);
                 let [x, y, w, h] = at.unwrap_or_else(|| panic!("no {key} at {width}")).0;
                 match key {
+                    // The song grows only as far as its names.
+                    "bar-current" => [x, y, w - rt.presented("bar-title").unwrap().0[2], h],
                     // The line gives its times the room they take.
                     "seek" => [x + w * 0.5, y, 0., h],
                     _ => [x, y, w, h],
@@ -1399,11 +1426,19 @@ fn like_stays_put_through_quick_skips_and_back() {
                 assert_eq!(rt.presented("bar-title").unwrap().0[2], room, "{width}");
             }
         }
+        let target = rt.presented("bar-current").unwrap().0;
+        let [x, y, w, h] = rt.presented("bar-cover").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.frame(0.3);
         for frames in [5, 40, 40, 40] {
-            rt.click("bar-cover");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
             for frame in 0..frames {
                 rt.frame(1. / 60.);
                 assert_eq!(rt.presented("like").unwrap().0, heart, "{width}, {frame}");
+                assert_eq!(rt.presented("bar-current").unwrap().0, target);
+                assert_eq!(rt.presented("bar-ground").unwrap().0, target);
             }
         }
     }
