@@ -2234,6 +2234,23 @@ fn library_at(kind: &str, list: bool, count: usize, width: f32, top: f32) -> run
 }
 
 #[cfg(feature = "probe")]
+#[test]
+fn new_library_items_show_at_the_very_top() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for list in [true, false] {
+        let mut rt = library_at("playlists", list, 192, 1199., 0.);
+        rt.update(|s, _| drop(s.hold_reply(refresh)));
+        rt.frame(0.);
+        rt.update(|s, _| answer_refresh(s, 6));
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
+        let page = crate::scene::list(&rt.state);
+        assert_eq!(rt.scroll_offset_f64(&page).unwrap().1, 0., "list {list}");
+    }
+}
+
+#[cfg(feature = "probe")]
 fn wheel_down(ticks: f32) -> rune::WheelEvent {
     rune::WheelEvent::new(0., -60. * ticks)
         .notch(true)

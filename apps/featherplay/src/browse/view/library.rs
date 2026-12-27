@@ -805,6 +805,8 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .mx(-gutter)
         .px(gutter)
         .pb(14.)
+        // What is new comes in at the top, and is seen there.
+        .scroll_anchor_off_top()
         .chain_scroll_offset(move |pos| {
             top.set(pos.offset[1]);
             if measured.get().is_none_or(|(last, _)| last != m) {
