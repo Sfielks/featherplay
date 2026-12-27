@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, Live, el};
 
 use super::opening::{LEAST, over};
+use crate::ui::motion::{Trail, speed};
 
 /// The shares of a row's width and of its height that lie on the ground while the row comes.
 /// None of it stands outside.
@@ -19,6 +20,8 @@ struct Row {
     /// Where it was drawn last, in the window.
     at: Live<[f32; 4]>,
     seen: Live<f32>,
+    /// Smoothed upward visibility (0..=1), always capped by current ground coverage.
+    rise: Trail,
     /// Its opacity once the menu is there.
     own: f32,
     /// The list it is in.
@@ -32,6 +35,8 @@ struct All {
     lists: RefCell<Vec<Live<[f32; 2]>>>,
     /// The ground as it is and as it will be, and how far what is on it has come.
     way: Cell<([f32; 4], [f32; 4], f32)>,
+    /// Whether row opacity follows coverage immediately (at rest, keyboard open, reduced motion).
+    snap: Cell<bool>,
     /// It was on its way out.
     left: Cell<bool>,
 }
@@ -76,9 +81,13 @@ impl Rows {
     fn row(&self, row: &mut El, i: usize, list: Option<usize>) {
         let mut all = self.0.rows.borrow_mut();
         if all.len() == i {
+            let (now, full, ink) = self.0.way.get();
+            let rest =
+                self.0.snap.get() && now == full && full[2] > 0. && full[3] > 0. && ink >= 1.;
             all.push(Row {
                 at: Live::new([0.; 4]),
-                seen: Live::new(LEAST),
+                seen: Live::new(if rest { 1. } else { LEAST }),
+                rise: Trail::at(if rest { 1. } else { 0. }),
                 own: 1.,
                 list,
             });
@@ -129,26 +138,75 @@ impl Rows {
         self.draw();
     }
 
+    /// Whether any row is still fading up behind the ground edge.
+    pub(crate) fn moving(&self) -> bool {
+        self.0.rows.borrow().iter().any(|row| row.rise.moving())
+    }
+
     /// The ground is `now` and will be `full`, both in the window.
-    pub(crate) fn reach(&self, now: [f32; 4], full: [f32; 4], ink: f32) {
+    pub(crate) fn reach(&self, now: [f32; 4], full: [f32; 4], ink: f32, snap: bool) {
         self.0.way.set((now, full, ink));
+        self.0.snap.set(snap);
         self.draw();
+    }
+
+    /// Advance each row's smooth reveal while staying strictly within current ground coverage.
+    pub(crate) fn step(
+        &self,
+        now: [f32; 4],
+        full: [f32; 4],
+        ink: f32,
+        clock: f64,
+        open: bool,
+        travel: bool,
+    ) {
+        self.0.way.set((now, full, ink));
+        self.0.snap.set(!travel);
+        for row in &mut *self.0.rows.borrow_mut() {
+            let target = come(now, full, row.at.get());
+            if !travel {
+                row.rise.jump(if open {
+                    target
+                } else {
+                    row.rise.value().min(target)
+                });
+            } else if !open {
+                row.rise.jump(row.rise.value().min(target));
+            } else if target <= row.rise.value() {
+                row.rise.jump(target);
+            } else {
+                row.rise.go(target, speed::TOUCH, clock);
+                row.rise.step(clock);
+            }
+            let seen = (row.rise.value().min(target) * ink * row.own).max(LEAST);
+            row.seen.set(seen);
+        }
     }
 
     fn draw(&self) {
         let (now, full, ink) = self.0.way.get();
-        for row in &*self.0.rows.borrow() {
-            let at = row.at.get();
-            // What the menu will not show can not be seen on its way either.
-            let share = |i: usize| covered(now, at, i) / covered(full, at, i).max(f32::EPSILON);
-            let come = if now == full {
-                1.
-            } else {
-                over(share(0), WIDE) * over(share(1), HIGH)
-            };
-            row.seen.set((come * ink * row.own).max(LEAST));
+        let snap = self.0.snap.get();
+        for row in &mut *self.0.rows.borrow_mut() {
+            let target = come(now, full, row.at.get());
+            if snap || target < row.rise.value() {
+                row.rise.jump(target);
+            }
+            let seen = (row.rise.value().min(target) * ink * row.own).max(LEAST);
+            row.seen.set(seen);
         }
     }
+}
+
+fn come(now: [f32; 4], full: [f32; 4], at: [f32; 4]) -> f32 {
+    if full[2] <= 0. || full[3] <= 0. {
+        return 0.;
+    }
+    if now == full {
+        return 1.;
+    }
+    // What the menu will not show can not be seen on its way either.
+    let share = |i: usize| covered(now, at, i) / covered(full, at, i).max(f32::EPSILON);
+    over(share(0), WIDE) * over(share(1), HIGH)
 }
 
 /// How much of a row lies on the ground, from side to side or from its top to its foot.

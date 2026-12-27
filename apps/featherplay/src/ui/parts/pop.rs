@@ -217,7 +217,11 @@ impl Pop {
         let (at, places) = (self.at(), self.places.get());
         let [_, now] = places.at(&at);
         let ink = there(at.open[0]) * at.open[1];
-        self.rows.reach(now, places.to, ink);
+        let snap = self.opening.open()
+            && !self.opening.moving()
+            && !self.turn.moving()
+            && !self.rows.moving();
+        self.rows.reach(now, places.to, ink, snap);
         self.followers.at(&at);
     }
 
@@ -304,12 +308,21 @@ impl Pop {
         if shown || open {
             self.turn.step(true, speed::REVEAL, tick, !reduced);
         }
-        if self.opening.moving() || self.turn.moving() && self.shown() {
-            tx.wake_after(Duration::ZERO);
-        }
         let at = self.at();
+        let places = self.places.get();
+        let [_, now] = places.at(&at);
+        let ink = there(at.open[0]) * at.open[1];
+        let snap = self.opening.open()
+            && !self.opening.moving()
+            && !self.turn.moving()
+            && !self.rows.moving();
+        self.rows
+            .step(now, places.to, ink, tick.now, open, !reduced && !snap);
         if at != was {
-            self.follow();
+            self.followers.at(&at);
+        }
+        if self.opening.moving() || (self.turn.moving() || self.rows.moving()) && self.shown() {
+            tx.wake_after(Duration::ZERO);
         }
         shown && !self.shown()
     }

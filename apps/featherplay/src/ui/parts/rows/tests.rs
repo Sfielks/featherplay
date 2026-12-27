@@ -332,3 +332,59 @@ fn a_press_beside_a_menu_on_its_way_closes_it() {
         }
     }
 }
+
+/// At 240 Hz, menu rows ease in behind the expanding ground instead of popping in one frame,
+/// both on normal open and when reversing mid-close.
+#[test]
+fn menu_rows_ease_in_without_single_frame_opacity_pop_at_240hz() {
+    const FRAME: f64 = 1. / 240.;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-queue", (1100., 760.));
+
+    let measure_max_jump = |rt: &mut Rt, reverse: bool| -> (f32, f32) {
+        press(rt, "more");
+        let mut prev = rt.presented("more-speed").map_or(0., |(_, o)| o);
+        let mut max_up = 0.0_f32;
+        for f in 1..=140 {
+            if reverse && f == 10 {
+                rt.key(Key::Escape.into());
+                rt.key_up(Key::Escape.into());
+            } else if reverse && f == 20 {
+                press(rt, "more");
+            }
+            rt.frame(FRAME);
+            let now = rt.presented("more-speed").map_or(0., |(_, o)| o);
+            if now > prev {
+                max_up = max_up.max(now - prev);
+            }
+            prev = now;
+        }
+        (max_up, prev)
+    };
+
+    let (open_jump, open_end) = measure_max_jump(&mut rt, false);
+    assert!(
+        open_jump < 0.15,
+        "more-speed popped +{open_jump:.4} in one 240 Hz frame on open"
+    );
+    assert!(
+        (open_end - 1.).abs() < 1e-3,
+        "more-speed did not settle to 1: {open_end}"
+    );
+
+    rt.key(Key::Escape.into());
+    rt.key_up(Key::Escape.into());
+    for _ in 0..80 {
+        rt.frame(FRAME);
+    }
+
+    let (rev_jump, rev_end) = measure_max_jump(&mut rt, true);
+    assert!(
+        rev_jump < 0.15,
+        "more-speed popped +{rev_jump:.4} in one 240 Hz frame on reverse"
+    );
+    assert!(
+        (rev_end - 1.).abs() < 1e-3,
+        "more-speed did not settle to 1 after reverse: {rev_end}"
+    );
+}

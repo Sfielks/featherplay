@@ -81,7 +81,7 @@ impl Soft {
     }
 
     fn moving(&self) -> bool {
-        self.there.moving() || self.way.moving()
+        self.there.moving() || self.way.moving() || (self.open && self.rows.moving())
     }
 
     pub(super) fn leaves(&self) -> bool {
@@ -115,12 +115,31 @@ impl Soft {
         if (self.there.value() - to).abs() < LAST && (self.from.is_none() || !self.open) {
             self.there.step(self.open, 0., tick, false);
         }
-        self.draw();
+        self.draw_step(tick.now, seen);
         self.gone() || self.at_rest()
     }
 
     fn at_rest(&self) -> bool {
         self.open && self.there.open() && !self.moving()
+    }
+
+    fn draw_step(&self, clock: f64, travel: bool) {
+        let k = self.there.value();
+        if let (Some(from), Some(full)) = (self.from, self.rect) {
+            let at = uncovered(from, full, k);
+            self.ink.set(there(k));
+            self.ground
+                .set([at[0] - full[0], at[1] - full[1], at[2], at[3]]);
+            self.rows.step(at, full, there(k), clock, self.open, travel);
+            return;
+        }
+        // Start solid before the first tick. A reversal keeps its opacity.
+        let solid = self.glides == Glides::Dialog && self.open && k == 0.;
+        self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
+        self.rows
+            .step([0.; 4], [0.; 4], k, clock, self.open, travel);
+        let left = 1. - self.way.value();
+        self.offset.set([0., self.glides.from() * left]);
     }
 
     fn draw(&self) {
@@ -130,13 +149,13 @@ impl Soft {
             self.ink.set(there(k));
             self.ground
                 .set([at[0] - full[0], at[1] - full[1], at[2], at[3]]);
-            self.rows.reach(at, full, there(k));
+            self.rows.reach(at, full, there(k), self.at_rest());
             return;
         }
         // Start solid before the first tick. A reversal keeps its opacity.
         let solid = self.glides == Glides::Dialog && self.open && k == 0.;
         self.ink.set(if solid { 1. } else { k.max(Arrival::LEAST) });
-        self.rows.reach([0.; 4], [0.; 4], k);
+        self.rows.reach([0.; 4], [0.; 4], k, self.at_rest());
         let left = 1. - self.way.value();
         self.offset.set([0., self.glides.from() * left]);
     }
