@@ -48,6 +48,8 @@ mod strip;
 mod sweep;
 mod view;
 
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) use immersive::full_screen_changes;
 pub(crate) use immersive::{controls_visible, immersive_key, immersive_surface, poll_immersive};
 pub(crate) use motion::{poll_follow, wheel};
 #[cfg(all(windows, not(feature = "probe")))]

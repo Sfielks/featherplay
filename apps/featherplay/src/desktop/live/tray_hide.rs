@@ -72,14 +72,20 @@ pub(super) fn poll(s: &mut crate::State, tx: &mut Tx) -> bool {
         return false;
     }
     if matches!(s.desktop.tray_hide, Pending::Requested) && crate::lyrics::exit_immersive(s) {
-        // poll_immersive issues Rune's fullscreen exit later in this turn.
-        // Minimise the restored window on the next one.
+        // poll_immersive asks for the end of full screen later in this turn.
         tx.wake_at_key(HIDE, tx.clock());
         return true;
     }
     let Some(w) = &s.desktop.window else {
         return false;
     };
+    // Minimised before it has left full screen, the window would come back as
+    // large as the screen, or not hide at all if it was maximised.
+    #[cfg(not(feature = "probe"))]
+    if matches!(s.desktop.tray_hide, Pending::Requested) && crate::lyrics::full_screen_changes() {
+        tx.wake_at_key(HIDE, tx.clock());
+        return false;
+    }
     let hide = s.desktop.tray_hide.poll(
         tx,
         w.is_minimized() == Some(true),

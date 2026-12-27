@@ -29,26 +29,41 @@ pub(crate) fn controls_visible(s: &State) -> bool {
     !immersive(s) || s.lyrics.controls != Controls::Hidden
 }
 
+/// How many changes to or from full screen are asked for and not over. Turns run
+/// in the middle of one, as Windows tells of each of its steps.
+#[cfg(all(windows, not(feature = "probe")))]
+static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the window is on its way to full screen or back.
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) fn full_screen_changes() -> bool {
+    CHANGES.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
 fn full_screen(_s: &State, tx: &mut Tx, on: bool) {
     #[cfg(all(windows, not(feature = "probe")))]
     if let Some(handle) = &_s.desktop.window
         && let Some(window) = handle.native_window()
     {
         use rune_window::platform::windows::WindowExtWindows;
+        use std::sync::atomic::Ordering::Relaxed;
 
         // Rune buffers resize events during the current turn. Run the native
         // transition between turns so its proposed size can be drawn in time.
         let target = std::sync::Arc::downgrade(&window);
         let handle = handle.clone();
+        CHANGES.fetch_add(1, Relaxed);
         if window.post_win32_deferred_action(Box::new(move |live| {
             if live && let Some(window) = target.upgrade() {
                 rune_host::window::chrome::set_full_screen(&window, on);
                 handle.reapply_win32_styles_base(&window);
                 handle.reapply_win32_opacity(&window);
             }
+            CHANGES.fetch_sub(1, Relaxed);
         })) {
             return;
         }
+        CHANGES.fetch_sub(1, Relaxed);
     }
     tx.set_full_screen(on);
 }
