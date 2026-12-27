@@ -408,8 +408,18 @@ fn only_the_words_fade_with_reduced_motion_and_nothing_waits_while_hidden() {
         let (_, ink) = rt.presented("more-speed").unwrap();
         assert!(ink > 0.99, "hidden {hidden}: {ink}");
         crate::probe::press(&mut rt, Key::Escape);
+        assert!(!crate::controls::opened(&rt.state));
+        if hidden {
+            // Poll skips view commits while hidden. Inspect the first picture
+            // back without giving the close any animation time.
+            rt.update(|s, _| s.desktop.hidden = false);
+            rt.frame(0.);
+        }
         assert!(rt.presented("bar-popup-ground").is_none());
-        rt.update(|_, tx| tx.focus("more", true));
+        rt.update(|s, tx| {
+            s.desktop.hidden = hidden;
+            tx.focus("more", true);
+        });
         rt.frame(0.);
         crate::probe::press(&mut rt, Key::Enter);
         assert!(rt.presented("more-speed").unwrap().1 > 0.99);
