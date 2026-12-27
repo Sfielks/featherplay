@@ -14,10 +14,10 @@ use std::cell::Cell;
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_NCRENDERING_ENABLED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgnIndirect, DeleteObject, GetMonitorInfoW, HRGN,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MapWindowPoints, MonitorFromWindow, RGN_AND, RGN_DIFF,
-    ScreenToClient,
+    BLACK_BRUSH, FillRect, GetDC, GetMonitorInfoW, GetStockObject, HBRUSH,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, ScreenToClient,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -29,16 +29,17 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetClientRect, GetForegroundWindow, GetSystemMenu,
-    GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-    HTTOP, IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, NCCALCSIZE_PARAMS, PostMessageW,
-    RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
-    SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WM_ACTIVATE, WM_DPICHANGED, WM_MOUSEMOVE,
-    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND, WS_CAPTION,
+    GetWindowLongPtrW, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsZoomed,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, NCCALCSIZE_PARAMS, PostMessageW, RegisterWindowMessageW,
+    SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SET_WINDOW_POS_FLAGS,
+    SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WA_INACTIVE, WM_ACTIVATE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE,
+    WM_SYSCOMMAND, WS_CAPTION,
 };
+use windows::core::BOOL;
 
 use super::Handle;
 use crate::common::window::{CaptionButton, Contrast, Rgb, TitleBar, TitleHit, title_hit};
@@ -270,36 +271,33 @@ fn hit_code(hit: TitleHit) -> u32 {
     }
 }
 
-/// Lets Windows paint its frame, but only outside the client area. On the way back from full
-/// screen it doesn't compose the frame yet and would paint an old caption into the window, which
-/// Mica lets through. The message must still reach it: a window that keeps it to itself loses
-/// the composed frame, with its shadow and round corners, and shows a blue border instead.
-fn paint_frame(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let (mut outer, mut client) = (RECT::default(), RECT::default());
-    // SAFETY: a handle and rectangles on the stack; the regions made here are deleted here.
-    // WPARAM is Windows' own region, or 1 for the whole frame.
+/// Lets Windows paint its frame, and takes away a caption it left in the client area. On the way
+/// back from full screen it doesn't compose the frame yet and paints an old one there, which Mica
+/// lets through. The message has to reach it as it came: a window that keeps it, or changes it,
+/// loses the composed frame with its shadow and round corners, and shows a blue border instead.
+fn paint_frame(hwnd: HWND, high: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut composed = BOOL::default();
+    // SAFETY: the message as it came, a handle, and values on the stack of the size given. The
+    // device context is given back here.
     unsafe {
-        let _ = GetWindowRect(hwnd, &mut outer);
-        let _ = GetClientRect(hwnd, &mut client);
-        MapWindowPoints(Some(hwnd), None, corners(&mut client));
-        let frame = CreateRectRgnIndirect(&outer);
-        let inside = CreateRectRgnIndirect(&client);
-        CombineRgn(Some(frame), Some(frame), Some(inside), RGN_DIFF);
-        if wparam.0 > 1 {
-            let asked = HRGN(wparam.0 as *mut _);
-            CombineRgn(Some(frame), Some(frame), Some(asked), RGN_AND);
+        let result = DefSubclassProc(hwnd, WM_NCPAINT, wparam, lparam);
+        let asked = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_ENABLED,
+            std::ptr::from_mut(&mut composed).cast(),
+            size_of::<BOOL>() as u32,
+        );
+        if asked.is_ok() && !composed.as_bool() {
+            let mut top = RECT::default();
+            let _ = GetClientRect(hwnd, &mut top);
+            top.bottom = top.bottom.min(high);
+            let dc = GetDC(Some(hwnd));
+            // Black without alpha: nothing, to the compositor.
+            FillRect(dc, &top, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+            ReleaseDC(Some(hwnd), dc);
         }
-        let result = DefSubclassProc(hwnd, WM_NCPAINT, WPARAM(frame.0 as usize), lparam);
-        let _ = DeleteObject(inside.into());
-        let _ = DeleteObject(frame.into());
         result
     }
-}
-
-/// A rectangle as the two points `MapWindowPoints` moves.
-fn corners(rect: &mut RECT) -> &mut [POINT; 2] {
-    // SAFETY: a RECT is its left top and right bottom points, four i32 in a row.
-    unsafe { &mut *std::ptr::from_mut(rect).cast() }
 }
 
 unsafe extern "system" fn title_proc(
@@ -358,7 +356,7 @@ unsafe extern "system" fn title_proc(
         return default();
     }
     match msg {
-        WM_NCPAINT => paint_frame(hwnd, wparam, lparam),
+        WM_NCPAINT => paint_frame(hwnd, own.bar_height_px.get(), wparam, lparam),
         WM_NCCALCSIZE if wparam.0 != 0 => {
             let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
             // SAFETY: with WPARAM true, LPARAM points at the NCCALCSIZE_PARAMS, whose first
@@ -564,32 +562,21 @@ fn keep_off_autohide(hwnd: HWND, client: &mut RECT) {
 mod tests {
     use super::*;
     use std::rc::Rc;
-    use windows::Win32::Graphics::Gdi::PtInRegion;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SendMessageW,
-        SetWindowLongPtrW, WINDOW_EX_STYLE, WNDCLASSW, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
+        SendMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WNDCLASSW, WS_MAXIMIZE,
+        WS_OVERLAPPEDWINDOW,
     };
     use windows::core::w;
 
     thread_local! {
-        /// Where Windows' own procedure was last to paint the frame: whether at all, and
-        /// whether inside the client area.
-        static PAINTED: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+        /// What Windows' own procedure was last to paint of the frame; 1 is all of it.
+        static PAINTED: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
     unsafe extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         if msg == WM_NCPAINT {
-            let (_, client) = rects(h);
-            let mut top = POINT {
-                x: client.right / 2,
-                y: 5,
-            };
-            // SAFETY: a live window, a point on the stack and the region of this message.
-            let inside = unsafe {
-                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut top);
-                w.0 == 1 || PtInRegion(HRGN(w.0 as *mut _), top.x, top.y).as_bool()
-            };
-            PAINTED.set((true, inside));
+            PAINTED.set(Some(w.0));
         }
         // SAFETY: the arguments the window procedure was called with.
         unsafe { DefWindowProcW(h, msg, w, l) }
@@ -693,20 +680,20 @@ mod tests {
         );
 
         let paints = || {
-            PAINTED.set((false, false));
+            PAINTED.set(None);
             // SAFETY: a live window of this thread; 1 is the whole frame.
             unsafe { SendMessageW(h, WM_NCPAINT, Some(WPARAM(1)), None) };
             PAINTED.get()
         };
         assert_eq!(
             paints(),
-            (true, false),
-            "Windows keeps its frame but paints no caption under the app's bar"
+            Some(1),
+            "Windows gets the message as it came, or it stops composing the frame"
         );
 
         set_own_title_bar(Handle::from_hwnd(h), false).expect("off");
         assert_eq!(rects(h).1, before, "Windows' caption is back");
-        assert_eq!(paints(), (true, true));
+        assert_eq!(paints(), Some(1));
         assert_eq!(hit(50, 20), HTCAPTION);
 
         // SAFETY: the window made above, on this thread.
