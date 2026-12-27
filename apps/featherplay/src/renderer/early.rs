@@ -38,6 +38,9 @@ pub(super) fn prepare(pending: &mut Option<Pending>, windows: &mut Windows, id: 
         || host.in_draw
         || host.is_minimized_now()
         || host.minimized_gpu.released_mode().is_some()
+        // A lost card is taken from every window at once, in `loss`.
+        || host.gpu.as_ref().is_some_and(|(gpu, _)| gpu.is_lost())
+        || !w.native.mode.cpu_draws() && !w.surface_ok
         || !matches!(
             w.native.mode,
             SurfaceMode::Cpu { .. } | SurfaceMode::Gpu | SurfaceMode::Handed { .. }
