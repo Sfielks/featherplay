@@ -92,15 +92,22 @@ fn original_reading_and_meaning_keep_their_order_and_room_when_wrapped() {
             assert_eq!(rows.list.last().unwrap().end, end, "{look}");
             assert!(block.romanized.is_none() && block.translated.is_none());
             assert_eq!(set.lives[0].seen.get(), 1.);
-            let y = drawn(&rt, 0)
-                + if at == 0. {
-                    0.
-                } else {
-                    rows.end() - rows.y - rows.height
-                };
+            // Compare the row edges in the layout's coordinates. Subtracting a
+            // scroll offset and a fractional row height and then adding the
+            // height back can move an exact fit past the fade.
+            let live = &set.lives[0];
+            assert_eq!(live.scale.get(), 1.);
+            let scroll = set.y as f32 - live.aside.get()[1];
+            let [y, end] = if at == 0. {
+                let y = block.y + rows.y;
+                [y, y + rows.height]
+            } else {
+                let end = block.y + rows.end();
+                [end - rows.height, end]
+            };
             assert!(
-                y >= top && y + rows.height <= set.place.pair.unwrap_or(set.place.h - bottom),
-                "at {at}, reduced {reduced}: {y}"
+                y >= scroll + top && end <= scroll + set.place.pair.unwrap_or(set.place.h - bottom),
+                "{look} at {at}, reduced {reduced}: {y}..{end}, scroll {scroll}"
             );
         }
     }
