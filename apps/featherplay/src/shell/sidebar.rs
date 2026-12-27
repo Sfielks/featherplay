@@ -1101,8 +1101,15 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.presented("sidebar-top").unwrap().0[2], RAIL);
-    let [x, ..] = rt.presented("header-brand").unwrap().0;
-    assert_eq!(x + 10., 36.);
+    // Without an integrated caption the sidebar button takes the logo's place.
+    let (key, width) = if rt.presented("caption").is_some() {
+        ("header-brand", 20.)
+    } else {
+        assert!(rt.presented("header-brand").is_none());
+        ("sidebar", 36.)
+    };
+    let [x, _, w, _] = rt.presented(key).unwrap().0;
+    assert_eq!([x + w * 0.5, w], [36., width]);
     let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
     assert_eq!(x + w * 0.5, 36.);
     assert_eq!(w, 48.);
