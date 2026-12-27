@@ -4,7 +4,7 @@
 use image::{GenericImageView, Rgba, imageops};
 use rune::{Color, El, Pixels, el};
 
-use crate::ui::light::{Cells, GREY, SIDE};
+use crate::ui::light::{Cells, SIDE, monochrome};
 
 pub(super) const BYTES: usize = SIDE * SIDE * 4 * 2;
 
@@ -113,8 +113,7 @@ fn rgb([r, g, b]: [f32; 3]) -> Color {
 pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field; 2] {
     let n = SIDE as u32;
     let lab = cells(cover);
-    // Opposite colours can average to grey. The bar checks every patch.
-    let grey = lab.iter().all(|&[_, a, b]| a.hypot(b) <= GREY);
+    let grey = monochrome(&lab);
     [true, false].map(|dark| {
         let mut bytes = Vec::with_capacity(SIDE * SIDE * 4);
         let mut sum = [0.; 3];

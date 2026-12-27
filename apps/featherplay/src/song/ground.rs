@@ -11,7 +11,7 @@ use rune::{Color, Pixels};
 use crate::controls::Way;
 use crate::scene::smooth;
 use crate::ui::Theme;
-use crate::ui::light::{Cells, Change, SIDE, cast};
+use crate::ui::light::{self, Cells, Change, SIDE, cast};
 use crate::ui::look::Look;
 
 /// The picture's cells. Rune smooths between them.
@@ -202,9 +202,18 @@ impl Ground {
             let Some(band) = look.light.band else {
                 return plain(t.bg);
             };
-            let wide = cover.map(|c| blurred(c, 3, 2));
+            let cells = if let Some(cover) = cover {
+                let wide = blurred(cover, 3, 2);
+                if light::monochrome(cover) {
+                    light::bar(&wide, band)
+                } else {
+                    cast(Some(&wide), band)
+                }
+            } else {
+                cast(None, band)
+            };
             return Self {
-                cells: cast(wide.as_ref(), band),
+                cells,
                 hue: [0.; 2],
             };
         }
@@ -699,6 +708,37 @@ impl Light {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_monochrome_page_keeps_the_bars_hue_and_its_own_lightness() {
+        use featherplay_store::{ColourTheme, Settings};
+
+        for colour_theme in [ColourTheme::CatppuccinMocha, ColourTheme::CatppuccinLatte] {
+            let t = Theme::new(
+                &Settings {
+                    colour_theme,
+                    ..Settings::default()
+                },
+                true,
+            );
+            let look = Look::new(&t);
+            let band = look.light.band.unwrap();
+            let mut cover: Cells =
+                std::array::from_fn(|i| [if i % SIDE < 12 { 0.1 } else { 0.9 }, 0., 0.]);
+            let page = Ground::new(Some(&cover), &t, &look);
+            let wide = blurred(&cover, 3, 2);
+            let lit = light::bar(&wide, band);
+            let grey = cast(Some(&wide), band);
+            assert!(page.cells == lit);
+            assert!(page.cells.iter().zip(grey).all(|(c, old)| c[0] == old[0]));
+            // A small mark can disappear in the blur. It still belongs to the cover.
+            cover[SIDE * SIDE / 2 + SIDE / 2][1] = 0.12;
+            let page = Ground::new(Some(&cover), &t, &look);
+            let wide = blurred(&cover, 3, 2);
+            assert!(light::monochrome(&wide));
+            assert!(page.cells == cast(Some(&wide), band));
+        }
+    }
 
     #[test]
     fn reopening_keeps_the_resting_picture_and_updates_on_song_or_size_change() {

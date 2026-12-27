@@ -7,7 +7,7 @@ use super::theme::contrast;
 
 pub(crate) const SIDE: usize = 24;
 /// Below this chroma a patch casts no colour.
-pub(crate) const GREY: f32 = 0.008;
+const GREY: f32 = 0.008;
 
 /// Fixed noise for rounding a smooth field to bytes. Both arguments of the
 /// fractional parts are non-negative and well below 2^24.
@@ -20,6 +20,11 @@ pub(crate) fn noise(t: f32) -> f32 {
 /// OKLab, row by row. In a cover the first row is its top. In a light it is
 /// the top of the room, and the last one lies on the player bar.
 pub(crate) type Cells = [[f32; 3]; SIDE * SIDE];
+
+/// Check every patch before blurring or averaging can hide a colour.
+pub(crate) fn monochrome(cover: &Cells) -> bool {
+    cover.iter().all(|&[_, a, b]| a.hypot(b) <= GREY)
+}
 
 /// How light and how colourful the light may be on one theme's ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,7 +136,7 @@ impl Band {
     /// Keep a monochrome sleeve's lightness on Home, using the same hue as the bar.
     pub(crate) fn tint_grey(self, ground: Color) -> Color {
         let [a, b] = self.neutral;
-        if a.hypot(b) < 1e-4 {
+        if self.neutral == [0.; 2] {
             return ground;
         }
         Color::from_oklab_mapped([ground.to_oklab()[0], a, b, 1.])
@@ -162,7 +167,11 @@ impl Band {
                 cap: plain.cap * k,
                 dip: plain.dip * k,
                 none: from(plain.none),
-                neutral: [a, b].map(|v| v * (plain.cap * k / chroma).min(1.)),
+                neutral: if chroma < 1e-4 {
+                    [0.; 2]
+                } else {
+                    [a, b].map(|v| v * (plain.cap * k / chroma).min(1.))
+                },
                 ..plain
             }
         };
@@ -218,7 +227,7 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
     field(cover, band, [0.; 2])
 }
 
-/// Up next takes its colour from the bar. Keep both in the theme when
+/// The bar, Up next, the song page and Mini keep the theme's hue when
 /// the entire cover falls below the threshold for colour.
 pub(crate) fn bar(cover: &Cells, band: Band) -> Cells {
     field(Some(cover), band, band.neutral)
@@ -359,7 +368,8 @@ mod tests {
         );
         let colour = cells(|x, _| if x < 12 { 0x0055ff } else { 0xffffff });
         assert_eq!(bar(&colour, band), cast(Some(&colour), band));
-        for plain in [DARK, LIGHT] {
+        let neutral = Band::on(Color::srgb(0x303030), Color::srgb(0x181818), true);
+        for plain in [DARK, LIGHT, neutral] {
             assert_eq!(bar(&cover, plain), cast(Some(&cover), plain));
         }
     }

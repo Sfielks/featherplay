@@ -22,6 +22,8 @@ pub(crate) const RISE: f32 = 8.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Mini,
+    /// The current song at the foot of Quick search.
+    Foot,
     /// The desktop lyrics.
     Strip,
 }
@@ -30,8 +32,8 @@ impl Kind {
     /// How much of the song's colour lies on the plain ground.
     fn share(self, dark: bool) -> f32 {
         match (self, dark) {
-            (Self::Mini, true) => 0.82,
-            (Self::Mini, false) => 0.66,
+            (Self::Mini | Self::Foot, true) => 0.82,
+            (Self::Mini | Self::Foot, false) => 0.66,
             (Self::Strip, true) => 0.76,
             (Self::Strip, false) => 0.58,
         }
@@ -80,7 +82,10 @@ impl Tone {
             };
         };
         let dark = band.dark();
-        let field = cast(cover, band);
+        let field = match (kind, cover) {
+            (Kind::Mini, Some(cells)) => super::light::bar(cells, band),
+            _ => cast(cover, band),
+        };
         // The part of the light that the player bar lies on.
         let [l, a, b] = mean(&field[SIDE * (SIDE - 3)..]);
         let l = if dark {
@@ -455,6 +460,42 @@ mod tests {
     use crate::ui::theme::contrast;
     use featherplay_store::{ColourTheme, Settings};
 
+    #[test]
+    fn mini_takes_the_bars_hue_on_a_monochrome_cover() {
+        for colour_theme in [ColourTheme::CatppuccinMocha, ColourTheme::CatppuccinLatte] {
+            let t = Theme::new(
+                &Settings {
+                    colour_theme,
+                    ..Settings::default()
+                },
+                true,
+            );
+            let look = Look::new(&t);
+            let cover = [[0.5, 0., 0.]; SIDE * SIDE];
+            let light = crate::ui::light::bar(&cover, look.light.band.unwrap());
+            let [l, a, b] = mean(&light[SIDE * (SIDE - 3)..]);
+            let l = if t.dark {
+                l - 0.025
+            } else {
+                (l + 0.012).min(0.988)
+            };
+            let tint = Color::from_oklab_mapped([l, a, b, 1.]);
+            let mini = Tone::new(&t, Some(&cover), Kind::Mini);
+            assert_eq!(
+                mini.ground,
+                laid(look.bar, tint.alpha(Kind::Mini.share(t.dark)))
+            );
+            assert_ne!(mini.ground, Tone::new(&t, Some(&cover), Kind::Foot).ground);
+            let colour = [[0.5, 0.1, 0.]; SIDE * SIDE];
+            for other in [Some(&colour), None] {
+                assert_eq!(
+                    Tone::new(&t, other, Kind::Mini),
+                    Tone::new(&t, other, Kind::Foot)
+                );
+            }
+        }
+    }
+
     /// The hardest covers, on every theme, with black and with white behind.
     #[test]
     fn every_ink_can_be_read_on_its_window() {
@@ -481,7 +522,7 @@ mod tests {
                     }
                 }
                 for cover in covers.map(cells).iter().map(Some).chain([None]) {
-                    for kind in [Kind::Mini, Kind::Strip] {
+                    for kind in [Kind::Mini, Kind::Strip, Kind::Foot] {
                         let tone = Tone::new(&theme, cover, kind);
                         for behind in [Color::BLACK, Color::WHITE] {
                             let ground = laid(behind, tone.ground.alpha(tone.solid));
