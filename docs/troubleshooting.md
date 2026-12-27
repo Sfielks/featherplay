@@ -10,6 +10,11 @@ The questions people ask before installing are answered on
 The steps below use the settings in [builds from source](../README.md#build-from-source).
 For 0.11.1, see [Troubleshooting for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/troubleshooting.md).
 
+## Going back to 0.11.1
+
+- If you saved a proxy login in a newer build, enter the username and password again in 0.11.1.
+- If you remove an account's last pin in 0.11.1, it may return on restart. Remove it in the newer build instead.
+
 ## Playback stopped working
 
 Update featherplay first. If the latest version fails too,
