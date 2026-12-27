@@ -1139,7 +1139,9 @@ fn listening_shows_in_the_bar_and_ends_with_the_page() {
     let folder = tempfile::tempdir().unwrap();
     let (mut rt, _) = library(Book::default(), folder.path());
     let mut actions = rt.state.transport.capture_actions();
-    let track = songs(&rt.state)[3].clone();
+    rt.state.settings.tooltips = true;
+    let mut track = songs(&rt.state)[3].clone();
+    track.title = "Waiting for the Morning Train (Live at the Old Town Hall)".into();
     let heard = Aside {
         track: track.clone(),
         at: Duration::from_secs(4),
@@ -1152,7 +1154,35 @@ fn listening_shows_in_the_bar_and_ends_with_the_page() {
     rt.frame(0.1);
     let label = format!("Listening to {}", track.title);
     assert!(rt.find_by_role("group", &label).is_ok());
-    assert!(rt.presented("like").is_none());
+    let [x, y, w, h] = rt.presented("bar-heard-title").unwrap().0;
+    rt.pointer_move(x + w * 0.5, y + h * 0.5);
+    rt.frame(0.01);
+    rt.frame(rt.core().help_delay + 0.5);
+    rt.frame(0.5);
+    assert_eq!(
+        rt.help_tooltip().map(|(text, _)| text),
+        Some(track.title.as_str())
+    );
+    for width in [800., 1039., 1040., 1800.] {
+        rt.set_viewport((width, 760.), 1.);
+        rt.frame(0.1);
+        let centre = |key| {
+            let [x, _, w, _] = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("no {key} at {width}"))
+                .0;
+            x + w / 2.
+        };
+        assert_eq!(centre("like") + centre("bar-lyrics"), 2. * centre("play"));
+    }
+    assert!(rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.author_id() == Some("like")
+            && n.is_disabled()
+            && n.label() == Some("Like")
+            && n.description() == Some("You're listening to a song from an import")
+    }));
+    rt.click("like");
+    assert!(actions.try_recv().is_err());
     rt.click("play");
     assert!(matches!(actions.try_recv(), Ok(Action::ListenedEnough)));
     rt.update(|s, _| s.navigate(Page::Library));

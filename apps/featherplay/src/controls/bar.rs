@@ -598,7 +598,7 @@ fn tools(b: &Tools<'_>, p: &Places, hidden: &[&str], capsule: Option<[El; 2]>) -
 /// The heart stands just outside Shuffle, opposite Lyrics.
 fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
     p.likes().then(|| {
-        let like = more::like(b.s, b.s.current());
+        let like = more::like(b.s, whys);
         let say = Say::new("like", &like.name).can(whys.song());
         let at = p.beside_play(-p.outside);
         let (now, moves) = (&b.s.controls.followers, b.s.controls.moves());
@@ -1080,7 +1080,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
             .absolute(0., 0.)
             .size(p.width, p.class.bar())
             .child(song)
-            .children(heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
+            .children(heart(&b, &p, &whys))
             .children(transport(&b, &p, &whys))
             .child(seek)
             .children(

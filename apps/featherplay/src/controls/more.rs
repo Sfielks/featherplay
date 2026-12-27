@@ -1,7 +1,7 @@
 //! Everything the bar has no room for at its width, always in the same order.
 
 use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput};
-use featherplay_core::model::{LikeStatus, RepeatMode, Track};
+use featherplay_core::model::{LikeStatus, RepeatMode};
 use featherplay_core::tr;
 use rune::{El, Tx};
 
@@ -33,14 +33,15 @@ fn mark(s: &State, on: bool, names: [&'static str; 2], glyphs: [Glyph; 2]) -> Ma
     }
 }
 
-pub(super) fn like(s: &State, track: Option<&Track>) -> Mark {
-    let on = track.is_some_and(|t| t.like == LikeStatus::Like);
+// While listening to an import, the player's rating belongs to another song.
+pub(super) fn like(s: &State, whys: &Whys) -> Mark {
+    let on = whys.song() == Can::Yes && s.current().is_some_and(|t| t.like == LikeStatus::Like);
     let glyphs = [Glyph::Heart, Glyph::Liked];
     mark(s, on, ["Like", "Remove like"], glyphs)
 }
 
-pub(super) fn dislike(s: &State, track: Option<&Track>) -> Mark {
-    let on = track.is_some_and(|t| t.like == LikeStatus::Dislike);
+fn dislike(s: &State, whys: &Whys) -> Mark {
+    let on = whys.song() == Can::Yes && s.current().is_some_and(|t| t.like == LikeStatus::Dislike);
     let glyphs = [Glyph::ThumbDown, Glyph::Disliked];
     mark(s, on, ["Not for me", "Remove “Not for me”"], glyphs)
 }
@@ -120,7 +121,6 @@ impl Rows<'_> {
 pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     let whys = Whys::new(s);
     let narrow = p.class == Class::Narrow;
-    let track = s.current();
     let player = s.player.as_deref();
     let mut rows = Rows {
         s,
@@ -135,11 +135,11 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         });
     }
     if !p.likes() {
-        let like = like(s, track);
+        let like = like(s, &whys);
         let say = Say::new("more-like", &like.name).can(whys.song());
         rows.of_rating(say, like.glyph, toggle_like);
     }
-    let no = dislike(s, track);
+    let no = dislike(s, &whys);
     let say = Say::new("more-dislike", &no.name).can(whys.song());
     rows.of_rating(say, no.glyph, toggle_dislike);
     if narrow {

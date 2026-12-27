@@ -14,10 +14,12 @@ pub(super) fn song(b: &Tools<'_>, p: &Places, heard: &Heard<'_>) -> El {
     let title = p.title();
     let room = p.name;
     let say = |words: &str, style: Type, ink: Color, top: f32| {
-        parts::say(words, style, ink)
-            .truncate()
-            .absolute(x, top)
-            .w(room)
+        let label = parts::say(words, style, ink).absolute(x, top).w(room);
+        if b.s.settings.tooltips {
+            label.help_when_truncated(words).help_anchor("bar-heard")
+        } else {
+            label
+        }
     };
     let name = track.display_title();
     let picture = b.s.image(crate::art::track_url(track).as_deref(), side);
@@ -26,11 +28,10 @@ pub(super) fn song(b: &Tools<'_>, p: &Places, heard: &Heard<'_>) -> El {
         .label(tr!("Listening to {}", name))
         .absolute(0., 0.)
         .size(x + room, p.class.bar())
-        .inert()
         .child(
             tokens::lifted(look, picture.radius(tokens::radius::BAR_COVER)).absolute(cover, cover),
         )
-        .child(say(&name, title, b.inks.ink, y))
+        .child(say(&name, title, b.inks.ink, y).key("bar-heard-title"))
         .child(say(
             &artists(track),
             Type::SecondLine,
