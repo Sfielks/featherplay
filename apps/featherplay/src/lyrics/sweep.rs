@@ -103,7 +103,7 @@ impl Sweep {
     pub(super) fn highlight(
         &self,
         line: El,
-        ink: Color,
+        [ink, ahead]: [Color; 2],
         parts: &[Part],
         timing: Timing,
         position: Duration,
@@ -111,6 +111,8 @@ impl Sweep {
     ) -> El {
         let mut rows = self.rows.lock_or_recover();
         rows.masks.clear();
+        let line = line.color(ahead);
+        let underline = crate::ui::look::underline_lyrics(ink, ahead);
         let Some(spec) = &line.text else { return line };
         let value = spec.content.as_str();
         let style = spec.style;
@@ -128,7 +130,10 @@ impl Sweep {
         let Some(wake) = wake else {
             let spans = ranges
                 .filter(|part| part.start <= position)
-                .map(|p| Span::new(p.bytes.start, p.bytes.end).color(ink))
+                .map(|p| {
+                    let span = Span::new(p.bytes.start, p.bytes.end).color(ink);
+                    if underline { span.underline(ink) } else { span }
+                })
                 .collect::<Vec<_>>();
             return line.spans(spans);
         };
@@ -215,7 +220,10 @@ impl Sweep {
                     tx.live_only();
                 });
             // Share the whole shaped line to preserve kerning and joins.
-            let ink = text(source).font(style).color(ink).w(width);
+            let mut letters = text(source).font(style).color(ink).w(width);
+            if underline {
+                letters = letters.spans(vec![Span::new(0, source.len()).underline(ink)]);
+            }
             for mask in &masks[first..] {
                 mask.sample(position);
                 let [left, _, _, h] = mask.clip.get();
@@ -224,7 +232,7 @@ impl Sweep {
                         .size((width - left).max(0.), h)
                         .clip_x()
                         .live_rect(&mask.clip)
-                        .child(ink.clone().absolute(origin - left, 0.)),
+                        .child(letters.clone().absolute(origin - left, 0.)),
                 );
             }
             layer = layer.child(overlay);

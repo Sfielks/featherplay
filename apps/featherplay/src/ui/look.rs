@@ -476,7 +476,7 @@ pub(crate) struct OnLight {
 
 /// Keep the unsung words at least 6:1 against the hardest background, with
 /// room for rounding. A theme with little contrast spends what is left on
-/// the voice. If the two inks coincide the words get an underline.
+/// the voice.
 pub(crate) fn lyric_inks(voice: Color, second: Color, ground: Color) -> [Color; 3] {
     let dark = contrast(Color::WHITE, ground) > contrast(Color::BLACK, ground);
     let [_, a, b, _] = second.to_oklab();
@@ -488,6 +488,12 @@ pub(crate) fn lyric_inks(voice: Color, second: Color, ground: Color) -> [Color; 
     let near = at(if dark { 0.69 } else { 0.49 }, 4.7);
     let voice = readable_at(contrast(ahead, ground) * 1.9, voice, dark, &[ground]);
     [voice, ahead, near]
+}
+
+/// When the theme leaves less contrast than the ordinary word highlight,
+/// mark the sung part with an underline as well.
+pub(crate) fn underline_lyrics(voice: Color, ahead: Color) -> bool {
+    contrast(voice, ahead) < 1.65
 }
 
 struct Alphas {

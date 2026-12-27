@@ -496,8 +496,8 @@ fn lyric(
         {
             let position = Duration::from_millis(s.position_ms);
             line = l.sweep.highlight(
-                line.color(ahead),
-                voice,
+                line,
+                [voice, ahead],
                 parts,
                 l.timing,
                 position,

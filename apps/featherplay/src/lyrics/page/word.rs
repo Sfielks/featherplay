@@ -264,8 +264,9 @@ impl Run {
         let side = f32::from(self.from_right);
         let left = -soft * side;
         let mut words = words.color(sung);
-        self.marks.set(sung == own);
-        if sung == own {
+        let underline = crate::ui::look::underline_lyrics(sung, own);
+        self.marks.set(underline);
+        if underline {
             words = el()
                 .size(self.width, height)
                 .child(words)

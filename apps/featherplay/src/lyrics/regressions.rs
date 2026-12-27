@@ -101,6 +101,40 @@ fn sung_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
 }
 
 #[test]
+fn words_still_advance_when_the_theme_leaves_only_one_ink() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = syllable_runtime();
+    crate::ui::use_text(
+        "grey",
+        "extends = 'nord'
+        dark = true
+        ground = '#535353'
+        bar = '#535353'
+        card = '#535353'
+        text1 = '#ffffff'
+        text2 = '#aaaaaa'",
+    );
+    rt.set_system_reduced_motion(true);
+    rt.update(|s, _| {
+        s.settings.colour_theme = featherplay_store::ColourTheme::Custom;
+        s.settings.custom_theme = Some("grey".into());
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+        s.update_theme();
+        s.lyrics.show(
+            timed_sheet(&[("MMMM", 0, 1000), ("MMMM", 1000, 2000)]),
+            true,
+        );
+    });
+    rt.frame(0.);
+    rt.settle_all();
+    let first = sung_pixels(&mut rt, 400);
+    assert_eq!(sung(&rt.state).1, 1);
+    let both = sung_pixels(&mut rt, 1400);
+    assert_eq!(sung(&rt.state).1, 2);
+    assert!(both > first, "the second word never lit up");
+}
+
+#[test]
 fn a_syllable_sweeps_in_the_lyrics() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = syllable_runtime();
