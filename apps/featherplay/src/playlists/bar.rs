@@ -1,5 +1,5 @@
 //! Selection stays within reach even when the collection header is off screen.
-use super::{Bulk, active, apply_bulk, clear_selection};
+use super::{Bulk, apply_bulk, clear_selection, selectable};
 use crate::ui::{self, Icon, motion};
 use crate::{State, browse};
 use featherplay_controller::catalog::Source;
@@ -29,7 +29,7 @@ impl Item {
     fn press(self, s: &mut State, source: &Arc<Source>) {
         if let Some(action) = self.3 {
             apply_bulk(s, source.clone(), action, false);
-        } else if active(s, source).is_some() {
+        } else if selectable(s, source).is_some() {
             clear_selection(s);
         }
     }
@@ -71,8 +71,7 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
         return None;
     }
     let source = browse::playlist_source(s)?;
-    let list = browse::playlist(s)?;
-    let editable = list.editable && s.signed_in;
+    let editable = s.signed_in && browse::playlist(s).is_some_and(|list| list.editable);
     let items: &'static [Item] = match (editable, s.following()) {
         (true, false) => &[NEXT, ADD, REMOVE, CLEAR],
         (true, true) => &[ADD, REMOVE, CLEAR],

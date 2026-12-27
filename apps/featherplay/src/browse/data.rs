@@ -421,11 +421,15 @@ impl Content {
         }
     }
 
-    pub fn list_id(&self) -> Option<&PlaylistId> {
+    pub fn as_playlist(&self) -> Option<&Playlist> {
         match &self.groups.first()?.rows {
-            Rows::Playlist(p) => Some(&p.summary.id),
+            Rows::Playlist(p) => Some(p),
             _ => None,
         }
+    }
+
+    pub fn list_id(&self) -> Option<&PlaylistId> {
+        Some(&self.as_playlist()?.summary.id)
     }
 
     /// How many songs of the playlist can't play and aren't shown.

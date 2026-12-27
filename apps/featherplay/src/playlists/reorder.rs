@@ -214,7 +214,7 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
 /// own. In a list whose order is the person's to change, their places go along.
 pub(crate) fn lifted(s: &State, index: usize) -> Option<Carry> {
     let source = browse::playlist_source(s)?;
-    let p = browse::playlist(s)?;
+    let p = selectable(s, &source)?;
     let places = if selected(s, index) {
         let order = browse::playlist_order(s);
         s.playlists.selection.visible(&source, order)

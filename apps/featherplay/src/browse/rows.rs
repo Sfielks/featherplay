@@ -12,7 +12,7 @@ use featherplay_ytm::HomeItem;
 use rune::{Color, El, GrowthSpec, Key, Mods, Tx, col, el, row};
 
 use super::marks::{Line, Sought};
-use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist};
+use super::{Action, Page, Pick, PlaylistSort, Rows, State, Tab, data, playlist, playlist_rows};
 use crate::carry::{self, Carry, Lifted};
 use crate::prepare;
 use crate::ui::parts::list;
@@ -220,7 +220,9 @@ impl Song {
     fn at(self, s: &State) -> Option<(TrackId, Option<String>)> {
         let (_, track) = self.item(s)?;
         let entry = match self {
-            Self::Browse(p) => playlist(s).and_then(|list| list.entries.get(p.index)?.as_ref()),
+            Self::Browse(p) => {
+                playlist_rows(s).and_then(|list| list.entries.get(p.index)?.as_ref())
+            }
             _ => None,
         };
         Some((track.id.clone(), entry.map(|entry| entry.0.clone())))
@@ -602,12 +604,8 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     let mut label = format!("{name} · {credit}");
     let playing = song.playing(s, track);
     let liked = crate::menus::rating(s, track) == LikeStatus::Like;
-    let selectable = playlist(s).is_some();
-    let key = if selectable {
-        format!("playlist-pick-{}", pick.index)
-    } else {
-        song.key("row")
-    };
+    let selectable = playlist_rows(s).is_some();
+    let key = song.row_key(s);
     let unavailable = s.refused.contains(&track.id);
     let skip = skipped(s, track, unavailable.then_some("Unavailable"));
     if let Some(reason) = &skip {
@@ -778,6 +776,15 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
 }
 
 impl Song {
+    // Keep the focus targets of account and episode lists when picks are available.
+    fn row_key(self, s: &State) -> String {
+        match self {
+            Self::Browse(p) if playlist(s).is_some() => format!("playlist-pick-{}", p.index),
+            Self::Browse(_) => self.key("row"),
+            _ => self.key("play"),
+        }
+    }
+
     /// When it came into the playlist, where the row says that and not the album.
     /// The source index keeps each date with its occurrence through Find and sorting.
     fn added(self, s: &State) -> Option<u64> {
@@ -947,7 +954,7 @@ impl Song {
         if let Self::Browse(p) = self
             && s.browse.current(p)
         {
-            if playlist(s).is_some() {
+            if playlist_rows(s).is_some() {
                 return crate::playlists::lifted(s, p.index);
             }
             if s.library() == Page::Library {
@@ -984,7 +991,7 @@ impl Song {
         let t = &s.theme;
         let pick = self;
         let selectable = match self {
-            Self::Browse(p) if playlist(s).is_some() => Some(p),
+            Self::Browse(p) if playlist_rows(s).is_some() => Some(p),
             _ => None,
         };
         let shelved = match self {
@@ -993,11 +1000,7 @@ impl Song {
         };
         let selected = selectable.is_some_and(|p| crate::playlists::selected(s, p.index))
             || shelved.is_some_and(|p| super::view::song_picked(s, p.index));
-        let key = match (self, selectable) {
-            (_, Some(p)) => format!("playlist-pick-{}", p.index),
-            (Self::Browse(_), _) => self.key("row"),
-            _ => self.key("play"),
-        };
+        let key = self.row_key(s);
         let mut tile = row()
             .w_full()
             .h(ROW)

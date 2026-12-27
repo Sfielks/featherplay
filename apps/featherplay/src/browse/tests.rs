@@ -1249,6 +1249,33 @@ fn find_marks_in_every_list_what_made_a_row_stay() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn episode_lists_and_other_peoples_playlists_allow_picks_without_edits() {
+    use crate::playlists::{has_picks, moves, selected};
+    use rune::{Key, Mods, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("home", true).unwrap();
+    let mut rt = still(s, (1280., 900.));
+    for id in ["RDPN", "SE", "MPSPPLLIpuogIsAZQ", "demo-sunday-folk"] {
+        rt.update(|s, _| open_place(s, Place::Playlist(PlaylistId(id.into()))));
+        wait_for(&mut rt, id, |rt| perf_ready(&rt.state).unwrap());
+        rt.frame(0.25);
+        assert!(!has_picks(&rt.state), "{id}");
+        let key = format!("{}-0-0", rt.state.browse.generation);
+        let [x, y, _, h] = rt.presented(&key).unwrap().0;
+        rt.pointer_down(x + 100., y + h / 2.);
+        rt.pointer_up(x + 100., y + h / 2.);
+        rt.frame(0.1);
+        assert!(selected(&rt.state, 0), "{id}");
+        type_key(&mut rt, Key::Command('a'), Mods::CMD);
+        let n = rt.state.browse.content.groups[0].rows.len();
+        assert!((0..n).all(|i| selected(&rt.state, i)), "{id}");
+        assert!(rt.find("picked-next").is_some() && rt.find("picked-add").is_some());
+        assert!(rt.find("picked-remove").is_none() && !moves(&rt.state));
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes() {
     use featherplay_controller::controller::Action;
     use rune::{Key, tooling::HeadlessScopeGuard};
@@ -2582,6 +2609,9 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
     let source = playlist_source(&s).unwrap();
     let part = |s: &mut State, part| receive(s, generation, source.clone(), Update::Part(part));
     part(&mut s, PlaylistPart::First(Box::new(list)));
+    let revision = s.browse.order.revision;
+    crate::playlists::pick(&mut s, 1, revision, rune::Mods::NONE);
+    assert!(crate::playlists::selected(&s, 1));
     let id = 42;
     s.transport
         .catalog
@@ -2597,6 +2627,10 @@ fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read()
     part(&mut s, rest);
     receive(&mut s, generation, source, Update::End(Ok(())));
     assert_eq!(playlist(&s), Some(&expected));
+    assert!(
+        !crate::playlists::has_picks(&s),
+        "the picked entry was removed"
+    );
 }
 
 /// Of both pages, and only once the whole list is there.
@@ -2759,6 +2793,34 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
     rt.click("playlist-tools");
     rt.frame(0.);
     assert!(rt.find("playlist-unpick").is_some());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_pick_during_retry_belongs_to_the_occurrence_that_was_shown() {
+    use crate::playlists::{has_picks, pick, selected};
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    s.browse.edit_order(|list| {
+        list.tracks[1] = list.tracks[0].clone();
+        Some(())
+    });
+    preview(&mut s, "partly").unwrap();
+    view::retry(&mut s);
+    let mut list = playlist(&s).unwrap().clone();
+    let revision = s.browse.order.revision;
+    pick(&mut s, 0, revision, rune::Mods::NONE);
+    assert!(selected(&s, 0));
+    let source = playlist_source(&s).unwrap();
+    let generation = s.browse.generation;
+    list.summary.count = Some(list.tracks.len() as u32);
+    let first = PlaylistPart::First(Box::new(list.clone()));
+    receive(&mut s, generation, source.clone(), Update::Part(first));
+    assert!(selected(&s, 0), "only the count changed");
+    // The same song can be added twice with different entry ids.
+    list.entries.swap(0, 1);
+    let first = PlaylistPart::First(Box::new(list));
+    receive(&mut s, generation, source, Update::Part(first));
+    assert!(!has_picks(&s), "a different occurrence took its place");
 }
 
 #[cfg(feature = "probe")]

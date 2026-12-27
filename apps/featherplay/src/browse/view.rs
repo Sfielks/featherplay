@@ -238,7 +238,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
     } else if s.library() == Page::List {
         if collection {
             page = page.gap(0.);
-            if playlist(s).is_some() {
+            if super::playlist_rows(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
             let sortable = data.list_id().is_some() || super::showing_liked(s);

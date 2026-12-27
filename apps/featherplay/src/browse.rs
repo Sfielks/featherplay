@@ -927,21 +927,36 @@ pub(crate) fn repeat_fixture(s: &mut State) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn playlist_id(s: &State) -> Option<&PlaylistId> {
+fn playlist_page(s: &State) -> Option<&PlaylistId> {
     let Some(Detail::Playlist(id) | Detail::ArtistList(id, _)) = &s.browse.detail else {
         return None;
     };
-    (s.library() == Page::List && !account_playlist(&id.0) && !podcast_playlist(&id.0))
-        .then_some(id)
+    (s.library() == Page::List).then_some(id)
+}
+
+/// Only ordinary playlists have playlist tools, even before the rows arrive.
+pub(crate) fn playlist_id(s: &State) -> Option<&PlaylistId> {
+    playlist_page(s).filter(|id| !account_playlist(&id.0) && !podcast_playlist(&id.0))
 }
 
 pub(crate) fn playlist(s: &State) -> Option<&Playlist> {
-    let b = &s.browse;
     playlist_id(s)?;
-    let Rows::Playlist(p) = &b.content.groups.first()?.rows else {
-        return None;
-    };
-    Some(p)
+    s.browse.content.as_playlist()
+}
+
+/// Picking and carrying rows also work in Liked songs, Liked videos and episode lists.
+pub(crate) fn playlist_rows(s: &State) -> Option<&Playlist> {
+    playlist_page(s)?;
+    s.browse.content.as_playlist()
+}
+
+fn same_rows(a: &Playlist, b: &Playlist) -> bool {
+    a.summary.id == b.summary.id
+        && a.entries == b.entries
+        && a.tracks
+            .iter()
+            .map(|t| &t.id)
+            .eq(b.tracks.iter().map(|t| &t.id))
 }
 
 pub(crate) fn custom_order(s: &State) -> bool {
@@ -973,6 +988,15 @@ impl Browse {
         Some(result)
     }
 
+    // Retire picks and actions on these indices without cancelling an in-flight
+    // read. Later pages and End still belong to its request generation.
+    fn retire_rows(&mut self) {
+        if self.task.is_none() {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.source = self.source.as_deref().cloned().map(Arc::new);
+    }
+
     fn rows_changed(&mut self) {
         let Rows::Playlist(p) = &self.content.groups[0].rows else {
             return;
@@ -981,13 +1005,7 @@ impl Browse {
         self.content.frequent = data::most_in(&p.tracks);
         let id = p.summary.id.clone();
         self.forget_playlist(&id);
-        // A removal can be acknowledged between pages of a fresh read.
-        // Retire old row actions by revision, keeping that read's generation
-        // so its remaining pages and End still arrive.
-        if self.task.is_none() {
-            self.generation = self.generation.wrapping_add(1);
-            self.source = self.source.as_deref().cloned().map(Arc::new);
-        }
+        self.retire_rows();
         self.reorder();
     }
 
@@ -1410,6 +1428,14 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         Update::Part(PlaylistPart::First(mut p)) if active => {
             b.received_first = true;
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
+            // A retry leaves the old rows usable until this reply. Ratings and
+            // counts can change without changing which occurrence a pick names.
+            if b.content
+                .as_playlist()
+                .is_some_and(|old| !same_rows(old, &p))
+            {
+                b.retire_rows();
+            }
             s.menus.received(&p.tracks, b.asked, playing);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
             b.shelf.coming.here(0, b.tried.is_some() && !still);

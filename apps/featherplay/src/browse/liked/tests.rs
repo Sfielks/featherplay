@@ -187,6 +187,84 @@ fn liked_videos_explain_the_list_once() {
 }
 
 #[test]
+fn liked_songs_can_be_picked_from_the_sidebar() {
+    use crate::browse::tests::type_key;
+    use crate::playlists::{has_picks, selected};
+    use rune::{Key, Mods};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = home(1100., 3);
+    press(&mut rt, "liked-songs");
+    wait_for(&mut rt, "Videos 3", |rt| {
+        label(rt, VIDEOS).as_deref() == Some("Videos 3")
+    });
+    let row = format!("{}-0-0", rt.state.browse.generation);
+    let [x, y, _, h] = rt.presented(&row).unwrap().0;
+    rt.pointer_down(x + 100., y + h / 2.);
+    rt.pointer_up(x + 100., y + h / 2.);
+    rt.frame(0.1);
+    let clicked = selected(&rt.state, 0) && rt.find("picked-next").is_some();
+    type_key(&mut rt, Key::Command('a'), Mods::CMD);
+    let all = has_picks(&rt.state) && (0..ids(&rt.state).len()).all(|i| selected(&rt.state, i));
+    assert_eq!((clicked, all), (true, true), "row click and Ctrl+A");
+    assert!(rt.find("picked-add").is_some());
+    assert!(rt.find("picked-remove").is_none());
+    press(&mut rt, "picked-clear");
+    assert!(!has_picks(&rt.state));
+    rt.click("browse-row-0-0");
+    press(&mut rt, VIDEOS);
+    assert!(!has_picks(&rt.state));
+    rt.click("browse-row-0-1");
+    rt.frame(0.1);
+    assert!(selected(&rt.state, 1));
+    assert!(rt.find("picked-next").is_some() && rt.find("picked-remove").is_none());
+    press(&mut rt, SONGS);
+    assert!(!has_picks(&rt.state));
+}
+
+#[test]
+fn liked_picks_follow_the_visible_songs_through_ratings_counts_sort_and_find() {
+    use crate::browse::tests::type_key;
+    use crate::playlists::{has_picks, selected};
+    use featherplay_core::model::LikeStatus;
+    use rune::{Key, Mods, PhysicalInput};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = home(1100., 3);
+    open_songs(&mut rt);
+    let songs = ids(&rt.state);
+    rt.click("browse-row-0-0");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
+    rt.click("browse-row-0-2");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::CTRL));
+    rt.click("browse-row-0-1");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+    rt.update(|s, _| {
+        crate::menus::confirm_rating(s, &songs[0], LikeStatus::Indifferent);
+        let mut counts = s.browse.liked.counts;
+        counts.videos = Some(Videos::All(4));
+        count(s, counts);
+    });
+    press(&mut rt, "browse-sort");
+    press(&mut rt, "order-Artist");
+    assert_eq!(label(&rt, VIDEOS).as_deref(), Some("Videos 4"));
+    assert_eq!(
+        [0, 1, 2].map(|i| selected(&rt.state, i)),
+        [true, false, true]
+    );
+    press(&mut rt, "playlist-find");
+    type_key(&mut rt, Key::Text("Origami".into()), Mods::NONE);
+    assert_eq!(playlist_order(&rt.state), Some([2].as_slice()));
+    assert!(selected(&rt.state, 2) && !selected(&rt.state, 0));
+    type_key(&mut rt, Key::Escape, Mods::NONE);
+    assert!(selected(&rt.state, 2) && !selected(&rt.state, 0));
+    type_key(&mut rt, Key::Escape, Mods::NONE);
+    type_key(&mut rt, Key::Escape, Mods::NONE);
+    assert!(!has_picks(&rt.state));
+    assert!(showing_liked(&rt.state));
+}
+
+#[test]
 fn play_and_find_go_by_the_list_that_is_shown() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = home(1100., 3);

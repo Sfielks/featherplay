@@ -906,10 +906,16 @@ fn active<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
 
 /// The same for the reply to an earlier edit, which may come under the song.
 fn loaded<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
-    if !Arc::ptr_eq(&browse::playlist_source(s)?, source) || !menus::current(s, source) {
-        return None;
-    }
-    browse::playlist(s)
+    browse::playlist(s).filter(|_| same_read(s, source))
+}
+
+fn same_read(s: &State, source: &Arc<Source>) -> bool {
+    browse::playlist_source(s).is_some_and(|read| Arc::ptr_eq(&read, source))
+        && menus::current(s, source)
+}
+
+fn selectable<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
+    browse::playlist_rows(s).filter(|_| s.library_live() && same_read(s, source))
 }
 
 pub(crate) fn dragging(s: &State) -> bool {
@@ -919,7 +925,7 @@ pub(crate) fn dragging(s: &State) -> bool {
 pub(crate) fn has_picks(s: &State) -> bool {
     let selection = &s.playlists.selection;
     !selection.indices.is_empty()
-        && browse::playlist(s).is_some()
+        && browse::playlist_rows(s).is_some()
         && browse::playlist_source(s).is_some_and(|source| selection.on(&source))
 }
 
@@ -939,7 +945,7 @@ pub(crate) fn selected(s: &State, index: usize) -> bool {
 
 // A filtered-out pick must not reappear when Find is cleared.
 pub(crate) fn retain_visible(s: &mut State) {
-    if s.playlists.selection.indices.is_empty() || browse::playlist(s).is_none() {
+    if s.playlists.selection.indices.is_empty() || browse::playlist_rows(s).is_none() {
         return;
     }
     let Some(source) = browse::playlist_source(s) else {
@@ -961,7 +967,7 @@ pub(crate) fn selection_key(s: &mut State, event: &KeyEvent) -> bool {
     let Some(source) = browse::playlist_source(s) else {
         return false;
     };
-    let Some(p) = active(s, &source) else {
+    let Some(p) = selectable(s, &source) else {
         return false;
     };
     if clear {
@@ -986,7 +992,7 @@ pub(crate) fn pick(s: &mut State, index: usize, revision: u64, mods: Mods) {
     let Some(source) = browse::playlist_source(s) else {
         return;
     };
-    let Some(p) = active(s, &source).filter(|p| index < p.tracks.len()) else {
+    let Some(p) = selectable(s, &source).filter(|p| index < p.tracks.len()) else {
         return;
     };
     s.playlists.selection = s.playlists.selection.pick(
@@ -1037,7 +1043,11 @@ fn bulk(s: &mut State, action: Bulk) {
 }
 
 fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: bool) {
-    let Some(p) = active(s, &source) else { return };
+    let list = match action {
+        Bulk::Queue | Bulk::Next | Bulk::Add => selectable(s, &source),
+        Bulk::Up | Bulk::Down | Bulk::Remove => active(s, &source),
+    };
+    let Some(p) = list else { return };
     let picked = s
         .playlists
         .selection
