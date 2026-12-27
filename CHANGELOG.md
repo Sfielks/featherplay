@@ -6,6 +6,13 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+We've rebuilt featherplay's interface with Rune. Home, Search, Library and the pages
+for artists, albums and playlists now share one centred column and start at the same
+height. When there's nothing playing, **Find music** in the player bar takes you
+straight to Search.
+
+<!-- FIGURES: Give the measured reductions in processor and memory use and name the baseline. -->
+
 ### Home and Library
 
 - Home offers music you can play before you sign in. Offline, it shows albums, artists
@@ -56,16 +63,21 @@ Notable changes to featherplay, newest first. The format follows
 - In **Up next**, expand the count of earlier songs to replay any of your last 50
   plays this session without losing your queue
   ([#47](https://github.com/candygoogy/featherplay/issues/47)).
-- Drag songs, albums or playlists between songs in Up next or onto its button to add
-  them at the end. If nothing is playing, the first song starts. Otherwise you can
-  undo the addition, just as you can with **Play next** and **Add to queue**.
+- Drag an album or playlist cover from Search, Library or a shelf on Home, Explore
+  or an artist's page into **Up next**. Drop it between songs or on the **Up next**
+  button to add it at the end. You can drag individual songs too. If nothing is
+  playing, the first song starts. Otherwise you can undo the addition.
 
 ### Listening and lyrics
 
 - On the page you started playing from, **Pause** and **Play** now pause and resume
   the current song. Its row shows when it's starting, playing, paused or unable to play.
-- **Now playing** takes its colours from the cover. On a wide screen there's more room
-  for the album art and you can open Up next beside the lyrics.
+- When a song changes, **Now playing** and the player bar fade together from one
+  cover's colours to the next in a single sweep. On a wide screen you can open
+  Up next beside the lyrics.
+- Turn on **Player bar visualizer** in **Settings > Look** and press `F11` in
+  **Now playing**. In full screen the visualizer moves below the cover. With
+  **Words alone**, it spreads out from the middle in both directions.
 - **Dislike** is now **Not for me**. It still marks the song as disliked on YouTube
   Music. On wide screens, **Like** stays beside Shuffle as songs change, and
   **Lyrics** sits beside Repeat. Long song titles have more room.
@@ -83,8 +95,10 @@ Notable changes to featherplay, newest first. The format follows
   room with **Copy invite link**.
 - While someone listens along, the host's crossfade and playback speed settings
   are set aside so everyone stays together. Guests see the songs the host will actually
-  play. If a guest's headphones disconnect or their sleep timer ends, playback stays
-  paused for them until they press **Play** or **Catch up**.
+  play. Switching audio outputs while both are connected keeps a guest in step
+  with the host. If their headphones disconnect and playback pauses, or their sleep
+  timer ends, they stay in the room and can press **Play** or **Catch up** to rejoin
+  the music.
 
 ### The window and desktop
 
@@ -97,6 +111,9 @@ Notable changes to featherplay, newest first. The format follows
 - Settings has eleven sections, including **General** and **Keyboard**. Search with
   `Ctrl+F` or `Ctrl+K`. A wide window shows help beside the settings and previews for
   lyrics and Discord. In a narrow window, open the sections from the title.
+- The sleep timer, Stats and retry times for imports and updates follow your
+  computer's 12-hour or 24-hour clock.
+- Search shows its shortcut and the `Enter` key on small keycaps.
 - Middle-click a list and move the pointer to scroll, or move sideways over a shelf.
   Click again or press `Esc` to stop.
 - Long menus open at the current choice. Press `Enter` to accept it.
@@ -106,9 +123,9 @@ Notable changes to featherplay, newest first. The format follows
   the pinned mini player where you want it to open, even after a restart. On Linux,
   choose a corner under **Settings > General > Mini player opens at** on desktops
   that allow it.
-- On Windows, if the graphics card drops out while you're listening, the processor
-  takes over. After 30 seconds featherplay tries once to switch back, up to three
-  such tries per run.
+- On Windows, if the graphics card is unavailable at startup or drops out while
+  you're listening, the processor takes over. After 30 seconds featherplay tries
+  once to switch back, up to three such tries per run.
 - Linux uses Inter for the body text. On Windows 10, bold text uses Segoe UI's own bold.
 - On Wayland, a touchpad scrolls as far as in other apps.
 - Windows no longer needs a separate Visual C++ Redistributable for featherplay.
@@ -119,9 +136,11 @@ Notable changes to featherplay, newest first. The format follows
 
 - In Liked songs, **Find in playlist** and the sort button no longer reappear over
   a song when you scroll past the header.
-- On Linux, Home stops at its last shelf instead of offering **Try again** for a
-  page that doesn't exist.
-- Pressing `Alt` with a letter, such as `Alt+Z`, no longer types that letter in
+- Home stops at its last shelf instead of offering **Try again** for a page that
+  doesn't exist.
+- Moving the window between screens with different scaling on Windows no longer
+  makes it change height, even if you minimise it along the way.
+- On Windows and Linux, `Alt` with a letter, such as `Alt+Z`, no longer types it in
   a text field ([#52](https://github.com/candygoogy/featherplay/issues/52)).
 - If another app uses a global hotkey, Settings identifies it and the others keep
   working.
@@ -148,15 +167,17 @@ Notable changes to featherplay, newest first. The format follows
   and tells you if it still can't read the file. With unreadable settings, scrobbling,
   Discord, History, SponsorBlock and update checks stay off. A proxy set in the app
   won't be used.
-- If your system won't delete your saved sign-in when you sign out, featherplay tells you
-  and offers **Try again**. It doesn't sign you back in with it.
+- An unclear reply from YouTube Music no longer signs you out. If Google asks
+  for consent, **Open in browser** takes you to YouTube Music to review your choices.
+- If your system won't delete your saved sign-in when you sign out, featherplay
+  offers **Try again**. It warns you if you might be signed in again on restart.
 - Disconnecting Last.fm or ListenBrainz holds even if a sign-in reply arrives late.
 - Regenerating a local API token no longer lets an older token take its place.
 
 ### Privacy and security
 
-- Each run has its own log. The last five are kept, and the logs of 0.11.1 are deleted
-  at the next start. Logs leave out song and playlist
+- featherplay keeps the last five runs' logs and removes the old 0.11.1 logs at
+  the next start. Logs leave out song and playlist
   names, artists, stream links, sound device names and proxy addresses. **Copy
   diagnostics** leaves out song IDs too.
 - Waiting scrobbles are tied to the account that heard them. Connecting a different
@@ -172,9 +193,14 @@ Notable changes to featherplay, newest first. The format follows
 - On Windows, featherplay loads system libraries from the Windows system folder,
   even if a file with the same name sits beside the player.
 - featherplay limits how much data it accepts from music and lyrics services.
-- The built-in JavaScript engine includes the memory fixes in QuickJS-NG 0.18.0
+- An update to the built-in JavaScript engine fixes the memory problems reported
+  by the daily dependency check
   ([RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709.html),
   [#51](https://github.com/candygoogy/featherplay/issues/51)).
+
+Thanks to the [Fermata fork](https://github.com/hien070807rise-glitch/fermata)
+for two ideas we used here, softening bright cover colours and checking whether
+a sign-in has really expired.
 
 ## [0.11.1] - 2026-12-18
 
