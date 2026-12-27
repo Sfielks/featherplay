@@ -926,7 +926,7 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>, empty: bool) -> El {
     let bar = if clear {
         bar
     } else {
-        crate::frosted::Surface::Bar.apply(s, bar)
+        crate::frosted::Surface::Bar { lit: !empty }.apply(s, bar)
     };
     let over = el()
         .key("bar-edge")

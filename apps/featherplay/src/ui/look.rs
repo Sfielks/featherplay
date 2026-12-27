@@ -429,6 +429,8 @@ fn faintest(end: Color, from: f32, clear: impl Fn(Color) -> bool) -> Option<Colo
 /// What stands on the song's light, and how bright that light may be.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnLight {
+    /// The cover colour that leaves the least contrast for the ink.
+    pub hardest: Color,
     /// None in high contrast: the song lies on the plain ground there.
     pub band: Option<Band>,
     pub ink: Color,
@@ -523,7 +525,8 @@ impl Look {
         // Marks need 3:1, against everything they can lie on.
         let mut grounds = vec![base.ground, base.raised, base.float, base.bar];
         grounds.extend([base.field, base.notice, dialog]);
-        grounds.extend(base.band.map(|band| band.hardest()));
+        let hardest = base.band.map(|band| band.hardest());
+        grounds.extend(hardest);
         let mark = |colour| readable_at(3., colour, dark, &grounds);
         let switch = if t.high_contrast {
             let (off, knob) = if dark || t.system {
@@ -664,6 +667,7 @@ impl Look {
             rim: end.alpha(if dark { 0.08 } else { 0.06 }),
             edge: t.high_contrast.then_some(t.border),
             light: OnLight {
+                hardest: hardest.unwrap_or(base.bar),
                 band: base.band,
                 ink: base.on_light[0],
                 ink2: base.on_light[1],

@@ -30,7 +30,9 @@ const LIST: &str = "search-panel";
 const ROOM: &str = "search-room";
 /// How much of the song's light lies over the bar's glass. On the solid bar it
 /// is all there is to see.
-const LIGHT: f32 = 0.25;
+const LIGHT: f32 = 0.75;
+/// Up next has one live fill instead of the bar's picture.
+const PANEL: f32 = 0.85;
 
 /// Which surface has the glass, from one view to the next, and how far each
 /// one is on its way from it or to it.
@@ -40,6 +42,9 @@ pub(crate) struct Front {
     /// What this view opened for a moment.
     brief: RefCell<Vec<String>>,
     hands: RefCell<Vec<Hand>>,
+    /// While the light changes, stand in for the blurred page with its
+    /// resting ground. Updating the picture invalidates Rune's blur cache.
+    paper: Cell<Swell>,
     /// What comes and goes over the page, solid or glass.
     softs: RefCell<Vec<soft::Soft>>,
     light: RefCell<Option<Live<f32>>>,
@@ -60,6 +65,8 @@ struct Hand {
     key: String,
     /// Its solid colour.
     solid: Color,
+    /// The blurred page's ground, before the live tint.
+    paper: Color,
     /// How far that lies over the glass: 1 is solid.
     cover: Swell,
     fill: Live<Color>,
@@ -69,14 +76,31 @@ struct Hand {
 }
 
 impl Hand {
-    fn draw(&self) {
-        // The bar's own light covers it instead, which has the song's colours.
-        let share = match (self.blurs.get(), self.key == BAR) {
-            (true, true) => 0.,
-            (true, false) => self.cover.value(),
-            (false, _) => 1.,
+    fn paused(&self, paper: Swell) -> bool {
+        paper.value() == 1. && (self.key == BAR || follows(&self.key))
+    }
+
+    fn draw(&self, paper: Swell) {
+        let under = if self.blurs.get() { paper.value() } else { 1. };
+        let fill = if self.key == BAR {
+            // The light itself is a picture laid over this.
+            self.paper.alpha(under)
+        } else if follows(&self.key) && self.cover.value() < 1. {
+            // Fold both layers into the one live fill. Only what lies
+            // behind the tint changes as the blur goes away and returns.
+            let tint = PANEL + (1. - PANEL) * self.cover.value();
+            if under == 0. {
+                self.solid.alpha(tint)
+            } else {
+                let alpha = tint + (1. - tint) * under;
+                crate::ui::look::laid(self.paper, self.solid.alpha(tint / alpha)).alpha(alpha)
+            }
+        } else if self.blurs.get() {
+            self.solid.alpha(self.cover.value())
+        } else {
+            self.solid
         };
-        self.fill.set(self.solid.alpha(share));
+        self.fill.set(fill);
     }
 }
 
@@ -110,7 +134,19 @@ impl Surface {
         if self.brief(key) {
             s.front.brief.borrow_mut().push(key.to_owned());
         }
-        let glass = self.glass(&s.look, s.theme.dark, self.solid(s, &panel));
+        // The matrix belongs to the view, but a song can change without
+        // another view. Leave its tint to the live fill or light above it.
+        let (base, tint) = match self {
+            Self::Bar { lit: true } => (s.look.bar, LIGHT),
+            Self::Panel if follows(key) => (s.look.panel(s.look.bar), PANEL),
+            _ => (panel.vis.fill, 0.),
+        };
+        let glass = self.glass(&s.look, s.theme.dark, base, tint);
+        let panel = if tint > 0. {
+            panel.fill(glass.over(s.look.ground))
+        } else {
+            panel
+        };
         // The shadow must not lie under what can be seen through.
         panel.backdrop_blur(glass.blur()).shadow_outside()
     }
@@ -122,14 +158,6 @@ impl Surface {
             Self::Menu => !matches!(key, LIST | "playlist-selection"),
             Self::Panel => key == "bar-popup-ground",
             _ => false,
-        }
-    }
-
-    fn solid(self, s: &State, panel: &El) -> Color {
-        match self {
-            Self::Bar => crate::controls::tone(s),
-            Self::Panel if panel.key_ref().is_some_and(follows) => lifted(s),
-            _ => panel.vis.fill,
         }
     }
 }
@@ -150,7 +178,7 @@ pub(crate) fn follow(s: &State) {
     let mut hands = s.front.hands.borrow_mut();
     for hand in hands.iter_mut().filter(|hand| follows(&hand.key)) {
         hand.solid = lifted(s);
-        hand.draw();
+        hand.draw(s.front.paper.get());
     }
 }
 
@@ -160,14 +188,12 @@ pub(crate) fn light(s: &State) -> Live<f32> {
     light.get_or_insert_with(|| Live::new(1.)).clone()
 }
 
-/// Whether the colours it is made for stand still. The glass is made for one
-/// tone, so while that changes the solid colour lies over it.
+/// The bar gives up its glass when it becomes part of the song page.
 fn settled(s: &State, key: &str) -> bool {
-    let still = !s.controls.colours_move() && !s.scene.bar_turns();
     if key == BAR {
-        still && !s.scene.song_there()
+        !s.scene.song_there()
     } else {
-        still || !follows(key)
+        !follows(key) || !s.scene.bar_turns()
     }
 }
 
@@ -176,6 +202,7 @@ fn settled(s: &State, key: &str) -> bool {
 /// on their way there, whatever they are and wherever they were built.
 pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
+        s.front.paper.set(Swell::default());
         s.front.keys.take();
         s.front.hands.borrow_mut().clear();
         light(s).set(1.);
@@ -271,6 +298,7 @@ fn hold(s: &State, el: &mut El, has: bool) {
         hands.push(Hand {
             key: key.clone(),
             solid,
+            paper: el.vis.fill,
             cover: if has {
                 Swell::default()
             } else {
@@ -284,10 +312,13 @@ fn hold(s: &State, el: &mut El, has: bool) {
     });
     let hand = &mut hands[at];
     hand.solid = solid;
+    hand.paper = el.vis.fill;
     hand.there.set(true);
-    let blurs = blurs(el) && (hand.cover.value() < 1. || has && settled(s, &key));
+    let paper = s.front.paper.get();
+    let blurs =
+        blurs(el) && !hand.paused(paper) && (hand.cover.value() < 1. || has && settled(s, &key));
     hand.blurs.set(blurs);
-    hand.draw();
+    hand.draw(paper);
     if key == BAR {
         light(s).set(LIGHT + (1. - LIGHT) * hand.cover.value());
     }
@@ -311,20 +342,27 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
     let keys = s.front.keys.borrow();
     let mut softs = s.front.softs.borrow_mut();
     let [mut dirty, mut moves] = soft::step(&mut softs, tick, !s.art.unseen, tx.focus_visible());
+    let mut paper = s.front.paper.get();
+    if s.frosted.get() {
+        paper.step(s.controls.colours_move(), speed::MARK, tick, !reduced);
+        moves |= paper.moving();
+        s.front.paper.set(paper);
+    }
     for hand in s.front.hands.borrow_mut().iter_mut() {
         if !s.frosted.get() {
             break;
         }
         let has = keys.contains(&hand.key) && settled(s, &hand.key);
-        if has && !hand.blurs.get() {
+        let paused = hand.paused(paper);
+        if has && !paused && !hand.blurs.get() {
             // The blur comes under the solid colour first.
             dirty = true;
             continue;
         }
         hand.cover.step(!has, speed::MARK, tick, !reduced);
         moves |= hand.cover.moving();
-        dirty |= hand.blurs.get() && !has && !hand.cover.moving();
-        hand.draw();
+        dirty |= hand.blurs.get() && (paused || !has && !hand.cover.moving());
+        hand.draw(paper);
         if hand.key == BAR {
             light(s).set(LIGHT + (1. - LIGHT) * hand.cover.value());
         }
@@ -574,6 +612,48 @@ mod tests {
     fn escape(rt: &mut Runtime<State>) {
         rt.key(Key::Escape.into());
         rt.key_up(Key::Escape.into());
+    }
+
+    #[test]
+    fn a_song_changes_the_tint_without_changing_its_strength() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-queue", (1280., 800.));
+        for key in ["queue-ground", BAR] {
+            if key == BAR {
+                rt.update(|s, _| s.settings.queue_open = false);
+                crate::probe::ceilings::settle(&mut rt);
+            }
+            let tint = |s: &State| {
+                let hands = s.front.hands.borrow();
+                let hand = hands.iter().find(|h| h.key == key).unwrap();
+                if key == BAR {
+                    return light(s).get();
+                }
+                let shown = crate::ui::look::laid(hand.paper, hand.fill.get());
+                let want = crate::ui::look::laid(hand.paper, lifted(s).alpha(PANEL));
+                let bytes = |c: Color| c.premul_srgb(1.).map(|v| (v * 255.).round() as u8);
+                assert!(
+                    bytes(shown)
+                        .into_iter()
+                        .zip(bytes(want))
+                        .all(|(a, b)| a.abs_diff(b) <= 1)
+                );
+                hand.cover.value()
+            };
+            let before = crate::controls::tone(&rt.state);
+            let mut player = rt.state.player.clone().unwrap();
+            player.current = player.upcoming.get(usize::from(key == BAR)).cloned();
+            rt.update(|s, _| s.event(featherplay_controller::controller::UiEvent::Player(player)));
+            for frame in 0..60 {
+                rt.frame(DT);
+                assert_eq!(
+                    tint(&rt.state),
+                    if key == BAR { LIGHT } else { 0. },
+                    "{key} frame {frame}"
+                );
+            }
+            assert_ne!(before, crate::controls::tone(&rt.state));
+        }
     }
 
     #[test]
