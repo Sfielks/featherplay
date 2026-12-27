@@ -7,14 +7,13 @@
 use rune::{Anim, El, Live, Transition};
 
 use super::{Place, each};
+use crate::State;
 use crate::ui::motion::{self, Arrival, Glides, Swell, Tick, speed};
 use crate::ui::parts::opening::{there, uncovered};
 use crate::ui::parts::rows::Rows;
 
 /// Where a picture goes that did not lie in the window itself.
 const LAYER: &str = "home-popup";
-/// What is left of one that no longer shows.
-const LAST: f32 = 0.01;
 /// There and back, of what comes out of its button. Smaller than Up next, it
 /// has less far to go.
 const OPENS: [f32; 2] = [speed::MARK, speed::TOUCH];
@@ -111,10 +110,6 @@ impl Soft {
         let fade = !(self.glides == Glides::Dialog && new);
         self.there.step(self.open, there, tick, seen && fade);
         self.way.step(self.open, way, tick, seen);
-        let to = f32::from(self.open);
-        if (self.there.value() - to).abs() < LAST && (self.from.is_none() || !self.open) {
-            self.there.step(self.open, 0., tick, false);
-        }
         self.draw_step(tick.now, seen);
         self.gone() || self.at_rest()
     }
@@ -347,11 +342,23 @@ pub(super) fn keep(all: &mut Vec<Soft>, root: &mut El) {
                 .key(format!("glass-moves-{turns}"))
                 .absolute(0., 0.)
                 .size(0., 0.)
-                .on_mount_any(|tx| {
+                .on_mount(|s: &mut State, tx| {
+                    let tick: Tick = (&*tx).into();
+                    let mut softs = s.front.softs.borrow_mut();
+                    prime(&mut softs, tick, !s.art.unseen, tx.focus_visible());
                     tx.wake_after(std::time::Duration::ZERO);
                     tx.live_only();
                 }),
         );
+    }
+}
+
+/// Anchor newly turned surfaces on their mount frame so the very next frame advances.
+fn prime(all: &mut [Soft], tick: Tick, seen: bool, by_keys: bool) {
+    for soft in all {
+        if soft.there.open() != soft.open || soft.way.open() != soft.open {
+            soft.step(tick, seen, by_keys);
+        }
     }
 }
 

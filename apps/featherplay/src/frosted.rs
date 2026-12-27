@@ -1145,4 +1145,78 @@ mod tests {
         escape(&mut rt);
         assert_eq!(play(&mut rt, "sidebar menu gone"), ["player-bar"]);
     }
+
+    /// At 240 Hz, a frosted menu starts growing on the first frame after open and fades out
+    /// smoothly to the end instead of popping from ~26 % opacity, and a closing dialog stays
+    /// in step with its scrim.
+    #[test]
+    fn frosted_menu_and_dialog_close_without_pop_or_open_stall_at_240hz() {
+        const FRAME: f64 = 1. / 240.;
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-home", (1280., 800.));
+        rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+        rt.frame(0.);
+
+        // Open sidebar menu via secondary click: frame 1 must already grow.
+        let (x, y) = rt.find("liked-songs").unwrap();
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.);
+        rt.frame(FRAME);
+        let first_frame = rt.presented("sidebar-menu-ground").unwrap();
+        assert!(
+            first_frame.0[2] > 1. && first_frame.0[3] > 1.,
+            "menu stalled on frame 1: {first_frame:?}"
+        );
+        for _ in 0..80 {
+            rt.frame(FRAME);
+        }
+
+        // Close sidebar menu: the last visible opacity must be well below the old 0.26 pop.
+        escape(&mut rt);
+        rt.frame(0.);
+        let mut last_seen = 1.0_f32;
+        let mut gone = false;
+        for _ in 0..60 {
+            rt.frame(FRAME);
+            if let Some((_, ink)) = rt.presented("sidebar-menu-ground-leaves") {
+                last_seen = ink;
+            } else {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone, "sidebar menu never finished leaving");
+        assert!(
+            last_seen < 0.05,
+            "sidebar menu popped out from opacity {last_seen}"
+        );
+
+        // Close dialog: the dialog leaves alongside its scrim rather than vanishing early.
+        rt.update(|s, tx| {
+            s.ask_close();
+            tx.animated();
+        });
+        for _ in 0..80 {
+            rt.frame(FRAME);
+        }
+        escape(&mut rt);
+        rt.frame(0.);
+        let mut dialog_frames = 0usize;
+        let mut scrim_frames = 0usize;
+        for _ in 0..60 {
+            rt.frame(FRAME);
+            if rt.presented("confirm-quit-leaves").is_some() {
+                dialog_frames += 1;
+            }
+            if rt.presented("dialog-layer-scrim").is_some() {
+                scrim_frames += 1;
+            }
+        }
+        assert!(
+            dialog_frames >= scrim_frames,
+            "dialog vanished early: {dialog_frames} frames vs scrim {scrim_frames} frames"
+        );
+    }
 }
