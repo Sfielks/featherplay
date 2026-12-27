@@ -85,9 +85,15 @@ impl Controller {
     }
 
     fn finish_sign_out(&mut self) -> io::Result<()> {
-        if self.account.clear_library || clear_requested(&self.paths)? {
+        let asked = clear_requested(&self.paths)?;
+        if self.account.clear_library || asked {
             LibraryCache::new(&self.paths).clear()?;
             self.account.clear_library = false;
+        }
+        if asked {
+            // Lists made from now on are nobody's leftovers, also those of an
+            // older version, which doesn't know this file.
+            featherplay_store::write_atomic(&marker(&self.paths), b"")?;
         }
         Ok(())
     }
@@ -232,6 +238,8 @@ impl Controller {
     pub(super) fn sign_out(&mut self) {
         log!("signing out");
         self.account.signing_in = None;
+        // Owed until it is done, so the file below says so first.
+        self.account.clear_library = true;
         self.delete_login(None);
         if let Err(e) = self.episode_file.invalidate() {
             log!(
@@ -250,7 +258,6 @@ impl Controller {
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
         self.clear_ratings();
-        self.account.clear_library = true;
         if let Err(e) = self.finish_sign_out() {
             log!("removing the library cache failed: {}", e.kind());
         }
@@ -268,7 +275,12 @@ impl Controller {
                 Some(id) if id != current.id => return,
                 Some(_) => {}
             }
-            let marked = featherplay_store::write_atomic(&marker(&self.paths), CLEAR).is_ok();
+            let owed = if self.account.clear_library {
+                CLEAR
+            } else {
+                b""
+            };
+            let marked = featherplay_store::write_atomic(&marker(&self.paths), owed).is_ok();
             (current.id, marked)
         };
         if !marked {
