@@ -159,18 +159,6 @@ struct Dialog {
 struct EditTarget {
     id: PlaylistId,
     title: String,
-    page: bool,
-}
-
-impl EditTarget {
-    fn current<'a>(&self, s: &'a State, source: &Arc<Source>) -> Option<&'a str> {
-        if self.page {
-            active(s, source).filter(|p| same(&p.summary.id, &self.id))?;
-        } else if !Arc::ptr_eq(&s.source(), source) {
-            return None;
-        }
-        owned(s, &self.id.0)
-    }
 }
 
 pub(crate) fn current_playlist<'a>(s: &'a State, id: &str) -> Option<(&'a str, bool)> {
@@ -221,19 +209,7 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
     if !menus::current(s, &source) {
         return;
     }
-    let needs_library = match &mode {
-        Mode::Tools => browse::playlist(s).is_some_and(|p| {
-            p.editable
-                && ((!p.summary.owned && !made(s, &p.summary.id.0))
-                    || owned(s, &p.summary.id.0).is_none())
-                && s.playlists
-                    .selection
-                    .visible(&source, browse::playlist_order(s))
-                    .is_empty()
-        }),
-        Mode::Add(_) => true,
-        _ => false,
-    };
+    let needs_library = matches!(mode, Mode::Add(_));
     let library = if let Mode::Add(songs) = &mode {
         marks::ask(s, &source, songs);
         s.home.destinations()
@@ -407,12 +383,6 @@ fn edit_request<
     work: impl FnOnce(Arc<Source>) -> F + Send + 'static,
     done: impl FnOnce(&mut State, Result<T, featherplay_ytm::ApiError>) + Send + 'static,
 ) {
-    if editing(s, &key) || s.browse.saves.gone(&key) || !menus::current(s, &source) {
-        return;
-    }
-    if let Some(Edit::Told(notice)) = s.playlists.edits.insert(key.clone(), Edit::Pending) {
-        s.withdraw(notice);
-    }
     menus::request(s, source, work, move |s, result| {
         done(s, result);
         s.playlists.edits.insert(key, Edit::Told(s.messages.last()));
@@ -538,7 +508,6 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         EditTarget {
             id: list.id,
             title: list.title,
-            page: false,
         },
     );
     match what {

@@ -84,22 +84,27 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   **Add to playlist** opens the full list. Playlists already known to be yours appear
   while the list refreshes. New rows appear at the end. A playlist you can no
   longer add to stays dimmed until you close the list. If the rest don't load,
-  choose **Try again** below them.
+  choose **Try again** below them. The playlist you reached with the keyboard
+  stays in view when the button appears.
   If prompted, use **Open in browser** to review consent or **Sign in** to renew your session.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
   get only the others. YouTube reports about 200 playlists. You won't see ticks beyond
   those, or if you select more than 30 songs. If you added a song as its music video,
-  you might need to open that playlist before you see a tick.
+  you might need to open that playlist before you see a tick. If adding songs
+  fails, **Try again** checks that the playlist is still yours before adding them.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
   also start a playlist from **Add to playlist**. An empty playlist opens as soon as
   it's ready, unless you opened another form. A playlist made from selected songs
   keeps repeated songs. When you start with songs or save
   **Up next**, choose **Open** in the message to see the new playlist.
-  **Playlist menu** lets you rename or delete your own playlists. If the name changes
-  while you decide, featherplay asks again with the new name. You can undo a rename
-  from the message over the player bar. If the playlist is playing, its name changes
-  in **Up next** and on Home too. Its radio keeps its name. Deleting a playlist is permanent.
+  **Playlist menu** lets you rename or delete your own playlists. When you confirm,
+  featherplay checks the name and owner with YouTube Music. If the name changed,
+  featherplay asks again with the new name. If the playlist is gone, belongs to
+  someone else or can't be checked, featherplay tells you and leaves it alone.
+  You can undo a rename from the message over the player bar. If the playlist is
+  playing, its name changes in **Up next** and on Home too. Its radio keeps its
+  name. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before

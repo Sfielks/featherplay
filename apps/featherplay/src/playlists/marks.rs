@@ -403,7 +403,7 @@ async fn add(src: &Source, list: &PlaylistId, ids: Vec<TrackId>) -> Result<Came,
 }
 
 /// The playlist has those that are `there`.
-fn write(
+pub(super) fn write(
     s: &mut State,
     source: Arc<Source>,
     to: (PlaylistId, String),
@@ -438,8 +438,12 @@ fn write(
         Err(e) => {
             let message = edit_failure(s, &to.1, tr!("Couldn't add to playlist."), &e);
             let again = move |s: &mut State| {
-                let (source, to) = (source.clone(), to.clone());
-                write(s, source, to, songs.clone(), notes.clone(), there.clone());
+                let target = EditTarget {
+                    id: to.0.clone(),
+                    title: to.1.clone(),
+                };
+                let change = dialog::Change::Add(songs.clone(), notes.clone(), there.clone());
+                dialog::check(s, source.clone(), target, change);
             };
             menus::failure_again(s, message, &e, again);
         }

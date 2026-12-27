@@ -4267,6 +4267,10 @@ msgstr ""
 msgid "Couldn't check the playlist."
 msgstr ""
 
+#: src/playlists/dialog.rs:1017
+msgid "You don't own this playlist."
+msgstr ""
+
 #: src/launch.rs:89
 msgid "featherplay seems to be running already, but it isn't answering. End it and start it again, or restart your PC."
 msgstr ""

@@ -36,29 +36,94 @@ fn the_ownership_read_names_the_playlist_before_deleting() {
     browse::tests::page_sample(&mut s, "linked");
     let source = browse::playlist_source(&s).unwrap();
     let mut row = browse::playlist(&s).unwrap().summary.clone();
-    row.title = "Renamed on phone".into();
     row.owned = true;
-    drop(s.hold_reply(|s| show(s, source, Mode::Tools, "")));
-    let revision = s.playlists.revision;
-    destinations_read(
-        &mut s,
-        revision,
-        std::time::Instant::now(),
-        Ok(LibraryRead::complete(vec![row.clone()])),
-    );
+    s.browse.renamed(&row.id, "Before", &row.title);
+    s.home.playlist_answers(std::iter::once(&row), false);
+    show(&mut s, source, Mode::Tools, "");
+    row.title = "Renamed on phone".into();
+    let service = s.transport.catalog.fixtures().unwrap();
+    service.answer_playlist_head(Ok(row.clone()));
     let mut rt = browse::tests::still(s, (1100., 760.));
     rt.click("playlist-delete");
     rt.frame(0.);
-    if rt.find_by_role("dialog", "Delete “Quiet hours”?").is_ok() {
-        rt.click("playlist-delete-confirm");
-        rt.frame(0.);
-        probe_wait(&mut rt, |s| !editing(s, &row.id.0));
-    }
+    assert!(rt.find_by_role("dialog", "Delete “Quiet hours”?").is_ok());
+    assert_eq!(service.reads("playlist_head"), 0);
+    rt.click("playlist-delete-confirm");
+    rt.frame(0.);
+    browse::tests::wait_for(&mut rt, "first check", |rt| !editing(&rt.state, &row.id.0));
+    assert_eq!(service.reads("playlist_head"), 1);
     assert!(!rt.state.browse.saves.gone(&row.id.0));
     assert!(
         rt.find_by_role("dialog", "Delete “Renamed on phone”?")
             .is_ok()
     );
+    assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
+    rt.click("playlist-delete-confirm");
+    assert!(!editing(&rt.state, &row.id.0), "the same double click");
+    rt.frame(0.6);
+    rt.click("playlist-delete-confirm");
+    probe_wait(&mut rt, |s| !editing(s, &row.id.0));
+    assert_eq!(service.reads("playlist_head"), 2);
+    assert!(rt.state.browse.saves.gone(&row.id.0));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_delete_check_ends_with_the_question_or_the_login() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for change_login in [false, true] {
+        let mut s = crate::probe::start("playlist", true).unwrap();
+        let row = browse::playlist(&s).unwrap().summary.clone();
+        let service = s.transport.catalog.fixtures().unwrap();
+        sidebar_edit(&mut s, &row.id.0, true);
+        let reply = s.hold_reply(|s| {
+            let target = EditTarget {
+                id: row.id.clone(),
+                title: row.title,
+            };
+            dialog::check(s, s.source(), target, dialog::Change::Delete);
+        });
+        let mut rt = browse::tests::still(s, (1100., 760.));
+        assert!(rt.find_by_role("button", "Checking…").unwrap().disabled);
+        assert!(editing(&rt.state, &row.id.0));
+        rt.click("playlist-delete-confirm");
+        assert_eq!(service.reads("playlist_head"), 1);
+        if change_login {
+            rt.state.event(UiEvent::Account { signed_in: true });
+        } else {
+            rt.click("playlist-keep");
+        }
+        assert!(!dialog_open(&rt.state));
+        reply(&mut rt.state);
+        assert!(!editing(&rt.state, &row.id.0));
+        assert!(!rt.state.browse.saves.gone(&row.id.0));
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn retrying_an_unknown_delete_permission_still_needs_a_confirmation() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let row = browse::playlist(&s).unwrap().summary.clone();
+    let service = s.transport.catalog.fixtures().unwrap();
+    service.answer_playlist_head(Err(featherplay_ytm::ApiError::Parse(
+        "missing command".into(),
+    )));
+    sidebar_edit(&mut s, &row.id.0, true);
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-delete-confirm");
+    browse::tests::wait_for(&mut rt, "try again", |rt| rt.find("notice-act").is_some());
+    assert!(rt.state.said().unwrap().contains("Couldn't check"));
+    service.answer_playlist_head(Ok(row.clone()));
+    rt.click("notice-act");
+    rt.frame(0.);
+    assert!(rt.find("playlist-delete-confirm").is_some());
+    assert_eq!(service.reads("playlist_head"), 1);
+    assert!(!rt.state.browse.saves.gone(&row.id.0));
+    rt.click("playlist-delete-confirm");
+    probe_wait(&mut rt, |s| s.browse.saves.gone(&row.id.0));
+    assert_eq!(service.reads("playlist_head"), 2);
 }
 
 #[cfg(feature = "probe")]
@@ -67,6 +132,7 @@ fn a_library_change_reaches_the_open_delete_question() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let s = crate::probe::start("playlist", true).unwrap();
     let mut row = browse::playlist(&s).unwrap().summary.clone();
+    let service = s.transport.catalog.fixtures().unwrap();
     let mut rt = browse::tests::still(s, (1100., 760.));
     rt.click("playlist-tools");
     rt.frame(0.);
@@ -75,6 +141,7 @@ fn a_library_change_reaches_the_open_delete_question() {
     row.title = "New name".into();
     for owned in [true, false] {
         row.owned = owned;
+        service.answer_playlist_head(Ok(row.clone()));
         rt.update(|s, _| {
             crate::home::library(
                 &mut s.home,
@@ -85,7 +152,9 @@ fn a_library_change_reaches_the_open_delete_question() {
         rt.frame(0.6);
         rt.click("playlist-delete-confirm");
         rt.frame(0.);
-        assert!(!editing(&rt.state, &row.id.0));
+        browse::tests::wait_for(&mut rt, "ownership check", |rt| {
+            !editing(&rt.state, &row.id.0)
+        });
         assert_eq!(
             rt.find_by_role("dialog", "Delete “New name”?").is_ok(),
             owned
@@ -103,17 +172,42 @@ fn rename_asks_again_for_a_new_name_and_stops_for_a_missing_playlist() {
     sidebar_edit(&mut s, bare_playlist_id(&row.id.0), false);
     row.title = "Phone".into();
     row.owned = true;
+    let service = s.transport.catalog.fixtures().unwrap();
     for answer in [&[row.clone()][..], &[][..]] {
         assert!(dialog_open(&s));
         s.playlists.draft = TextEdit::new("Laptop");
         s.home.playlist_answers(answer.iter(), true);
+        let head = answer
+            .first()
+            .cloned()
+            .ok_or(featherplay_ytm::ApiError::NotFound);
+        service.answer_playlist_head(head);
         dialog::submit(&mut s);
-        assert!(!editing(&s, &row.id.0));
+        crate::probe::wait(&mut s, |s| Ok(!editing(s, &row.id.0))).unwrap();
         if !answer.is_empty() {
             assert_eq!(s.playlists.draft.text.trim(), "Phone");
         }
     }
     assert!(!dialog_open(&s));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_late_rename_question_leaves_the_next_draft_alone() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut row = browse::playlist(&s).unwrap().summary.clone();
+    let source = s.source();
+    sidebar_edit(&mut s, &row.id.0, false);
+    s.playlists.draft = TextEdit::new("Laptop");
+    row.title = "Phone".into();
+    let service = s.transport.catalog.fixtures().unwrap();
+    service.answer_playlist_head(Ok(row.clone()));
+    let reply = s.hold_reply(dialog::submit);
+    show(&mut s, source, Mode::Create(vec![]), "Still typing");
+    reply(&mut s);
+    assert_eq!(s.playlists.draft.text.trim(), "Still typing");
+    assert_eq!(s.home.sidebar_playlist(&row.id.0), Some(("Phone", true)));
+    assert!(s.said().unwrap().contains("Phone"));
 }
 
 #[cfg(feature = "probe")]
@@ -380,6 +474,46 @@ fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn retrying_an_add_checks_the_playlist_after_it_leaves_the_library() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for owner in [None, Some(false), Some(true)] {
+        let (mut rt, _) = adding(&["song"]);
+        let fixtures = rt.state.transport.catalog.fixtures().unwrap();
+        fixtures.fail_next_add(featherplay_ytm::ApiError::Network("offline".into()));
+        rt.click("destination:PL1");
+        browse::tests::wait_for(&mut rt, "failed add", |rt| rt.find("notice-act").is_some());
+        assert!(written(&rt.state, "PL1").is_empty());
+        rt.update(|s, _| s.home.playlist_cards(&[], true));
+        if let Some(owned) = owner {
+            let mut row = summary("PL1", owned);
+            row.title = "Renamed".into();
+            fixtures.answer_playlist_head(Ok(row));
+        }
+        rt.frame(0.);
+        assert_eq!(fixtures.reads("playlist_head"), 0);
+        rt.click("notice-act");
+        rt.frame(0.);
+        probe_wait(&mut rt, |s| {
+            s.said().is_some_and(|msg| !msg.contains("Couldn't add"))
+        });
+        assert_eq!(fixtures.reads("playlist_head"), 1);
+        let said = rt.state.said().unwrap();
+        if owner == Some(true) {
+            assert_eq!(written(&rt.state, "PL1"), ["song"]);
+            assert!(said.contains("Renamed"));
+        } else {
+            assert!(written(&rt.state, "PL1").is_empty());
+            assert!(said.contains(if owner.is_none() {
+                "any more"
+            } else {
+                "don't own"
+            }));
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn shrinking_the_picker_keeps_the_focused_playlist_in_view() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
@@ -581,6 +715,13 @@ fn playlist_change_waits_for_the_previous_name_before_undo() {
         featherplay_store::LibraryList::Playlists,
     );
     let rename = |s: &mut State, name| {
+        let mut head = summary("PLmine", true);
+        head.title = s.home.sidebar_playlist("PLmine").unwrap().0.to_owned();
+        s.transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .answer_playlist_head(Ok(head));
         sidebar_edit(s, "PLmine", false);
         assert!(dialog_open(s));
         s.playlists.draft = TextEdit::new(name);
@@ -725,6 +866,11 @@ fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
     rt.click("playlist-delete");
     assert!(matches!(&rt.state.playlists.dialog.as_ref().unwrap().mode,
         Mode::Delete(target) if target.title == "After hours"));
+    // The service still answers with the name this rename replaced.
+    rt.frame(0.);
+    rt.click("playlist-delete-confirm");
+    probe_wait(&mut rt, |s| !editing(s, id));
+    assert!(rt.state.browse.saves.gone(id));
 }
 
 #[cfg(feature = "probe")]
@@ -1610,6 +1756,11 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     let mut s = crate::probe::start("home-returning", true).unwrap();
     let mut mine = summary("VLPLmine", true);
     mine.title = "𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥".into();
+    s.transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .answer_playlist_head(Ok(mine.clone()));
     let rows = [
         HomeItem::Playlist(mine),
         HomeItem::Playlist(summary("PLsaved", false)),
@@ -1822,6 +1973,7 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
 #[cfg(feature = "probe")]
 #[test]
 fn sidebar_delete_expires_when_ownership_changes_under_the_confirmation() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
     use featherplay_store::LibraryList;
     use featherplay_ytm::HomeItem;
     let mut s = crate::probe::start("home-returning", true).unwrap();
@@ -1832,15 +1984,17 @@ fn sidebar_delete_expires_when_ownership_changes_under_the_confirmation() {
     load(&mut s, true);
     sidebar_edit(&mut s, "PLmine", true);
     load(&mut s, false);
-    let Some(Dialog {
-        source,
-        mode: Mode::Delete(target),
-        ..
-    }) = &s.playlists.dialog
-    else {
-        panic!("missing confirmation");
-    };
-    assert!(target.current(&s, source).is_none());
+    s.transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .answer_playlist_head(Ok(summary("PLmine", false)));
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-delete-confirm");
+    rt.frame(0.);
+    probe_wait(&mut rt, |s| !editing(s, "PLmine"));
+    assert!(!rt.state.browse.saves.gone("PLmine"));
+    assert!(rt.state.said().unwrap().contains("don't own"));
 }
 
 #[test]

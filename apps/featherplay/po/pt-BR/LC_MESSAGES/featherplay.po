@@ -4865,6 +4865,10 @@ msgstr "A contagem de músicas ainda não está disponível."
 msgid "Couldn't check the playlist."
 msgstr "Não foi possível verificar a playlist."
 
+#: src/playlists/dialog.rs:1017
+msgid "You don't own this playlist."
+msgstr "Esta playlist não é sua."
+
 #: src/launch.rs:89
 msgid ""
 "featherplay seems to be running already, but it isn't answering. End it and "

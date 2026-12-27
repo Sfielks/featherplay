@@ -22,7 +22,13 @@ pub(super) struct Save {
 pub(crate) struct Saves {
     changes: Vec<Save>,
     /// Bare playlist id to its confirmed name, or None for a permanent deletion.
-    edits: HashMap<String, Option<(Instant, String)>>,
+    edits: HashMap<String, Option<Rename>>,
+}
+
+struct Rename {
+    at: Instant,
+    title: String,
+    previous: String,
 }
 
 impl Save {
@@ -102,7 +108,11 @@ pub(super) fn tab(item: &HomeItem) -> Tab {
 
 impl Saves {
     pub(crate) fn edit(&mut self, id: &str, title: Option<&str>) {
-        let name = title.map(|name| (Instant::now(), name.to_owned()));
+        let name = title.map(|name| Rename {
+            at: Instant::now(),
+            title: name.to_owned(),
+            previous: String::new(),
+        });
         self.edits.insert(bare_playlist_id(id).into(), name);
     }
 
@@ -127,14 +137,24 @@ impl Saves {
 
     /// Reads started before the service caught up include pages kept for Back.
     pub(crate) fn title(&self, id: &str, asked: Instant) -> Option<&str> {
-        let (at, title) = self.edits.get(bare_playlist_id(id))?.as_ref()?;
-        (asked.saturating_duration_since(*at) < crate::playlists::marks::LATE)
-            .then_some(title.as_str())
+        Some(&self.recent(id, asked)?.title)
+    }
+
+    fn recent(&self, id: &str, asked: Instant) -> Option<&Rename> {
+        let edit = self.edits.get(bare_playlist_id(id))?.as_ref()?;
+        (asked.saturating_duration_since(edit.at) < crate::playlists::marks::LATE).then_some(edit)
+    }
+
+    /// The one stale title we recognise during a confirmation is the one
+    /// replaced by our last acknowledged rename to the name in the question.
+    pub(crate) fn lags(&self, id: &str, shown: &str, read: &str) -> bool {
+        self.recent(id, Instant::now())
+            .is_some_and(|edit| edit.title == shown && edit.previous == read)
     }
 
     /// An older write or play history entry can still carry the original name.
     pub(crate) fn local_title(&self, id: &str) -> Option<&str> {
-        Some(&self.edits.get(bare_playlist_id(id))?.as_ref()?.1)
+        Some(&self.edits.get(bare_playlist_id(id))?.as_ref()?.title)
     }
 
     /// Apply to every occurrence, keeping the picture and other metadata of that read.
@@ -166,8 +186,14 @@ impl Saves {
         rows.retain_mut(|r| self.card(&mut r.item, now));
     }
 
-    fn renamed(&mut self, id: &PlaylistId, title: &str) {
-        self.edit(&id.0, Some(title));
+    fn renamed(&mut self, id: &PlaylistId, previous: &str, title: &str) {
+        let edit = Rename {
+            at: Instant::now(),
+            title: title.into(),
+            previous: previous.into(),
+        };
+        self.edits
+            .insert(bare_playlist_id(&id.0).into(), Some(edit));
         if let Some(save) = self.changes.iter_mut().find(|save| save.is(&id.0))
             && let HomeItem::Playlist(list) = &mut save.item
         {
@@ -339,8 +365,8 @@ impl Browse {
             .content(data, self.asked.unwrap_or_else(Instant::now));
     }
 
-    pub(crate) fn renamed(&mut self, id: &PlaylistId, title: &str) {
-        self.saves.renamed(id, title);
+    pub(crate) fn renamed(&mut self, id: &PlaylistId, previous: &str, title: &str) {
+        self.saves.renamed(id, previous, title);
         self.playlists_changed();
     }
 
@@ -431,7 +457,15 @@ mod tests {
         let mut saves = Saves::default();
         let now = Instant::now();
         let at = now - crate::playlists::marks::LATE - Duration::from_secs(1);
-        saves.edits.insert("PL1".into(), Some((at, "Here".into())));
+        saves.edits.insert(
+            "PL1".into(),
+            Some(Rename {
+                at,
+                title: "Here".into(),
+                previous: "Before".into(),
+            }),
+        );
+        assert!(!saves.lags("PL1", "Here", "Before"));
         let mut page = "On my phone".to_owned();
         assert!(saves.keep("PL1", &mut page, now));
         assert_eq!(page, "On my phone");

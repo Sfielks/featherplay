@@ -47,6 +47,22 @@ impl Service {
         }
     }
 
+    /// A check before editing reads the header alone, even for an unfinished copy.
+    pub(crate) async fn head(&self, id: &PlaylistId) -> Result<PlaylistSummary, ApiError> {
+        #[cfg(feature = "probe")]
+        if let Some(book) = &self.book
+            && let Some(index) = Book::at(id)
+        {
+            let book = book.lock().unwrap();
+            let (name, ..) = book.made.get(index).ok_or(ApiError::NotFound)?;
+            return Ok(PlaylistSummary {
+                owned: true,
+                ..dialog::named(&id.0, name)
+            });
+        }
+        self.source.playlist_head(id).await
+    }
+
     /// Whose sign-in it writes with, as `Source::whose` says it.
     pub(crate) async fn whose(&self) -> Result<String, ApiError> {
         #[cfg(feature = "probe")]

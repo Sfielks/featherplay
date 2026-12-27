@@ -361,8 +361,9 @@ Under `apps/featherplay/src/`, start with these modules.
   in place until closed. The picker centres on the playlists known when it opens,
   even if a refresh arrives before the first frame. A refresh can append rows.
   A missing or unowned playlist stays disabled in its slot. Recovery buttons have
-  their own space outside the list.
-  Focus follows the playlist ID, and a press checks ownership by ID before writing.
+  their own space outside the list. When the list height changes, the picker
+  scrolls the focused row into view. Focus follows the playlist ID, and a press
+  checks ownership by ID before writing.
   The rest of the double click that opened or changed the menu never picks an
   entry (`pop::Entry`). For that `pop::watch` at the root
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of
@@ -413,9 +414,13 @@ Under `apps/featherplay/src/`, start with these modules.
   does what has the focus.
   `playlists/sheet.rs` animates the playlist name and visibility form for new playlists,
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
-  The sidebar, Library, playlist pages and picker share the latest name and ownership
-  for each playlist ID in this login. Rename and Delete check both when they open
-  and again on confirmation. A changed name needs a new confirmation.
+  The sidebar, Library, playlist pages and picker share names and ownership by
+  playlist ID for menus and initial questions. On confirmation, Rename, Undo and
+  Delete read the playlist header once. Retrying a failed add does the same.
+  Only a Delete command for that ID in the editable header proves ownership.
+  A failed check or a change of login cancels the write. Rename and Delete ask
+  again if the title differs, except when the service still returns the exact
+  name replaced by a recent local rename to the title in the question.
   Later playlist pages join the queue by play request and playlist ID, even if the
   title has changed since the first page. `Saves::mend_source` uses the same rule as
   playlist pages for play requests, later pages and player snapshots. A local rename

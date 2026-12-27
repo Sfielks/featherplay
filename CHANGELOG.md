@@ -40,8 +40,10 @@ Notable changes to featherplay, newest first. The format follows
 - When a copy or import creates a playlist, the success message offers **Open**
   and **Delete…**. After **Add the rest**, it offers **Open** only.
   If the count is late, the import keeps its playlist and the record of songs sent.
-- featherplay asks before deleting a playlist. If its name changes while you
-  decide, Rename and Delete ask again with the new name.
+- When you confirm **Rename** or **Delete**, featherplay checks the playlist
+  with YouTube Music. If the name changed, featherplay asks again with the new
+  name. If the check fails or the playlist is no longer yours, nothing changes.
+  If adding songs fails, **Try again** checks that the playlist is yours too.
 - Playlists include the audio of videos that aren't music. The last line tells you
   how many items were unavailable.
 - Mixes, Recaps and personalised playlists show their covers. If a cover fails to

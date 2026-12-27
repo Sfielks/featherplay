@@ -76,7 +76,7 @@ fn playlist_change_survives_search_back_and_filter_switches() {
         .push((SearchFilter::Playlists, answer()));
     open(&mut s, Detail::Playlist(list.id.clone()));
     crate::probe::wait(&mut s, perf_ready).unwrap();
-    s.browse.renamed(&list.id, "Changed");
+    s.browse.renamed(&list.id, &list.title, "Changed");
     s.back();
     for filter in [SearchFilter::All, SearchFilter::Playlists] {
         select_filter(&mut s, filter);
@@ -1402,6 +1402,8 @@ fn a_partial_library_reply_updates_ownership_even_when_the_longer_list_stays() {
         }
         row.title = "Family archive".into();
         row.owned = owner;
+        let service = rt.state.transport.catalog.fixtures().unwrap();
+        service.answer_playlist_head(Ok(row.clone()));
         let mut data = Content::single(data::playlists(vec![row]));
         data.partial = true;
         rt.update(|s, _| {
@@ -1409,6 +1411,10 @@ fn a_partial_library_reply_updates_ownership_even_when_the_longer_list_stays() {
             receive(s, s.browse.generation, s.source(), Update::End(Ok(())));
         });
         rt.frame(0.6);
+        assert_eq!(
+            rt.state.home.sidebar_playlist(&id),
+            Some(("Family archive", owner))
+        );
         if !preview {
             rt.click("playlist-delete-confirm");
             rt.frame(0.);
@@ -1416,12 +1422,50 @@ fn a_partial_library_reply_updates_ownership_even_when_the_longer_list_stays() {
                 !crate::playlists::editing(&rt.state, &id)
             });
             assert!(!rt.state.browse.saves.gone(&id));
+            assert_eq!(
+                rt.find_by_role("dialog", "Delete “Family archive”?")
+                    .is_ok(),
+                owner
+            );
         }
-        assert_eq!(
-            rt.state.home.sidebar_playlist(&id),
-            Some(("Family archive", owner))
-        );
     }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_missing_first_page_cannot_be_deleted_from_the_sidebar() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("library", true).unwrap();
+    let row = crate::menus::tests::own_list("Quiet");
+    let id = row.id.clone();
+    tell_home(
+        &mut s.home,
+        Tab::Playlists,
+        &[HomeItem::Playlist(row)],
+        true,
+    );
+    drop(s.hold_reply(|s| open(s, Detail::Playlist(id.clone()))));
+    let mut rt = still(s, (1100., 760.));
+    rt.update(|s, _| {
+        receive(
+            s,
+            s.browse.generation,
+            s.source(),
+            Update::End(Err(ApiError::NotFound)),
+        )
+    });
+    rt.frame(0.);
+    rt.update(|s, _| crate::playlists::sidebar_edit(s, &id.0, true));
+    rt.frame(0.);
+    rt.click("playlist-delete-confirm");
+    rt.frame(0.);
+    wait_for(&mut rt, "delete reply", |rt| {
+        !crate::playlists::editing(&rt.state, &id.0)
+    });
+    assert!(!rt.state.browse.saves.gone(&id.0));
+    let service = rt.state.transport.catalog.fixtures().unwrap();
+    assert_eq!(service.reads("playlist_head"), 1);
+    assert!(rt.state.said().unwrap().contains("any more"));
 }
 
 #[cfg(feature = "probe")]
@@ -2943,9 +2987,11 @@ fn refreshed_delete(sidebar: bool) {
     }
     rt.frame(0.);
     assert!(rt.find("playlist-delete-confirm").is_some());
+    let service = rt.state.transport.catalog.fixtures().unwrap();
     rt.update(|s, _| {
         let mut list = playlist(s).unwrap().clone();
         list.summary.title = "Renamed on phone".into();
+        service.answer_playlist_head(Ok(list.summary.clone()));
         let first = PlaylistPart::First(Box::new(list));
         receive(
             s,
@@ -2974,6 +3020,7 @@ fn refreshed_delete(sidebar: bool) {
         let mut list = playlist(s).unwrap().clone();
         list.summary.owned = false;
         list.editable = false;
+        service.answer_playlist_head(Ok(list.summary.clone()));
         let first = PlaylistPart::First(Box::new(list));
         receive(
             s,
@@ -2985,6 +3032,9 @@ fn refreshed_delete(sidebar: bool) {
     rt.frame(0.6);
     rt.click("playlist-delete-confirm");
     rt.frame(0.);
+    wait_for(&mut rt, "changed owner", |rt| {
+        !crate::playlists::editing(&rt.state, &id.0)
+    });
     assert!(!crate::playlists::dialog_open(&rt.state));
     assert!(!crate::playlists::editing(&rt.state, &id.0));
     assert!(!rt.state.browse.saves.gone(&id.0));

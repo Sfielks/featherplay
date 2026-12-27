@@ -2780,7 +2780,7 @@ mod tests {
         let feed = serde_json::json!({"saved": 1, "shelves": shelves});
         cache.save("2", LibraryList::Home, &feed).unwrap();
         let id = bare_playlist_id(&list.id.0);
-        s.browse.renamed(&list.id, "Changed");
+        s.browse.renamed(&list.id, &list.title, "Changed");
         playlist_changed(&mut s, &list.id, Some("Changed"));
         sidebar::save_playlist(&cache, "2", id, Some("Changed"));
         let renamed: serde_json::Value = cache.load("2", LibraryList::Home).unwrap();

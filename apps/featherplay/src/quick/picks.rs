@@ -382,7 +382,7 @@ fn sidebar_play_keeps_a_rename_before_the_first_page() {
         mix: false,
         task: task::boxed_on(&s.transport.runtime, std::future::pending::<()>()),
     });
-    s.browse.renamed(&id, "New title");
+    s.browse.renamed(&id, &from.label, "New title");
     assert!(
         s.send(featherplay_controller::controller::Action::PlaylistChanged(
             id.clone(),
@@ -433,7 +433,7 @@ fn sidebar_play_keeps_loading_after_a_playlist_rename() {
         };
         deliver(&mut s, &from, &p.tracks[..2]);
         assert_eq!(s.player.as_ref().unwrap().upcoming.len(), 1);
-        s.browse.renamed(&id, "New title");
+        s.browse.renamed(&id, &from.label, "New title");
         assert!(s.send(Action::PlaylistChanged(
             id,
             Some("New title".into()),
