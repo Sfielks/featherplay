@@ -541,6 +541,7 @@ mod tests {
     #[cfg(feature = "test-support")]
     #[tokio::test]
     async fn unknown_settings_leave_the_last_song_and_record_no_more() {
+        use super::super::account::{AccountAction, Change};
         use std::fs;
 
         for contents in [None, Some("broken = ["), Some("keep_listening_stats = 1")] {
@@ -559,12 +560,16 @@ mod tests {
             }
             c.settings = featherplay_store::Settings::load(&paths);
             c.recover_listen();
-            // Even a change while the file is held cannot authorise this run.
-            c.settings.keep_listening_stats = true;
-            c.listened(listen, true);
+            c.listened(listen.clone(), true);
             assert!(crate::task::writes_done(Duration::from_secs(5)).await);
             assert!(stats::load(&dir, 0, i64::MAX).is_empty(), "{contents:?}");
             assert_eq!(stats::playing(&dir), Some(kept));
+            // Somebody who switches it on has said so: the kept song goes in first.
+            c.account_action(AccountAction::Set(Change::KeepListeningStats(true)));
+            c.listened(listen, true);
+            assert!(crate::task::writes_done(Duration::from_secs(5)).await);
+            assert_eq!(stats::load(&dir, 0, i64::MAX).len(), 2, "{contents:?}");
+            assert_eq!(stats::playing(&dir), None);
         }
     }
 

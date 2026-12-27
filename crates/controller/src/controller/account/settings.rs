@@ -374,6 +374,12 @@ impl Controller {
                 self.push_marks();
             }
             Change::Sponsorblock(false) => self.segments = None,
+            Change::KeepListeningStats(true) => {
+                // The choice is known from here on, whatever the file said at the start.
+                if std::mem::take(&mut self.settings.listening_stats_unknown) {
+                    self.recover_listen();
+                }
+            }
             Change::KeepListeningStats(false) => self.stop_recording(),
             Change::OutputDevice(name) => self.audio.set_device(name.as_deref()),
             Change::KeepPlayingOnOutputDeviceChange(on) => {

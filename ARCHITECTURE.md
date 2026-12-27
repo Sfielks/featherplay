@@ -903,7 +903,8 @@ check. It leaves the saved proxy login alone. A run whose settings were broken o
 empty (`Settings::put_aside`) starts the same way, writes that as the new file while it loads
 (unless another program has brought a good one back, which is loaded then), and the window says
 where the old one is. With held or damaged settings, or an invalid listening stats switch,
-this run records no local plays and leaves `playing.json` for the next start. A missing file
+nothing is recorded locally and `playing.json` stays as it is, until somebody turns the stats
+on or a later start can read the choice. A missing file
 or absent switch still gives the usual default, on. A held scrobble queue's new scrobbles go to `<name>.more.json` beside it,
 and the next start joins the two. This covers the settings, the lyrics' choices, the blocked
 artists, the podcast positions, `session.json` and both scrobble queues. Otherwise the settings,

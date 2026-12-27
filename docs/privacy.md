@@ -145,8 +145,8 @@ If featherplay can't read its settings when it starts, or finds the file damaged
 what you chose. It says so, and scrobbling, the Discord status, adding to your YouTube history,
 SponsorBlock and the update check are off until you turn them on. A proxy you had set in
 featherplay isn't used then. If the file or the listening stats setting can't be read,
-featherplay records no new plays for Stats during that run. It leaves any unfinished play
-from the previous run for the next start.
+featherplay also records no plays for Stats until you turn them on, or until a later start
+can read your choice. An unfinished play from the previous run waits until then.
 
 ## Where it keeps things
 
