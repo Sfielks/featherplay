@@ -72,14 +72,22 @@ impl Shelf {
         self.key(Key::Delete, Mods::default());
     }
 
-    fn ends(&mut self) {
-        // Cards go out in turn, each time a few hundred milliseconds of motion.
+    // Cards fade out in batches, even with reduced motion. Give each frame
+    // 50 ms of animation time while waiting for the shelf to close up.
+    fn until(&mut self, what: &str, ready: impl Fn(&State) -> bool) {
         let deadline = Instant::now() + std::time::Duration::from_secs(10);
-        while runs(&self.rt.state) {
-            assert!(Instant::now() < deadline, "it does not end");
+        while !ready(&self.rt.state) {
+            assert!(
+                !self.rt.state.quit && Instant::now() < deadline,
+                "waiting for {what}"
+            );
             std::thread::park_timeout(std::time::Duration::from_millis(5));
             self.rt.frame(0.05);
         }
+    }
+
+    fn ends(&mut self) {
+        self.until("the removal to end", |s| !runs(s));
         self.rt.frame(0.25);
         self.rt.frame(0.25);
     }
@@ -355,9 +363,8 @@ fn an_undo_outlasts_a_refusal_and_not_the_next_removal() {
     shelf.book.lock().unwrap().slow = Some(all[5].clone());
     shelf.pick_all();
     shelf.rt.click("picked-remove");
-    wait_for(&mut shelf.rt, "four", |rt| {
-        library::cards(&rt.state).len() == 1
-    });
+    shelf.until("four removals", |s| library::cards(s).len() == 1);
+    shelf.has(&[&all[5]]);
     assert_eq!(shelf.said(), "More news");
     shelf.rt.frame(5.);
     shelf.rt.frame(0.1);
