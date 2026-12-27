@@ -198,6 +198,9 @@ pub(crate) fn collection_open(s: &State) -> bool {
 
 fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) -> El {
     let b = &s.browse;
+    // Only the stacked layout puts the header in this scroll view.
+    let stacked = head.is_some();
+    let groups = |page| groups(s, page, width, stacked);
     let data = &b.content;
     let t = &s.theme;
     let collection = collection_open(s);
@@ -230,7 +233,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
                 .w_full()
                 .gap(space::PAGE_GAP - size::STUCK)
                 .child(tabs.sticky_top(size::STUCK));
-            return page.child(groups(s, section, width));
+            return page.child(groups(section));
         }
     } else if s.library() == Page::List {
         if collection {
@@ -286,7 +289,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
                 }
                 section = section.child(places.absolute(0., over));
             }
-            return page.child(groups(s, section, width));
+            return page.child(groups(section));
         } else if let Some(Detail::Releases(d)) = &b.detail {
             page = page.child(crate::ui::page_title(t, &s.tr(d.title())));
             let generation = b.generation;
@@ -353,10 +356,10 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
         }
     }
 
-    groups(s, page, width)
+    groups(page)
 }
 
-fn groups(s: &State, mut page: El, width: f32) -> El {
+fn groups(s: &State, mut page: El, width: f32, stacked: bool) -> El {
     let b = &s.browse;
     let data = &b.content;
     let t = &s.theme;
@@ -543,7 +546,7 @@ fn groups(s: &State, mut page: El, width: f32) -> El {
         page = page.child(row().key("browse-gone").w_full().py(16.).child(line));
     }
     // Beside the list its head says it.
-    if super::showing_videos(s) && collection::Layout::new(width, 0.).stacked {
+    if stacked && super::showing_videos(s) {
         let line = collection::about_videos(s).max_w(400.);
         page = page.child(b.shelf.coming.fresh(line.py(16.)));
     }

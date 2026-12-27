@@ -168,6 +168,25 @@ fn the_choice_comes_where_the_number_stood_and_only_with_videos() {
 }
 
 #[test]
+fn liked_videos_explain_the_list_once() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = home(812., 3);
+    open_songs(&mut rt);
+    press(&mut rt, VIDEOS);
+    for width in [812., 480., 1107., 1568.] {
+        rt.set_viewport((width, 800.), 1.);
+        rt.step_headless(0.1);
+        let line = "Videos you liked that aren't songs, here or elsewhere.";
+        let count = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some(line))
+            .count();
+        assert_eq!(count, 1, "{width}");
+    }
+}
+
+#[test]
 fn play_and_find_go_by_the_list_that_is_shown() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = home(1100., 3);
