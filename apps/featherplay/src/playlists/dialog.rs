@@ -938,7 +938,7 @@ fn delete(s: &mut State, tx: &mut Tx) {
     else {
         return;
     };
-    tx.focus("playlist-keep", true);
+    tx.focus("playlist-keep", tx.focus_visible());
     check(s, source.clone(), target.clone(), Change::Delete);
 }
 
