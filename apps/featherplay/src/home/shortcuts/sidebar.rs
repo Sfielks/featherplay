@@ -485,7 +485,6 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
             .children(drops::line(sc, slot, look, wide))
     };
     let mut none = None;
-    let drawer = s.sidebar.open;
     let scope = if room.is_some() {
         key
     } else {
@@ -507,7 +506,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                 Some(gap) if row > gap => Some(row - 1),
                 _ => Some(row),
             };
-            let order = (slot, sc.sidebar_order, gap, count, drawer, room.is_some());
+            let order = (slot, sc.sidebar_order, gap, count, room.is_some());
             let rows = col()
                 .key("sidebar-rows")
                 .role("list")
@@ -522,19 +521,8 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                     },
                     move |s: &State, row| match nth(row) {
                         Some(i) => {
-                            let row = gliding_item(
-                                s,
-                                slot,
-                                i,
-                                &drawn,
-                                "sidebar-item",
-                                drawer.then_some(&scope),
-                            );
-                            if drawer {
-                                menu::virtual_row(row, &scope, None)
-                            } else {
-                                row
-                            }
+                            let row = gliding_item(s, slot, i, &drawn, "sidebar-item", &scope);
+                            menu::virtual_row(row, &scope, None)
                         }
                         None => el().h(GAP).a11y_hidden(),
                     },
@@ -573,7 +561,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
                 i,
                 &drawn,
                 &sidebar_key(s, slot, i),
-                drawer.then_some(&scope),
+                &scope,
             ));
         }
         list = list.child(with_line(rows));
@@ -589,7 +577,7 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
         let menu = crate::frosted::Surface::Menu.apply(s, menu);
         group = group.portal("home-popup", ui::motion::pop(menu, s.wheel.reduced.get()));
     }
-    if room.is_some() && s.sidebar.open {
+    if room.is_some() {
         list = menu::guarded(list);
     }
     group.child(list)
@@ -636,10 +624,10 @@ fn gliding_item(
     i: usize,
     drawn: &SidebarRows,
     key: &str,
-    drawer: Option<&str>,
+    scope: &str,
 ) -> El {
     let sc = &s.home.shortcuts;
-    let item = sidebar_item(s, list, i, drawn, key, drawer);
+    let item = sidebar_item(s, list, i, drawn, key, scope);
     let Some((entry, _)) = sc.sidebar_entry(list, i) else {
         return item;
     };
@@ -652,7 +640,7 @@ fn sidebar_item(
     i: usize,
     drawn: &SidebarRows,
     key: &str,
-    drawer: Option<&str>,
+    scope: &str,
 ) -> El {
     let Some((entry, pin)) = s.home.shortcuts.sidebar_entry(list, i) else {
         return el();
@@ -719,49 +707,41 @@ fn sidebar_item(
     if same_login(s, &source) {
         item = drops::on_row(s, item, list, entry, menu.clone());
     }
-    if pin || drawer.is_some() {
-        let drawer = drawer.map(str::to_owned);
-        // The pins take another order with Alt and the arrows.
-        item = item.on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            if let Some(scope) = &drawer
-                && menu::menu_key(event)
-            {
-                if !tx.key_repeat() {
-                    let menu = menu.clone();
-                    menu::focused(tx, scope, None, move |s, tx, at| menu(s, at, tx));
-                }
-                return true;
+    let scope = scope.to_owned();
+    // The pins take another order with Alt and the arrows.
+    item = item.on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+        if menu::menu_key(event) {
+            if !tx.key_repeat() {
+                let menu = menu.clone();
+                menu::focused(tx, &scope, None, move |s, tx, at| menu(s, at, tx));
             }
-            let Some((i, entry, true)) = sidebar_row(s, &place) else {
-                return false;
-            };
-            // Before the one above it, or before the one after the next.
-            let to = match event.key {
-                Key::Up if event.mods == rune::Mods::ALT && i > 0 => i - 1,
-                Key::Down if event.mods == rune::Mods::ALT => i + 2,
-                _ => return false,
-            };
-            // Keys that are held go on with the pin that they began on.
-            let (entry, key) = (entry.clone(), row_key(list, entry));
-            let source = source.clone();
-            let reorder = move |s: &mut State, tx: &mut Tx| {
-                let sc = &mut s.home.shortcuts;
-                let can = to <= sc.sidebar_pins[list];
-                let mine = !tx.key_repeat() || sc.sidebar_moves.as_ref() == Some(&key);
-                sc.sidebar_moves = mine.then(|| key.clone());
-                if mine && can && same_login(s, &source) {
-                    drops::pin_to(s, entry, list, to);
-                    tx.focus(key, true);
-                }
-            };
-            if let Some(scope) = &drawer {
-                menu::focused(tx, scope, None, move |s, tx, _| reorder(s, tx));
-            } else {
-                reorder(s, tx);
+            return true;
+        }
+        let Some((i, entry, true)) = sidebar_row(s, &place) else {
+            return false;
+        };
+        // Before the one above it, or before the one after the next.
+        let to = match event.key {
+            Key::Up if event.mods == rune::Mods::ALT && i > 0 => i - 1,
+            Key::Down if event.mods == rune::Mods::ALT => i + 2,
+            _ => return false,
+        };
+        // Keys that are held go on with the pin that they began on.
+        let (entry, key) = (entry.clone(), row_key(list, entry));
+        let (source, held) = (source.clone(), tx.key_repeat());
+        let reorder = move |s: &mut State, tx: &mut Tx| {
+            let sc = &mut s.home.shortcuts;
+            let can = to <= sc.sidebar_pins[list];
+            let mine = !held || sc.sidebar_moves.as_ref() == Some(&key);
+            sc.sidebar_moves = mine.then(|| key.clone());
+            if mine && can && same_login(s, &source) {
+                drops::pin_to(s, entry, list, to);
+                tx.focus(key, true);
             }
-            true
-        });
-    }
+        };
+        menu::focused(tx, &scope, None, move |s, tx, _| reorder(s, tx));
+        true
+    });
     let Some(fade) = &drawn.fade else {
         let tip = if entry.subtitle.is_empty() {
             name.to_string()

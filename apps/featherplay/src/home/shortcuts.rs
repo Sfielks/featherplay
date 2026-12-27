@@ -2348,14 +2348,16 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
-    fn the_drawer_reveals_a_hidden_pin_before_acting() {
+    fn the_sidebar_reveals_a_hidden_pin_before_acting() {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
-        for count in [12, 40, 41] {
+        for (count, wide) in [(12, 720.), (40, 720.), (41, 720.), (12, 1100.), (41, 1100.)] {
             let mut s = crate::probe::start("home-returning", true).unwrap();
             s.settings.sidebar_short = true;
             change_all(&mut s, (1..=count).map(album).collect(), Command::Pin, None);
-            let mut rt = crate::browse::tests::still(s, (720., 600.));
-            rt.click("sidebar");
+            let mut rt = crate::browse::tests::still(s, (wide, 600.));
+            if wide < 1000. {
+                rt.click("sidebar");
+            }
             rt.frame(0.5);
             rt.settle_all();
             let first = sidebar_key(&rt.state, SHORT, 0);

@@ -30,7 +30,7 @@ pub(crate) use panel::ROW;
 pub(crate) use panel::{Room, card, in_list, own, view};
 pub(crate) use related::{home_rows, request_for_home, sync};
 pub(crate) use song::Song;
-pub(crate) use travel::{ends, parts, scrolled};
+pub(crate) use travel::{ends, is_list, parts, scrolled};
 #[cfg(all(test, feature = "probe"))]
 mod entries;
 #[cfg(test)]

@@ -142,27 +142,22 @@ impl Song {
             }
             let play = event.key == Key::Enter && event.mods.is_empty();
             let down = event.key == Key::Down && event.mods == Mods::ALT;
-            let reorder = selectable
-                && event.mods == Mods::ALT
-                && matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End)
-                && crate::playlists::has_picks(s)
-                && crate::playlists::moves(s);
-            if !play && !down && !parts::menu::menu_key(event) && !reorder {
+            if !play && !down && !parts::menu::menu_key(event) {
                 return false;
             }
             if !tx.key_repeat() {
-                let event = event.clone();
+                // It moves the picked songs, wherever the focus is, and shows them.
+                if down && selectable && crate::playlists::move_key(s, event, tx) {
+                    return true;
+                }
                 parts::menu::focused(
                     tx,
                     &crate::scene::list(s),
                     Some(self.slot()),
                     move |s, tx, _| {
-                        if reorder && crate::playlists::move_key(s, &event, tx) {
-                            return;
-                        }
                         if play {
                             self.activate(s, Action::Play);
-                        } else if down || !reorder {
+                        } else {
                             self.activate(s, Action::Menu);
                             crate::menus::anchor(s, tx);
                         }
@@ -1237,20 +1232,51 @@ mod tests {
         rt.update(|s, _| crate::playlists::pick(s, 20, s.browse.order.revision, Mods::NONE));
         rt.frame(0.);
         assert!(crate::playlists::moves(&rt.state));
-        for (key, mods) in [
-            (Key::Up, Mods::ALT),
-            (Key::Down, Mods::ALT),
-            (Key::Function(10), Mods::SHIFT),
-        ] {
-            let bar = crate::browse::tests::behind_bar(&mut rt, &list, name, &slot);
-            crate::browse::tests::type_key(&mut rt, key, mods);
-            assert!(crate::playlists::selected(&rt.state, 20));
-            assert!(!crate::menus::visible(&rt.state));
-            let [_, y, _, h] = rt.presented(name).unwrap().0;
-            assert!(y + h <= bar);
-        }
+        let bar = crate::browse::tests::behind_bar(&mut rt, &list, name, &slot);
+        crate::browse::tests::type_key(&mut rt, Key::Function(10), Mods::SHIFT);
+        assert!(!crate::menus::visible(&rt.state));
+        let [_, y, _, h] = rt.presented(name).unwrap().0;
+        assert!(y + h <= bar);
         crate::browse::tests::type_key(&mut rt, Key::ContextMenu, Mods::NONE);
         assert!(crate::menus::song_open(&rt.state));
+    }
+
+    #[test]
+    fn picked_songs_move_at_once_and_come_into_view() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("long-playlist", true).unwrap();
+        s.browse
+            .edit_order(|p| {
+                let entry = |i: usize| Some(featherplay_ytm::EntryId(i.to_string()));
+                p.entries = (0..p.tracks.len()).map(entry).collect();
+                Some(())
+            })
+            .unwrap();
+        let mut rt = crate::browse::tests::still(s, (1280., 900.));
+        let last = crate::browse::playlist(&rt.state).unwrap().tracks.len() - 1;
+        rt.click("playlist-pick-2");
+        rt.frame(0.);
+        assert!(crate::playlists::selected(&rt.state, 2));
+        // The focus stays on the row that was pressed, out of sight.
+        for (key, to) in [
+            (Key::End, last),
+            (Key::Up, last - 1),
+            (Key::Down, last),
+            (Key::Home, 0),
+            (Key::Down, 1),
+            (Key::Up, 0),
+        ] {
+            crate::browse::tests::type_key(&mut rt, key.clone(), Mods::ALT);
+            rt.frame(0.);
+            rt.settle_all();
+            let at = crate::browse::playlist(&rt.state).unwrap().entries[to].as_ref();
+            assert_eq!(at.unwrap().0, "2", "{key:?} to {to}");
+            assert!(crate::playlists::selected(&rt.state, to), "{key:?} to {to}");
+            let bar = rt.presented("player-bar").unwrap().0[1];
+            let row = rt.presented(&format!("playlist-pick-{to}"));
+            let [_, y, _, h] = row.unwrap_or_else(|| panic!("{key:?} to {to}")).0;
+            assert!(y >= 0. && y + h <= bar, "{key:?} to {to}: {y}, bar {bar}");
+        }
     }
 
     #[test]

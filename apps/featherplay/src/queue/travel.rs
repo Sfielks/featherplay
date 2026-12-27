@@ -14,6 +14,10 @@ use crate::ui::tokens::{Type, floating};
 
 pub(super) const UP_NEXT: &str = "queue-scroll";
 pub(super) const RELATED: &str = "related-scroll";
+
+pub(crate) fn is_list(key: &str) -> bool {
+    key == UP_NEXT || key == RELATED
+}
 /// As much as a hand takes hold of, and what is seen of it.
 const HOLD: f32 = 14.;
 const MARK: f32 = 3.;
@@ -128,7 +132,7 @@ pub(super) fn below(s: &State, y: f32) -> [f32; 2] {
 
 /// A list in the panel moved, or has another length or height.
 pub(crate) fn scrolled(s: &mut State, id: &str, at: ScrollPos, tx: &mut Tx) {
-    if id != UP_NEXT && id != RELATED {
+    if !is_list(id) {
         return tx.live_only();
     }
     let up_next = id == UP_NEXT;

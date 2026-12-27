@@ -90,21 +90,19 @@ fn guard(
     press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx, Option<[f32; 4]>) + 'static,
 ) {
     type Rect = [f32; 4];
-    // Pages and the wide queue run under the player. Popups sit above it.
-    let under = tx.focus_within("page-content") || tx.focus_within("queue-panel");
     let laid = Rc::new(Cell::new([None::<Rect>; 3]));
     let drawn = Rc::new(Cell::new([None::<Rect>; 2]));
     for (i, key) in [scope.as_str(), "player-bar", &name]
         .into_iter()
         .enumerate()
     {
-        if i == 1 && !under {
-            continue;
-        }
-        let found = laid.clone();
-        tx.read_layout(key, move |_: &mut State, rect, tx| {
+        let (found, list) = (laid.clone(), scope.clone());
+        tx.read_layout(key, move |s: &mut State, rect, tx| {
             let mut places = found.get();
-            places[i] = rect;
+            // A page's list and Up next run under the player. Popups open over it,
+            // also those that belong to the page.
+            let under = i != 1 || list == crate::scene::list(s) || crate::queue::is_list(&list);
+            places[i] = rect.filter(|_| under);
             found.set(places);
             tx.live_only();
         });
@@ -120,6 +118,7 @@ fn guard(
     }
     tx.read_presented_erased(name.clone(), move |s, row, tx| {
         let ([at, bar, laid], [was, drawn_bar]) = (laid.get(), drawn.get());
+        let drawn_bar = drawn_bar.filter(|_| bar.is_some());
         let changed = |a: Option<Rect>, b: Option<Rect>| match (a, b) {
             (Some(a), Some(b)) => a.iter().zip(b).any(|(a, b)| (a - b).abs() >= 1.),
             (Some(_), None) => true,

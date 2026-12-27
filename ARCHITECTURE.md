@@ -425,10 +425,11 @@ Under `apps/featherplay/src/`, start with these modules.
   or row that opened it. In a scrolling menu or sheet, Enter can take the opening
   selection from its first frame. If a row has scrolled out of view, the first
   key that would act on it brings it back into view with focus. The same guard
-  in `ui/parts/menu.rs` covers short and virtual lists in the drawer. On pages
-  and in Up next it centres the row in the part of the list clear of the player
-  bar. If the drawn list or bar disagrees with layout, all three positions come
-  from layout. A virtual slot can scroll into view even when the button inside
+  in `ui/parts/menu.rs` covers short and virtual lists in the sidebar and the
+  drawer. In a page's own list and in Up next it centres the row in the part
+  clear of the player bar. A menu of the page opens over the bar. If the drawn
+  list or bar disagrees with layout, all three positions come from layout.
+  Moving the picked songs of a playlist acts at once and shows where they went. A virtual slot can scroll into view even when the button inside
   it is gone. The button then takes focus by name. A screen reader can still
   activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises

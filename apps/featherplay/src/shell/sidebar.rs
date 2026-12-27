@@ -890,12 +890,7 @@ fn navigation(
         );
     }
     base = if tight {
-        let links = top.child(lists);
-        base.child(if s.sidebar.open {
-            ui::parts::menu::guarded(links)
-        } else {
-            links
-        })
+        base.child(ui::parts::menu::guarded(top.child(lists)))
     } else {
         let slot = col()
             .w_full()
