@@ -569,7 +569,13 @@ pub(super) fn ghost(s: &State, track: &Track) -> El {
 }
 
 fn draggable(play: El, entry: Song, id: EntryId) -> El {
-    play.drag_payload(DragRow(id))
+    let take = move |s: &State| {
+        Some(rune::DragPayload::new(DragRow {
+            id,
+            _payload: s.press.payload.clone(),
+        }))
+    };
+    play.on_drag_payload(take)
         .drag_threshold(4.)
         .drag_preview_opacity(1.)
         .drag_preview(move |s: &State| {
@@ -602,7 +608,10 @@ fn draggable(play: El, entry: Song, id: EntryId) -> El {
         .on_payload_drag_end(|s: &mut State, _, _| room::let_go(s))
 }
 
-struct DragRow(EntryId);
+struct DragRow {
+    id: EntryId,
+    _payload: Arc<()>,
+}
 
 /// The rows make room while a song is over them. What takes it stays in its
 /// place, so the room never moves away from the pointer.
@@ -610,8 +619,12 @@ fn reorder(line: El, i: usize, id: EntryId, source: &Arc<Source>) -> El {
     let origin = source.clone();
     line.accepts_payload(move |s: &State, payload| {
         let held = payload.downcast_ref::<DragRow>();
-        // Another list let go of it.
-        s.queue.dragging.is_some() && held.is_some_and(|held| held.0 != id)
+        // The list may have changed since this row was drawn.
+        s.queue.dragging.is_some()
+            && held.is_some_and(|held| held.id != id)
+            && s.player
+                .as_ref()
+                .is_some_and(|p| p.upcoming.ids().get(i) == Some(&id))
     })
     .on_payload_hover(move |s: &mut State, e, tx| {
         if let Some(drag) = &mut s.queue.dragging

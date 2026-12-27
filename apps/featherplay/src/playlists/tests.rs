@@ -1685,6 +1685,41 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
     assert_eq!(rt.state.playlists.selection.visible(&source, None), [2]);
 }
 
+#[cfg(feature = "probe")]
+#[test]
+fn a_cover_landing_on_release_keeps_the_drop_on_the_row_under_the_pointer() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    // Leave the fifth thumbnail and a larger copy of the first cover to
+    // finish together. Their placeholders precede the rows in the view.
+    for i in [0, 1, 2, 3, 5] {
+        let track = browse::playlist(&s).unwrap().tracks[i].clone();
+        crate::art::prime_field(&mut s, &track);
+    }
+    let covers = crate::art::Held::new();
+    let source = browse::playlist_source(&s).unwrap();
+    let mut rt = crate::browse::tests::window(s, (1280., 900.));
+    rt.frame(0.25);
+    rt.frame(0.5);
+    let frame = 1. / 60.;
+    let ([left, ..], _) = rt.presented("playlist-pick-0").unwrap();
+    let x = left + 100.;
+    let (_, from) = rt.find("playlist-pick-2").unwrap();
+    let (_, over) = rt.find("playlist-pick-1").unwrap();
+    let (_, to) = rt.find("playlist-pick-0").unwrap();
+    rt.pointer_down(x, from);
+    rt.frame(frame);
+    rt.pointer_move(x, from - 8.);
+    rt.frame(frame);
+    rt.pointer_move(x, over);
+    rt.frame(frame);
+    // The last hover was over a different row.
+    covers.land(&rt.state);
+    rt.pointer_up(x, to);
+    rt.frame(frame);
+    assert_eq!(rt.state.playlists.selection.visible(&source, None), [0]);
+}
+
 /// Neither the shortcuts nor the selection bar reach a list under the song or
 /// under the queue sheet. The picks are there again when it is uncovered.
 #[cfg(feature = "probe")]

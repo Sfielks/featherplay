@@ -1577,7 +1577,7 @@ impl State {
             tx.request_cold_trim();
         }
         self.scene.polled(tx, dirty);
-        (dirty || moved) && !hidden
+        self.press.redraw(dirty || moved, tx) && !hidden
     }
 }
 

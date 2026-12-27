@@ -24,6 +24,7 @@ pub(crate) struct Carry {
     pub(crate) left: OnceLock<crate::queue::Over>,
     /// What it was taken from: a row with what stands in it, a card, a button.
     of: String,
+    _payload: Option<Arc<()>>,
 }
 
 impl Carry {
@@ -35,6 +36,7 @@ impl Carry {
             row: None,
             left: OnceLock::new(),
             of: String::new(),
+            _payload: None,
         }
     }
 
@@ -96,9 +98,28 @@ pub(crate) struct Press {
     touch: bool,
     from: (f32, f32),
     moved: bool,
+    /// Only a drag payload holds a copy. The queued drop keeps it after
+    /// the pointer comes up and Rune stops reporting an active drag.
+    pub(crate) payload: Arc<()>,
+    after_input: bool,
 }
 
 impl Press {
+    /// Rune tests drops against the last paint using the current tree's
+    /// indices. A cover landing can move a row to another index. Apply the
+    /// news now, but rebuild after input in the same frame.
+    pub(crate) fn redraw(&mut self, changed: bool, tx: &mut Tx) -> bool {
+        if std::mem::take(&mut self.after_input) {
+            return true;
+        }
+        if changed && tx.input_waiting() && Arc::strong_count(&self.payload) > 1 {
+            self.after_input = true;
+            tx.request_poll();
+            return false;
+        }
+        changed
+    }
+
     /// A release can still dispatch a click or drop in the same frame.
     /// Once the input handlers are through the preview needs no more songs.
     pub(crate) fn release(&mut self, tx: &Tx) {
@@ -114,7 +135,8 @@ impl Press {
 
     /// What a drag lifts now: what was there when the press went down, or
     /// nothing. Before the first frame after that nothing has changed.
-    fn lift(&self, now: Carry) -> Option<Carry> {
+    fn lift(&self, mut now: Carry) -> Option<Carry> {
+        now._payload = Some(self.payload.clone());
         (!self.down || self.holds(&now)).then_some(now)
     }
 
