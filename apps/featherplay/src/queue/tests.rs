@@ -146,6 +146,35 @@ fn a_paused_guest_keeps_history_until_the_host_changes_or_the_room_is_lost() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn earlier_plays_end_above_the_next_song_even_when_folded() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-queue", true).unwrap();
+    s.queue.previous.tracks = (0..4).map(track).collect();
+    let mut rt = crate::probe::reduced(s, (1100., 960.));
+    for expanded in [false, true, false] {
+        rt.frame(0.5);
+        let top = |key: &str| {
+            rt.presented(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .0[1]
+        };
+        let boundary = top("queue-next-label");
+        assert!(top("current") < boundary && boundary < top("upcoming-0"));
+        assert_eq!(rt.find("previous-clear").is_some(), expanded);
+        if expanded {
+            let revision = rt.state.queue.previous.revision;
+            let first = top(&format!("replay-{revision}-0"));
+            let last = top(&format!("replay-{revision}-3"));
+            assert!(top("current") < first && first < last && last < boundary);
+        } else {
+            assert!(rt.find("previous-rows").is_none());
+        }
+        rt.click("previous-toggle");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn replay_uses_the_previous_occurrence_and_keeps_its_duplicate_up_next() {
     use std::time::{Duration, Instant};
 

@@ -513,8 +513,8 @@ fn origin(
         )
 }
 
-/// The songs that played before. They are above the list, behind one quiet
-/// line that says how many there are.
+/// The earlier songs unfold above their count. Mark the start of the coming
+/// songs on the same line so the count cannot read as a heading for them.
 fn previous(s: &State, source: &Arc<Source>) -> El {
     let p = &s.queue.previous;
     let count = p.tracks.len();
@@ -522,7 +522,8 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
     let look = &s.look;
     let label = trn!("{n} earlier song" | "{n} earlier songs" % count);
     let toggle = target(look, Say::new("previous-toggle", &label), true)
-        .w_full()
+        .min_w(0.)
+        .shrink()
         .h(EARLIER)
         .px(8.)
         .gap(6.)
@@ -530,11 +531,55 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
         .justify_start()
         .expanded(p.expanded)
         .child(motion::Arrow::new(14.).el(look.light.ink2, !p.expanded, s.wheel.reduced.get()))
-        .child(parts(s).name(say(&label, Type::Label, look.light.ink2).group_color(look.light.ink)))
+        .child(
+            parts(s).name(
+                say(&label, Type::Label, look.light.ink2)
+                    .min_w(0.)
+                    .shrink()
+                    .help_when_truncated(&label)
+                    .group_color(look.light.ink),
+            ),
+        )
         .on_press(move |s: &mut State, tx: &mut Tx| travel::earlier(s, revision, tx));
     let toggle = felt(toggle, 1.).hover(look.hover);
+    let mut line = row().w_full().h(EARLIER).center_y().child(toggle);
+    if p.expanded {
+        let clear = clear(
+            s,
+            "previous-clear".into(),
+            s.tr(/* tr */ "Clear the earlier songs"),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if tx.focus_visible() {
+                tx.focus("current", true);
+            }
+            s.queue.previous.clear(revision);
+        });
+        line = line.child(clear);
+    }
+    if s.player.as_ref().is_some_and(|p| !p.upcoming.is_empty()) {
+        let next = s.tr("Up next");
+        let name = say(&next, Type::Label, look.light.ink2)
+            .key("queue-next-label")
+            .role("heading")
+            .label(&next)
+            .min_w(0.)
+            .shrink()
+            .help_when_truncated(&next);
+        line = line
+            .pr(8.)
+            .child(
+                el().grow(1.)
+                    .min_w(8.)
+                    .mr(8.)
+                    .h(1.)
+                    .fill(look.light.ink2.alpha(0.35))
+                    .a11y_hidden(),
+            )
+            .child(parts(s).end(name));
+    }
     if !p.expanded {
-        return toggle;
+        return line;
     }
     let source = source.clone();
     col()
@@ -561,25 +606,7 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
                 )
                 .virtual_rows_version((revision, card(s))),
         )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(toggle.grow(1.).min_w(0.))
-                .child(
-                    clear(
-                        s,
-                        "previous-clear".into(),
-                        s.tr(/* tr */ "Clear the earlier songs"),
-                    )
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        if tx.focus_visible() {
-                            tx.focus("current", true);
-                        }
-                        s.queue.previous.clear(revision);
-                    }),
-                ),
-        )
+        .child(line)
 }
 
 /// Clear, at the end of the name of what it clears.
