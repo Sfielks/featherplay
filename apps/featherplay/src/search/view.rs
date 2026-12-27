@@ -9,7 +9,7 @@ use rune::{
 
 use super::{current, dismiss, edited, pick, query, submit};
 use crate::State;
-use crate::ui::parts::keys;
+use crate::ui::parts::{keys, say};
 use crate::ui::tokens::{Type, radius, space};
 use crate::ui::{Icon, Theme, body, face, hit, motion, muted, scroll, target, title};
 
@@ -17,6 +17,11 @@ const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
 const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"srchtell"));
 /// The rest after the last letter before the suggestions are counted aloud.
 const RESTS: f64 = 0.8;
+const FIELD: f32 = 36.;
+const RESULT: f32 = 52.;
+const QUERY: f32 = 36.;
+const HEADING: f32 = 34.;
+const PAD: f32 = 8.;
 
 #[derive(Default)]
 pub(super) struct Surface {
@@ -30,7 +35,6 @@ pub(super) struct Surface {
 impl Surface {
     pub(super) fn reset(&mut self) {
         self.fit_at = None;
-        self.height.set(0.);
     }
 
     fn typed(&mut self, now: f64) {
@@ -66,6 +70,9 @@ impl Surface {
         let Some(desired) = desired else {
             tx.cancel_wake(FIT);
             self.reset();
+            if !self.reveal.moving() {
+                return self.height.replace(0.) > 0.;
+            }
             return false;
         };
         let Some(at) = self.fit_at else {
@@ -174,16 +181,15 @@ pub(crate) fn kept_field(s: &State, width: f32) -> El {
         .size(width, 36.)
 }
 
-/// The room under the field where the suggestions open, kept apart like the
-/// field. It stays in place, empty, while they are closed, so they open and
-/// close inside it as they did in the window.
-pub(crate) fn kept_overlay(s: &State, width: f32, room: f32, narrow: bool) -> El {
+/// The sheet starts behind the editor. It has its own retained region so
+/// answers and changes in height never need to rebuild the whole window.
+pub(crate) fn kept_overlay(s: &State, width: f32, room: f32) -> El {
     s.search
         .panel
         .view("search-room", move |s: &State, _: &mut Cx<State>| {
-            overlay(s, width, room, narrow).unwrap_or_else(el)
+            overlay(s, width, room).unwrap_or_else(el)
         })
-        .size(width, room.max(0.))
+        .size(width, FIELD + room.max(0.))
 }
 
 fn field(s: &State, width: f32) -> El {
@@ -206,7 +212,7 @@ fn field(s: &State, width: f32) -> El {
         clear: "search-clear",
         shortcut: &s.tr("Ctrl K"),
         hint: &hint,
-        open: visible(s),
+        open: visible(s) || s.search.surface.reveal.moving(),
     };
     search_box(s, width, &s.search.edit, field, clear, |input| {
         input
@@ -291,9 +297,13 @@ pub(crate) fn text_field(t: &Theme, edit: &TextEdit, weight: f32, hint: &str) ->
 /// Custom themes can put a pale text colour on a pale field. Use the
 /// surface and inks that Look has already adjusted for those themes.
 pub(crate) fn field_colors(t: &Theme, look: &crate::ui::look::Look, open: bool) -> (Theme, Color) {
-    let fill = if open {
-        t.panel
-    } else if let Some(own) = t.field() {
+    let mut colors = *t;
+    if open {
+        colors.text = look.ink;
+        colors.dim = look.ink2;
+        return (colors, Color::TRANSPARENT);
+    }
+    let fill = if let Some(own) = t.field() {
         own
     } else if t.dark || t.high_contrast {
         t.raised
@@ -301,14 +311,13 @@ pub(crate) fn field_colors(t: &Theme, look: &crate::ui::look::Look, open: bool) 
         // It stands on the frame, which is as grey as a raised field.
         t.bg
     };
-    let mut colors = *t;
     if t.themed
         && !t.system
         && (crate::ui::contrast(t.text, fill) < 4.5 || crate::ui::contrast(t.dim, fill) < 4.5)
     {
         colors.text = look.ink;
         colors.dim = look.ink2;
-        return (colors, if open { look.bar } else { look.field });
+        return (colors, look.field);
     }
     (colors, fill)
 }
@@ -389,10 +398,10 @@ pub(crate) fn search_box(
         .on_press(move |_: &mut State, tx: &mut Tx| tx.focus(keys.input, false))
         .role("group")
         .focusable(false)
-        .child(rim)
+        .children((!open).then_some(rim))
         .children(show_icon.then_some(icon))
         .child(configure(input));
-    if t.high_contrast {
+    if t.high_contrast && !open {
         bar = bar.focus_visible_within_ring(2., 0., s.look.ink);
     }
     // Keep the focused editor's trailing inset at 44 px through letter one.
@@ -458,6 +467,7 @@ fn option(s: &State, index: usize, label: &str, height: f32) -> El {
         .gap(12.)
         .radius(radius::ROW)
         .press_fill(t.pressed())
+        .hover_group()
         .role("option")
         .a11y_selected(s.search.active() == Some(index))
         .tab_index(-1)
@@ -486,14 +496,25 @@ fn option(s: &State, index: usize, label: &str, height: f32) -> El {
 
 fn icon(s: &State, glyph: Icon) -> El {
     row()
-        .size(40., 40.)
+        .size(40., QUERY)
         .center()
-        .child(glyph.element(18., s.theme.dim))
+        .child(glyph.element(18., s.look.ink3))
 }
 
-fn result(s: &State, index: usize) -> El {
+fn result_title(s: &State, name: &str) -> El {
+    title(&s.theme, name, 14.)
+        .font(
+            TextStyle::new(14., 600.)
+                .family(Family::Named("Manrope"))
+                .lh(20.),
+        )
+        .color(s.look.ink)
+        .help_when_truncated(name)
+}
+
+fn result(s: &State, index: usize, slot: usize) -> El {
     let t = &s.theme;
-    let r = &s.search.shown.results[index];
+    let r = &s.search.shown.results[slot];
     let (name, image) = match &r.item {
         HomeItem::Track(track) => (track.display_title(), s.cover(track, 40.)),
         HomeItem::Album(a) => (
@@ -514,48 +535,49 @@ fn result(s: &State, index: usize) -> El {
     } else {
         format!("{name}, {}", r.subtitle)
     };
-    let (size, leading) = if index == 0 { (17., 24.) } else { (14., 20.) };
-    let mut details = col().grow(1.).min_w(0.).child(
-        title(t, &name, size)
-            .font(
-                TextStyle::new(size, 650.)
-                    .family(Family::Named("Manrope"))
-                    .lh(leading),
-            )
-            .w_full()
-            .help_when_truncated(name.as_ref()),
-    );
+    let mut details = col()
+        .grow(1.)
+        .min_w(0.)
+        .child(result_title(s, &name).w_full());
     if !r.subtitle.is_empty() {
         details = details.child(
-            muted(t, &r.subtitle)
+            say(&plain(&r.subtitle), Type::SecondLine, s.look.ink2)
                 .w_full()
                 .help_when_truncated(&r.subtitle),
         );
     }
-    let mut item = option(s, index, &label, 56.).child(image).child(details);
-    if index == 0 {
-        let revision = s.search.revision;
-        let label = s.tr("Play {}").replace("{}", &name);
-        item = item.child(
-            target(t, "search-play", &label)
-                .size(36., 36.)
-                .radius(18.)
-                .center()
-                .fill(t.solid)
-                .hover(t.solid.alpha(0.9))
-                .press(t.solid.alpha(0.75))
-                .preserve_focus_on_press(true)
-                .keyboard_focus_only()
-                .help(t.tooltip(&s.tr("Ctrl+Enter")))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if s.search.revision == revision {
-                        super::play(s, 0, tx);
-                    }
-                })
-                .child(Icon::Play.element(18., t.on_solid)),
-        );
+    let revision = s.search.revision;
+    let key = format!("suggestion-play-{revision}-{slot}");
+    let play = s.tr("Play {}").replace("{}", &name);
+    let corner = if matches!(r.item, HomeItem::Artist(_)) {
+        20.
+    } else {
+        radius::cover(40.)
+    };
+    let mut button = target(t, &key, &play)
+        .size(40., 40.)
+        .radius(corner)
+        .preserve_focus_on_press(true)
+        .keyboard_focus_only()
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.search.revision == revision {
+                super::play(s, slot, tx);
+            }
+        });
+    if slot == 0 {
+        button = button.help(t.tooltip(&s.tr("Ctrl+Enter")));
     }
-    item
+    let over = el()
+        .absolute(0., 0.)
+        .size(40., 40.)
+        .radius(corner)
+        .fill(Color::BLACK.alpha(0.55))
+        .center()
+        .child(Icon::Play.element(18., Color::WHITE))
+        .group_opacity(f32::from(s.search.active() == Some(index)), 1.);
+    option(s, index, &label, RESULT)
+        .child(button.child(image).child(over))
+        .child(details)
 }
 
 fn completion(s: &State, i: usize, index: usize) -> El {
@@ -567,6 +589,7 @@ fn completion(s: &State, i: usize, index: usize) -> El {
         Icon::Search
     };
     let mut text = body(t, &q.text)
+        .color(s.look.ink)
         .min_w(0.)
         .grow(1.)
         .help_when_truncated(&q.text);
@@ -575,11 +598,11 @@ fn completion(s: &State, i: usize, index: usize) -> El {
         && q.text.is_char_boundary(q.typed)
         && plain(&q.text) == q.text
     {
-        text = text
-            .color(t.dim)
-            .spans(vec![Span::new(q.typed, q.text.len()).bold().color(t.text)]);
+        text = text.color(s.look.ink3).spans(vec![
+            Span::new(q.typed, q.text.len()).bold().color(s.look.ink),
+        ]);
     }
-    let mut item = option(s, index, &q.text, 40.)
+    let mut item = option(s, index, &q.text, QUERY)
         .child(icon(s, glyph))
         .child(text);
     if s.search.edit.text.is_empty() {
@@ -588,6 +611,7 @@ fn completion(s: &State, i: usize, index: usize) -> El {
         item = item.child(
             hit(t, &format!("forget-{revision}-{i}"), &label)
                 .size(28., 28.)
+                .group_opacity(f32::from(s.search.active() == Some(index)), 1.)
                 .center()
                 .keyboard_focus_only()
                 .preserve_focus_on_press(true)
@@ -596,136 +620,120 @@ fn completion(s: &State, i: usize, index: usize) -> El {
                         s.search.forget(i);
                     }
                 })
-                .child(Icon::Close.element(16., t.dim)),
+                .child(Icon::Close.element(16., s.look.ink)),
         );
     }
     item
 }
 
-fn header_height(search: &super::Search) -> f32 {
-    if search.shown_for.is_empty() {
-        34.
-    } else if search.unavailable || search.count() == 1 {
-        40.
-    } else {
-        0.
-    }
+fn status(search: &super::Search) -> bool {
+    search.unavailable || search.count() == 1 && search.all().is_some()
 }
 
 pub(super) fn list_height(search: &super::Search) -> f32 {
-    let large = search.shown.results.len() + search.settings.len();
-    header_height(search)
-        + 16.
-        + large as f32 * 56.
-        + (search.count() - large) as f32 * 40.
-        + if large > 0 { 16. } else { 0. }
+    let results = search.shown.results.len() + search.settings.len();
+    let headings = usize::from(results > 0) + usize::from(!search.shown.queries.is_empty());
+    PAD * 2.
+        + HEADING * headings as f32
+        + RESULT * results as f32
+        + QUERY * (search.count() - results + usize::from(status(search))) as f32
 }
 
-fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
-    if !visible(s) {
-        return None;
-    }
+fn heading(s: &State, label: &str) -> El {
+    row().h(HEADING).px(space::ROW_REACH).center_y().child(
+        say(label, Type::Label, s.look.ink3)
+            .grow(1.)
+            .role("heading")
+            .label(label),
+    )
+}
+
+fn entries(s: &State, width: f32, panel_height: f32) -> El {
     let t = &s.theme;
     let search = &s.search;
     let music = &search.shown;
+    let surface = &search.surface;
     let recent = search.shown_for.is_empty();
     let reduced = s.wheel.reduced.get();
-    let mut items = scroll(&format!("suggestions-{}", search.revision))
+    let items = scroll(&format!("suggestions-{}", search.revision))
         .role("listbox")
         .label(s.tr("Search suggestions"))
         .preserve_focus_on_press(true);
-    let mut height = header_height(search);
-    if recent {
-        let revision = search.revision;
-        items = items.child(
-            row()
-                .h(height)
-                .center_y()
-                .px(10.)
-                .child(muted(t, &s.tr("Searches")).grow(1.))
-                .child(
+    let first = usize::from(!recent);
+    let settings = first + music.results.len();
+    let queries = settings + search.settings.len();
+    let mut rows = Vec::with_capacity(search.count() + 2);
+    let mut height = 0.;
+    let mut mark = None;
+    for i in 0..search.count() {
+        if i == first && i < queries {
+            rows.push(heading(s, &s.tr("Top results")));
+            height += HEADING;
+        }
+        if i == queries {
+            let group = if recent {
+                let revision = search.revision;
+                heading(s, &s.tr("Recent searches")).child(
                     hit(t, "search-clear-history", &s.tr("Clear"))
                         .preserve_focus_on_press(true)
                         .keyboard_focus_only()
                         .px(8.)
                         .h(30.)
-                        .child(body(t, &s.tr("Clear")))
+                        .child(say(&s.tr("Clear"), Type::Label, s.look.ink2))
                         .on_press(move |s: &mut State| {
                             if revision == s.search.revision {
                                 s.search.recent.clear();
                                 dismiss(s);
                             }
                         }),
-                ),
-        );
-    } else if height > 0. {
-        let status = if search.unavailable {
-            s.tr("Suggestions unavailable")
-        } else if search.pending {
-            s.tr("Searching…")
-        } else {
-            s.tr("No suggestions found")
-        };
-        let line = muted(t, &status);
-        let line = if search.pending {
-            crate::ui::motion::waiting(line.key("suggestions-wait"))
-        } else {
-            line
-        };
-        items = items.child(row().h(height).center_y().px(12.).child(line));
-    }
-    let playable = music.results.len();
-    let queries = playable + search.settings.len();
-    let mut rows = Vec::with_capacity(search.count());
-    let surface = &search.surface;
-    surface.ink.clear();
-    let panel_height = surface.fit(list_height(search), room);
-    let mut mark = None;
-    for i in 0..search.count() {
-        if i == queries && i > 0 {
-            rows.push(
-                row()
-                    .h(16.)
-                    .w_full()
-                    .center_y()
-                    .px(8.)
-                    .child(el().w_full().h(1.).fill(t.border)),
-            );
-            height += 16.;
+                )
+            } else {
+                heading(s, &s.tr("Suggestions"))
+            };
+            rows.push(group);
+            height += HEADING;
         }
-        let h = if i < queries { 56. } else { 40. };
-        let mut item = if i < playable {
-            result(s, i)
+        let h = if (first..queries).contains(&i) {
+            RESULT
+        } else {
+            QUERY
+        };
+        let mut item = if i < first {
+            let query = plain(search.edit.text.trim());
+            let label = s.tr("Search for “{}”").replace("{}", &query);
+            let mut line = body(t, &label)
+                .color(s.look.ink)
+                .grow(1.)
+                .min_w(0.)
+                .help_when_truncated(&label);
+            if let Some(at) = label.rfind(query.as_ref()) {
+                line = line.spans(vec![Span::new(at, at + query.len()).bold()]);
+            }
+            option(s, i, &label, h)
+                .child(icon(s, Icon::Search))
+                .child(line)
+        } else if i < settings {
+            result(s, i, i - first)
         } else if i < queries {
-            let name = &search.settings[i - playable];
-            option(s, i, name, h).child(icon(s, Icon::Settings)).child(
-                title(t, name, 14.)
-                    .grow(1.)
-                    .min_w(0.)
-                    .help_when_truncated(name),
-            )
-        } else if search.all() == Some(i) {
-            let label = s
-                .tr("Show all results for “{}”")
-                .replace("{}", search.edit.text.trim());
-            option(s, i, &label, h).child(icon(s, Icon::Search)).child(
-                title(t, &label, 14.)
-                    .grow(1.)
-                    .min_w(0.)
-                    .help_when_truncated(&label),
-            )
+            let name = &search.settings[i - settings];
+            option(s, i, name, h)
+                .child(icon(s, Icon::Settings))
+                .child(result_title(s, name).grow(1.).min_w(0.))
         } else {
             completion(s, i - queries, i)
         };
         if search.active() == Some(i) {
-            let ground = el()
+            let mut ground = el()
                 .key("search-selection")
                 .absolute(0., 0.)
                 .w_full()
                 .h(h)
                 .offset(0., height)
                 .radius(9.)
-                .fill(t.selected());
+                .fill(t.overlay(0.085, 0.055));
+            if let Some(edge) = s.look.edge {
+                ground = ground.border(1., edge);
+            }
             mark = Some(if reduced {
                 ground
             } else {
@@ -734,27 +742,26 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
                     ground.offset_motion(Spring::from_omega_zeta(motion::speed::MARK, 1.)),
                 )
             });
-            if width >= 458. && search.all() != Some(i) {
-                let action = if i >= queries {
+            if !recent {
+                let action = if i < first || width < 360. {
+                    s.tr("Enter")
+                } else if i >= queries {
                     s.tr("Search")
-                } else if i < playable && matches!(music.results[i].item, HomeItem::Track(_)) {
+                } else if i < settings
+                    && matches!(music.results[i - first].item, HomeItem::Track(_))
+                {
                     s.tr("Play")
                 } else {
                     s.tr("Open")
                 };
-                item = item.child(muted(t, &action).a11y_hidden());
+                item = item.child(
+                    keys::enter(&s.look, say(&action, Type::Label, s.look.ink2), false)
+                        .a11y_hidden(),
+                );
             }
-            item = item.child(
-                keys::enter(
-                    &s.look,
-                    crate::ui::parts::say(&s.tr("Enter"), Type::Label, t.on_solid),
-                    true,
-                )
-                .a11y_hidden(),
-            );
         }
         if !reduced {
-            let start = height + 8.;
+            let start = height + PAD;
             let ink = surface.ink.live(&surface.reveal.value(), move |&p| {
                 if p >= 1. {
                     1.
@@ -767,35 +774,91 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
         rows.push(item);
         height += h;
     }
-    items = items.children(mark).children(rows);
-    let corners = if narrow { [14.; 4] } else { [0., 0., 14., 14.] };
+    if status(search) {
+        let status = if search.unavailable {
+            s.tr("Suggestions unavailable")
+        } else if search.pending {
+            s.tr("Searching…")
+        } else {
+            s.tr("No suggestions found")
+        };
+        let line = muted(t, &status).color(s.look.ink2);
+        let line = if search.pending {
+            motion::waiting(line.key("suggestions-wait"))
+        } else {
+            line
+        };
+        rows.push(row().h(QUERY).center_y().px(space::ROW_REACH).child(line));
+    }
+    crate::ui::parts::menu::guarded(items.children(mark).children(rows))
+}
+
+fn overlay(s: &State, width: f32, room: f32) -> Option<El> {
+    let open = visible(s);
+    let surface = &s.search.surface;
+    if !open && !surface.reveal.moving() {
+        return None;
+    }
+    surface.ink.clear();
+    let height = surface.fit(
+        if open {
+            list_height(&s.search)
+        } else {
+            surface.height.get()
+        },
+        room,
+    );
     let panel = col()
         .key("search-panel")
-        .w(width)
-        .h(panel_height)
+        .size(width, FIELD + height)
+        .radius(radius::SURFACE)
+        .clip_rounded(radius::SURFACE);
+    let fill = if s.theme.themed || !s.theme.dark {
+        s.look.float
+    } else {
+        s.look.field
+    };
+    let panel = s.look.pop().paint(panel.fill(fill));
+    let panel = crate::frosted::Surface::Menu.apply(s, panel);
+    let mut panel = crate::frosted::late(s, panel);
+    let reduced = s.wheel.reduced.get();
+    if !reduced {
+        // Only the part under the field grows. Even the first and last frame
+        // draw the entire editor on the very same sheet as the answers.
+        let tall = surface.ink.live(&surface.reveal.value(), move |&p| {
+            (FIELD + height * p) / (FIELD + height)
+        });
+        panel = motion::moves("search-panel", panel.origin(0.5, 0.).live_h_frac(&tall))
+            .frame_motion(Spring::from_omega_zeta(motion::speed::MOVE, 1.));
+    }
+    if !open {
+        return Some(panel.inert().a11y_hidden());
+    }
+    // Keep a stable child under the transition. A new scroll key on each
+    // reply must not leave the old list animating out of the retained view.
+    let rows = col()
+        .key("search-answers")
+        .absolute(0., FIELD)
+        .size(width, height)
         .preserve_focus_on_press(true)
         .hit()
         .on_wheel(|_: &mut State, _, _| true)
-        .corners(corners)
-        .clip_corners(corners);
-    let panel = crate::frosted::Surface::Menu.apply(s, s.look.menu(panel));
-    let panel = crate::frosted::late(s, panel);
-    let rows = col()
-        .w_full()
-        .h_full()
-        .padding(8.)
-        .child(crate::ui::parts::menu::guarded(items));
-    let panel = panel.child(rows);
-    if reduced {
-        return Some(panel);
-    }
-    let reveal = Spring::from_omega_zeta(motion::speed::REVEAL, 1.);
-    let close = Spring::from_omega_zeta(motion::speed::CLOSE, 1.);
-    Some(
-        motion::unfold(panel, Transition::reveal(Edge::Top), false)
-            .frame_motion(Spring::from_omega_zeta(motion::speed::MOVE, 1.))
-            .transition_motion(reveal, close),
-    )
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .padding(PAD)
+                .child(entries(s, width, height)),
+        );
+    let rows = if reduced {
+        rows
+    } else {
+        motion::unfold(rows, Transition::reveal(Edge::Top), false).transition_motion(
+            Spring::from_omega_zeta(motion::speed::REVEAL, 1.),
+            Spring::from_omega_zeta(motion::speed::CLOSE, 1.),
+        )
+    };
+    Some(panel.child(rows))
 }
 
 #[cfg(all(test, feature = "probe", any(windows, target_os = "linux")))]
@@ -960,14 +1023,14 @@ fn enter_reveals_a_suggestion_scrolled_away_from_the_field() {
     crate::probe::press(&mut rt, Key::Down);
     let list = format!("suggestions-{}", rt.state.search.revision);
     let [x, y, w, h] = rt.presented(&list).unwrap().0;
-    let first = row_key(&rt.state, 0);
+    let first = row_key(&rt.state, 1);
     rt.wheel(x + w * 0.5, y + h * 0.5, -800.);
     for _ in 0..30 {
         rt.frame(0.02);
     }
     let row = rt.presented(&first).unwrap().0;
     assert!(row[1] + row[3] <= y, "first {row:?} in {y} + {h}");
-    assert_eq!(rt.state.search.selected, Some(0));
+    assert_eq!(rt.state.search.selected, Some(1));
     crate::probe::press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("search"));
     assert!(rt.presented(&first).unwrap().0[1] >= y);
@@ -1012,7 +1075,11 @@ fn a_setting_that_the_search_offers_opens_at_its_row() {
                     rt.frame(0.);
                 }
             } else {
-                rt.click(&row_key(&rt.state, 0));
+                // The opening sheet clips pointer hits until it reaches this row.
+                for _ in 0..8 {
+                    rt.frame(1. / 60.);
+                }
+                rt.click(&row_key(&rt.state, 1));
             }
             for _ in 0..60 {
                 rt.frame(1. / 60.);
@@ -1087,6 +1154,27 @@ fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
     rt.frame(0.);
     assert!(!rt.state.transport.catalog.still_wanted(before));
     assert!(!visible(&rt.state));
+
+    // The cover plays an artist without opening the artist page.
+    rt.update(|s, tx| {
+        super::focus(s, tx);
+        let rows = s
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .search_suggestions("josh")
+            .unwrap();
+        super::show(s, rows);
+    });
+    for _ in 0..8 {
+        rt.frame(1. / 60.);
+    }
+    let before = rt.state.transport.catalog.request_play();
+    rt.click_by_role("button", "Play Josh Woodward");
+    assert!(!rt.state.transport.catalog.still_wanted(before));
+    assert!(!visible(&rt.state));
+    assert_eq!(rt.state.page, crate::Page::Home);
 
     // Hold each reply until after the shortcut, including the first key
     // without any prefix rows. Escape and loss of focus cancel the press.
@@ -1236,7 +1324,7 @@ fn the_idle_search_shows_the_whole_translated_shortcut() {
 
 /// While the suggestions stay open, a key redraws the field and the
 /// suggestions without a new view of the window, and both still follow it:
-/// the text, the clear button, the last row and what a screen reader hears.
+/// the text, the clear button, the first row and what a screen reader hears.
 /// Emptying the field closes them through a whole view, as before.
 #[cfg(all(test, feature = "probe"))]
 #[test]
@@ -1257,10 +1345,7 @@ fn a_key_redraws_only_the_field_and_its_open_suggestions() {
         assert!(visible(&rt.state), "{typed}");
         assert_eq!(rt.state.search.edit.text, typed);
         assert!(rt.find("search-clear").is_some(), "{typed}");
-        let all = rt
-            .state
-            .tr("Show all results for “{}”")
-            .replace("{}", typed);
+        let all = rt.state.tr("Search for “{}”").replace("{}", typed);
         assert!(rt.find_by_role("option", &all).is_ok(), "{typed}");
         let tree = rt.accessibility_tree();
         let heard = tree

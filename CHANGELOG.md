@@ -53,6 +53,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Home and Library
 
+- Search opens in one panel with your own words first. Press `Enter` to search
+  or use the arrow keys to choose a result. **Play** appears on its cover.
 - Home offers music before you sign in and shows your saved albums, artists and
   playlists offline. If only part of a list loads, you can see the count and
   retry on the same page. Home no longer offers **Try again** after the last shelf.

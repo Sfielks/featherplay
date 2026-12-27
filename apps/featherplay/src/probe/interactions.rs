@@ -502,7 +502,8 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
         .filter(|e| e.role == "option" && !e.exiting)
         .collect::<Vec<_>>();
     options.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
-    assert_eq!(options[0].label.as_deref(), Some("Josh Woodward, Artist"));
+    assert_eq!(options[0].label.as_deref(), Some("Search for “josh”"));
+    assert_eq!(options[1].label.as_deref(), Some("Josh Woodward, Artist"));
     assert_eq!(lines, [format!("{} suggestions", options.len() - 1)]);
     // What a screen reader is told is chosen, while the field keeps the focus.
     let told = |rt: &Runtime<State>| {
@@ -516,8 +517,10 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
         row.unwrap().1.author_id().map(str::to_owned)
     };
     assert_eq!(told(&rt), None);
-    for option in options {
-        press(&mut rt, Key::Down);
+    for (i, option) in options.into_iter().enumerate() {
+        if i > 0 {
+            press(&mut rt, Key::Down);
+        }
         let tree = rt.accessibility_tree();
         let selected = tree
             .nodes
@@ -528,7 +531,9 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
             })
             .collect::<Vec<_>>();
         assert_eq!(selected, [option.key.as_deref().unwrap()]);
-        assert_eq!(told(&rt), option.key);
+        if i > 0 {
+            assert_eq!(told(&rt), option.key);
+        }
         assert_eq!(rt.presented_focus_key(), Some("search"));
         if option.label.as_deref() == Some("josh woodward") {
             break;

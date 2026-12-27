@@ -8491,9 +8491,17 @@ msgstr "[Ctrl K]"
 msgid "Remove {} from searches"
 msgstr "[Remove {} from searches]"
 
-#: src/search/view.rs:711 src/search/view.rs:1168
-msgid "Show all results for “{}”"
-msgstr "[Show all results for “{}”]"
+#: src/search/view.rs:670
+msgid "Top results"
+msgstr "[Top results]"
+
+#: src/search/view.rs:676
+msgid "Recent searches"
+msgstr "[Recent searches]"
+
+#: src/search/view.rs:691
+msgid "Suggestions"
+msgstr "[Suggestions]"
 
 #: src/search/view.rs:749
 msgid "Enter"

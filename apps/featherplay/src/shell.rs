@@ -478,10 +478,11 @@ impl Header {
             .child(head)
     }
 
-    fn view(&self, s: &State, fold: &sidebar::Fold) -> El {
+    fn view(&self, s: &State, fold: &sidebar::Fold, width: f32, below: f32) -> El {
         let t = &s.theme;
         let mut bar = row()
             .key("page-header")
+            .paint_order(1)
             .w_full()
             .h(chrome::HEIGHT)
             .window_drag();
@@ -547,6 +548,13 @@ impl Header {
             )
             .child(rooms::button(s).size(self.button, 36.).radius(18.));
         let input = search::kept_field(s, self.field_width);
+        // A short editor shares the top of the wider sheet with navigation.
+        let (x, room) = if self.field_width < 360. {
+            (self.lead - 4., (width - self.lead).min(540.))
+        } else {
+            (self.field, self.field_width)
+        };
+        let sheet = search::kept_overlay(s, room, below);
         let mut spans = vec![
             (self.lead, self.field - self.lead - 4. - self.gap),
             (self.field, self.field_width),
@@ -554,7 +562,8 @@ impl Header {
         spans.extend(self.apart.then_some((18., 36.)));
         chrome::hits(s, &spans);
         let rides = |el: El| if self.rides { fold.beside(el) } else { el };
-        bar.children(over)
+        bar.child(rides(sheet.absolute(x, search::TOP)))
+            .children(over)
             .child(rides(buttons))
             .child(rides(input.absolute(self.field, search::TOP)))
     }
@@ -798,7 +807,7 @@ fn library(
         view = view
             .child(slides(side.rides(s, sheet::view(s, rail, scene.size))))
             .child(over())
-            .child(header.view(s, &fold));
+            .child(header.view(s, &fold, width, height - class.foot() - 54.));
     } else {
         view = view.children(handle);
     }
@@ -981,15 +990,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     }
     if let Some(selection) = crate::playlists::selection_bar(s, width, bar_top) {
         root = root.child(selection);
-    }
-    // Under a short field they start further left, to stay readable.
-    let room = header.field_width.max((width - 32.).min(360.));
-    let suggestions = !immersive && !s.page.is_stage();
-    if suggestions {
-        let x = header.field.min(width - 16. - room).max(0.);
-        let below = height - class.foot() - 54.;
-        let narrow = room > header.field_width;
-        root = root.child(search::kept_overlay(s, room, below, narrow).absolute(x, 42.));
     }
     root = root.child(
         el().key("popup-host")

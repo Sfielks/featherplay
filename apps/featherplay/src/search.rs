@@ -12,6 +12,7 @@ use featherplay_controller::link::{self, Link};
 use featherplay_controller::place::Place;
 use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Pick, Suggester, pick_of};
 use featherplay_controller::task;
+use featherplay_core::text::folded;
 use featherplay_ytm::{QuerySuggestion, SearchSuggestions};
 use rune::{RetainedRegion, TextEdit, Tx};
 use tokio::task::JoinHandle;
@@ -95,7 +96,7 @@ impl Search {
     }
 
     fn all(&self) -> Option<usize> {
-        (!self.shown_for.is_empty()).then(|| self.count() - 1)
+        (!self.shown_for.is_empty()).then_some(0)
     }
 
     fn active(&self) -> Option<usize> {
@@ -130,8 +131,18 @@ impl Search {
             self.edit.text.trim().clone_into(&mut self.shown_for);
         }
         self.shown = shown;
+        if answer {
+            self.remove_echo();
+        }
         self.settings = settings;
         self.opening = self.count() > 0;
+    }
+
+    fn remove_echo(&mut self) {
+        let typed = self.edit.text.trim();
+        self.shown
+            .queries
+            .retain(|q| !folded(q.text.trim()).eq(folded(typed)));
     }
 
     fn waiting(&mut self) {
@@ -165,7 +176,7 @@ impl Search {
         );
     }
 
-    // History has an unselected stop. For a query, the final action is that stop.
+    // History has an unselected stop. For a query, the first action is that stop.
     fn step(&mut self, down: bool) {
         let count = self.count();
         if let Some(i) = self.active()
@@ -202,11 +213,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.animated();
     }
     let height = open.then(|| view::list_height(&s.search));
-    let shrunk = s.search.surface.poll(tx, height, reduced);
-    if std::mem::take(&mut s.search.invalidate_retained) {
+    let resized = s.search.surface.poll(tx, height, reduced);
+    if std::mem::take(&mut s.search.invalidate_retained) || resized && !open {
         tx.invalidate_region(s.search.field.token());
         tx.invalidate_region(s.search.panel.token());
-    } else if shrunk {
+    } else if resized {
         tx.invalidate_region(s.search.panel.token());
     }
     false
@@ -305,16 +316,23 @@ fn edited(s: &mut State) {
     let text = s.search.edit.text.trim();
     // Keep useful prefix matches, but an empty or failed answer says nothing
     // about the next word. A cache hit needs no intermediate list at all.
-    if !matches!(next, Next::Show(_))
-        && s.search.count() > 0
-        && text != prefix
-        && (prefix.is_empty()
+    if !matches!(next, Next::Show(_)) && s.search.count() > 0 && text != prefix {
+        if prefix.is_empty()
             || !text.starts_with(prefix)
             || s.search.count() == 1
-            || s.search.unavailable)
-    {
-        // Keep the field and the action in place while the new answer is pending.
-        s.search.waiting();
+            || s.search.unavailable
+        {
+            s.search.waiting();
+        } else {
+            // A completion kept from a shorter prefix can now be the query itself.
+            let before = s.search.count();
+            s.search.remove_echo();
+            if s.search.count() == 1 {
+                s.search.waiting();
+            } else if s.search.count() != before {
+                s.search.revision = s.search.revision.wrapping_add(1);
+            }
+        }
     }
     act(s, next);
 }
@@ -485,6 +503,7 @@ fn pick(s: &mut State, index: usize, tx: &mut Tx) {
         search(s, s.search.edit.text.trim().to_owned());
         return;
     }
+    let index = index - usize::from(s.search.all().is_some());
     let rows = &s.search.shown;
     let results = rows.results.len();
     let completions = results + s.search.settings.len();
@@ -557,6 +576,32 @@ pub(crate) fn search(s: &mut State, query: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_typed_query_comes_first_and_only_once() {
+        let mut search = Search::default();
+        search.edit.text.push_str(" Café ");
+        let queries = ["café", "CAFÉ", "café music"].map(|text| QuerySuggestion {
+            text: text.into(),
+            history: text == "café",
+            typed: 0,
+        });
+        search.show(
+            SearchSuggestions {
+                queries: queries.into(),
+                results: vec![],
+            },
+            vec![],
+            true,
+        );
+        assert_eq!(search.active(), Some(0));
+        assert_eq!(search.count(), 2);
+        search.step(true);
+        assert_eq!(search.selected, Some(1));
+        assert_eq!(search.shown.queries[0].text, "café music");
+        search.step(true);
+        assert_eq!(search.selected, Some(0));
+    }
 
     #[test]
     fn arrows_cycle_through_recent_queries_and_the_unmodified_field() {

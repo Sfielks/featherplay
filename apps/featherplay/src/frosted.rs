@@ -95,6 +95,11 @@ impl Hand {
                 let alpha = tint + (1. - tint) * under;
                 crate::ui::look::laid(self.paper, self.solid.alpha(tint / alpha)).alpha(alpha)
             }
+        } else if self.key == LIST && self.blurs.get() {
+            // The editor sits over the transparent title bar, the rows over
+            // the page. Tint both like one window over the desktop material.
+            let tint = window(false, self.solid.luminance() < 0.18);
+            self.solid.alpha(tint + (1. - tint) * self.cover.value())
         } else if self.blurs.get() {
             self.solid.alpha(self.cover.value())
         } else {

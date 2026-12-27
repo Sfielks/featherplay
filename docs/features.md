@@ -17,7 +17,11 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   which adds recent plays and items from your library.
   Use the arrows beside **Shortcuts**, a touchpad or `Shift` and the wheel to turn
   pages. **Move left** and **Move right** in a pin's menu can move it to another page.
-- Search (`Ctrl+K`) opens on **All**, with a top result when YouTube Music provides one.
+- In Search (`Ctrl+K`), press `Enter` to search for what you typed. Press `↓` to
+  choose a result or suggestion. Press `Ctrl+Enter` to play the top result or
+  click **Play** on the cover of any result. With the field empty, select a
+  recent search and press `Delete` to remove it.
+  Search results open on **All**, with a top result when YouTube Music provides one.
   Click the picture or name to open the top result. With the picture focused, press `Enter`.
   Filter by songs, videos, albums, artists or playlists. Videos play as audio.
   Switching back to a filter shows its last complete results for that search, even if

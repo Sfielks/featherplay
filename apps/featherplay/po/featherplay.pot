@@ -8490,8 +8490,16 @@ msgstr ""
 msgid "Remove {} from searches"
 msgstr ""
 
-#: src/search/view.rs:711 src/search/view.rs:1168
-msgid "Show all results for “{}”"
+#: src/search/view.rs:670
+msgid "Top results"
+msgstr ""
+
+#: src/search/view.rs:676
+msgid "Recent searches"
+msgstr ""
+
+#: src/search/view.rs:691
+msgid "Suggestions"
 msgstr ""
 
 #: src/search/view.rs:749
