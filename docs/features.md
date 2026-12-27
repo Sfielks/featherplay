@@ -344,7 +344,9 @@ All off until you turn them on, except Match song volumes.
   in Settings > Keyboard. If another app uses one of your keys, Settings says which
   one. You can record a new shortcut while the others keep working. The recorder
   distinguishes the numeric keypad from the number row, for example `Ctrl+Numpad1`
-  and `Ctrl+1`.
+  and `Ctrl+1`. On X11 you can also assign different shortcuts to `Enter` and
+  `NumpadEnter`. Windows treats both as `Enter`. Global hotkeys are unavailable
+  on Wayland.
   On Linux, media keys go through MPRIS, and the tray works where the desktop has one.
 - **Show in the app menu** (Settings > General, the Linux AppImage only), off by default, adds
   featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
