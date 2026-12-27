@@ -401,6 +401,9 @@ pub(crate) fn imported(
     new_count: Option<usize>,
     message: Option<Message>,
 ) {
+    if s.browse.saves.gone(&id.0) {
+        return;
+    }
     s.playlists.marks.came(&id, songs);
     let item = match new_count {
         Some(count) => created(s, &id, name, Some(count)),
@@ -684,6 +687,12 @@ fn refresh(s: &mut State, id: &PlaylistId) {
     }
 }
 
+/// A library read can expose the playlist for editing before its create reply arrives.
+fn creation_title(s: &State, id: &PlaylistId, requested: &str) -> Option<String> {
+    let saves = &s.browse.saves;
+    (!saves.gone(&id.0)).then(|| saves.local_title(&id.0).unwrap_or(requested).to_owned())
+}
+
 /// A successful create is a library write even if the list takes a while to
 /// catch up. Bound both the ownership hints and the rows kept for late reads.
 fn created(
@@ -815,11 +824,14 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                 result,
             } => match result {
                 Ok(id) => {
+                    let Some(title) = creation_title(s, id, title) else {
+                        return;
+                    };
                     s.playlists.marks.came(id, tracks.iter().cloned());
                     let songs = s.player.as_ref().map(|p| p.upcoming.clone());
                     let message = Message::of(title.as_str(), tr!("Saved as a playlist")).done();
                     let message = message.songs(s, songs.iter().flat_map(|songs| songs.iter()));
-                    let item = created(s, id, title, Some(tracks.len()));
+                    let item = created(s, id, &title, Some(tracks.len()));
                     announce(s, item, message, false);
                 }
                 Err(e) => s.tell(menus::failed(s, title, tr!("Couldn't save the queue."), e)),

@@ -702,6 +702,9 @@ fn new_playlist(s: &mut State, source: Arc<Source>, title: String, privacy: Play
     };
     request(s, source, work, move |s, result| match result {
         Ok(Some(id)) => {
+            let Some(title) = creation_title(s, &id, &title) else {
+                return;
+            };
             let item = created(s, &id, &title, Some(0));
             let message = Message::of(title, tr!("Playlist created")).done();
             let now = s.playlists.revision == revision;

@@ -326,6 +326,7 @@ pub(super) fn read(s: &mut State) {
 }
 
 /// One copy, also for another try.
+#[derive(Clone)]
 struct Job {
     source: Arc<Source>,
     art: Option<String>,
@@ -419,6 +420,13 @@ pub(crate) fn unanswered(s: &State) -> String {
 }
 
 fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
+    if resume
+        .as_ref()
+        .and_then(Wish::playlist)
+        .is_some_and(|id| s.browse.saves.gone(&id.0))
+    {
+        return;
+    }
     if s.playlists.copying.is_some() {
         s.mention(s.tr("Wait until the last copy is done"));
         return;
@@ -466,7 +474,13 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
     });
 }
 
-fn ended(s: &mut State, job: Arc<Job>, wish: Wish, makes: bool, end: Result<Option<usize>, Halt>) {
+fn ended(
+    s: &mut State,
+    mut job: Arc<Job>,
+    wish: Wish,
+    makes: bool,
+    end: Result<Option<usize>, Halt>,
+) {
     let Some(id) = wish.playlist().cloned() else {
         let again = move |job: Arc<Job>| move |s: &mut State| start(s, job.clone(), None);
         if let Err(Halt::Unmade(Unmade::Failed(e))) = end {
@@ -487,6 +501,12 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, makes: bool, end: Result<Opti
         }
         return;
     };
+    let Some(title) = creation_title(s, &id, &job.new.name) else {
+        return;
+    };
+    if title != job.new.name {
+        Arc::make_mut(&mut job).new.name = title;
+    }
     if matches!(
         end,
         Err(Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound))

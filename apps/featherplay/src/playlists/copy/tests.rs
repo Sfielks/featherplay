@@ -259,3 +259,40 @@ fn a_copy_gone_at_the_count_is_not_announced_as_created() {
     assert!(said.contains("isn't in your library any more"), "{said}");
     assert!(!made(&rt.state, "PLcopy1"));
 }
+
+#[test]
+fn a_late_copy_result_respects_a_confirmed_deletion() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, _) = page(Book {
+        takes: Duration::from_millis(500),
+        ..Book::default()
+    });
+    rt.click("playlist-submit");
+    until(&mut rt, |_| !book.lock().unwrap().made.is_empty());
+    assert!(rt.state.playlists.copying.is_some());
+    rt.update(|s, _| {
+        let mut list = dialog::named("PLcopy1", "Quiet hours copy");
+        list.owned = true;
+        crate::home::library(
+            &mut s.home,
+            &[featherplay_ytm::HomeItem::Playlist(list)],
+            featherplay_store::LibraryList::Playlists,
+        );
+        sidebar_edit(s, "PLcopy1", true);
+    });
+    rt.frame(0.1);
+    rt.click("playlist-delete-confirm");
+    until(&mut rt, |s| s.browse.saves.gone("PLcopy1"));
+    assert!(rt.state.playlists.copying.is_some());
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    assert!(rt.state.browse.saves.gone("PLcopy1"));
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    assert!(!made(&rt.state, "PLcopy1"));
+    assert!(
+        !rt.state
+            .said()
+            .unwrap_or_default()
+            .contains("In your library")
+    );
+}
