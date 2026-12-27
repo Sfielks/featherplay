@@ -764,7 +764,7 @@ fn focus(s: &mut State, tx: &mut Tx) {
     };
     if lost {
         let to = m.from.clone().unwrap_or_else(|| "play".into());
-        tx.return_focus(to, true);
+        tx.return_focus(to, tx.focus_visible());
         (m.inside, m.held[1]) = (false, false);
         return;
     }

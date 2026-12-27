@@ -49,6 +49,22 @@ fn deleting_a_playlist_keeps_its_picture_on_the_message() {
 }
 
 #[test]
+fn clicking_undo_leaves_no_keyboard_ring() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window((1100., 760.));
+    rt.update(|s, _| s.tell(Message::of("A song", "Added").undo("Undo".into(), |_| {})));
+    rest(&mut rt);
+    rt.click("notice-undo");
+    rest(&mut rt);
+    assert!(rt.find("notice").is_none());
+    assert!(
+        !rt.elements().iter().any(|e| e.focused && e.focus_visible),
+        "{:?}",
+        rt.presented_focus_key()
+    );
+}
+
+#[test]
 fn a_press_is_for_its_own_message() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window((480., 700.));
@@ -165,6 +181,7 @@ fn what_failed_comes_back_until_it_is_answered() {
     rest(&mut rt);
     assert!(rt.find("notice").is_none());
     assert_eq!(rt.presented_focus_key(), Some("next"));
+    assert!(rt.elements().iter().any(|e| e.focused && e.focus_visible));
 }
 
 /// Over the middle of the bar, clear of the window's edges and of Up next, with room for
