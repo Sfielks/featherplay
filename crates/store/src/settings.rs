@@ -332,8 +332,12 @@ pub struct Settings {
     /// pins only, and plays aren't recorded.
     pub shortcut_suggestions: bool,
     /// "Listening stats" (on by default): each song heard 5 s is added to the play
-    /// record on this PC (`stats`). Nothing is sent.
+    /// record on this PC (`stats`). A value that isn't a bool loads as off.
+    #[serde(deserialize_with = "lenient")]
     pub keep_listening_stats: bool,
+    /// This run couldn't read the choice. Leave a previous run's unfinished play alone.
+    #[serde(skip)]
+    pub listening_stats_unknown: bool,
     /// The lyrics' text size (Settings > Lyrics and the lyrics menu): Small, Medium (the
     /// default) or Large. A value this build doesn't know loads as Medium.
     #[serde(deserialize_with = "lenient")]
@@ -802,6 +806,7 @@ impl Default for Settings {
             shortcuts: true,
             shortcut_suggestions: true,
             keep_listening_stats: true,
+            listening_stats_unknown: false,
             lyrics_size: LyricsSize::Medium,
             card_size: CardSize::Standard,
             zoom: Settings::ZOOM,
@@ -1263,10 +1268,12 @@ impl Settings {
     }
 
     /// The defaults for a run that doesn't know what the person chose, their proxy included:
-    /// off is what tells others what plays, or asks them, by itself.
+    /// leave local plays alone and turn off automatic reports and requests.
     fn quiet() -> Settings {
         Settings {
             play_history: false,
+            keep_listening_stats: false,
+            listening_stats_unknown: true,
             scrobbling: false,
             discord: false,
             sponsorblock: false,
@@ -1308,7 +1315,12 @@ impl Settings {
         let from = schema_of(&table);
         migrate(from, &mut table);
         table.insert("schema".into(), i64::from(from.max(SCHEMA)).into());
-        Some(from_table(table.clone()).unwrap_or_else(|_| salvage(table)))
+        let unknown = table
+            .get("keep_listening_stats")
+            .is_some_and(|v| v.as_bool().is_none());
+        let mut settings = from_table(table.clone()).unwrap_or_else(|_| salvage(table));
+        settings.listening_stats_unknown = unknown;
+        Some(settings)
     }
 
     /// Whether the settings are there but couldn't be read when they were loaded, so this run

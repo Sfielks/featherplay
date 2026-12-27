@@ -142,6 +142,7 @@ fn settings_defaults_when_missing() {
             shortcuts: true,
             shortcut_suggestions: true,
             keep_listening_stats: true,
+            listening_stats_unknown: false,
             lyrics_size: LyricsSize::Medium,
             card_size: CardSize::Standard,
             zoom: 100,
@@ -289,6 +290,7 @@ fn every_setting_changed() -> Settings {
         shortcuts: false,
         shortcut_suggestions: false,
         keep_listening_stats: false,
+        listening_stats_unknown: false,
         lyrics_size: LyricsSize::Large,
         card_size: CardSize::Compact,
         zoom: 130,
@@ -551,6 +553,14 @@ clear_after_minutes = 3"
     for bad in ["\"yes\"", "1", "[false]"] {
         cases.push((format!("frosted_glass = {bad}"), d()));
         cases.push((format!("lyrics_effects = {bad}"), d()));
+        cases.push((
+            format!("keep_listening_stats = {bad}"),
+            Settings {
+                keep_listening_stats: false,
+                listening_stats_unknown: true,
+                ..d()
+            },
+        ));
     }
     for (text, want) in cases {
         let want = Settings {
@@ -1140,6 +1150,8 @@ fn an_unreadable_file_is_put_aside_unless_that_fails_too() {
 fn quiet_settings() -> Settings {
     Settings {
         play_history: false,
+        keep_listening_stats: false,
+        listening_stats_unknown: true,
         scrobbling: false,
         discord: false,
         sponsorblock: false,
@@ -1677,7 +1689,15 @@ fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(fs::read_to_string(&kept[0]).unwrap(), broken);
     assert_eq!(Settings::put_aside(&p).as_ref(), Some(&kept[0]));
-    assert_eq!(Settings::load(&p), s, "the new file loads");
+    let restored = Settings::load(&p);
+    assert_eq!(
+        restored,
+        Settings {
+            listening_stats_unknown: false,
+            ..s
+        },
+        "the replacement file now has a readable choice"
+    );
 }
 
 /// A cache file written without forcing the disk reads back whole; cut short or zeroed by a

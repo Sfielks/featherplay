@@ -20,7 +20,7 @@ use featherplay_core::player::{LeftBy, Listen};
 use featherplay_store::stats::{self, Album, Artist, End, FromKind, PlayRecord, Source};
 
 use featherplay_listenbrainz::{ListenBrainz, ListensPage, MAX_COUNT};
-use featherplay_store::{SecretKey, Settings, get_secret};
+use featherplay_store::{SecretKey, get_secret};
 
 use super::messages::Msg;
 use super::room_songs::{Waiting, Word};
@@ -78,7 +78,7 @@ impl Controller {
 
     /// `listened`, by the account `who`: another may have signed in since.
     pub(super) fn listened_by(&mut self, who: Option<String>, listen: Listen, now: bool) {
-        if !self.settings.keep_listening_stats {
+        if !self.keeps_listens() {
             return;
         }
         let r = match self.line(&listen, &who) {
@@ -121,15 +121,14 @@ impl Controller {
         }
     }
 
-    /// Whether the song playing may be kept: not with "Listening stats" off, nor while the
-    /// settings couldn't be read, as what they say of it isn't known.
-    fn keeps_playing(&self) -> bool {
-        self.settings.keep_listening_stats && !Settings::held(&self.paths)
+    /// Completed plays and snapshots need the same permission.
+    fn keeps_listens(&self) -> bool {
+        self.settings.keep_listening_stats && !self.settings.listening_stats_unknown
     }
 
     /// Keeps the song playing now, as if it were left here, if more of it was heard since.
     pub(super) fn keep_listen(&mut self) {
-        if !self.keeps_playing() {
+        if !self.keeps_listens() {
             return;
         }
         let Some(listen) = self.player.listening() else {
@@ -150,14 +149,14 @@ impl Controller {
 
     /// At the start: the song kept by a run that was cut short, before this one keeps any.
     pub(super) fn recover_listen(&mut self) {
-        if self.keeps_playing() {
+        if self.keeps_listens() {
             let dir = self.play_log.dir.clone();
             crate::task::write_in_order(move || match crate::stats::recover(&dir) {
                 Ok(true) => log!("the last run's song added to the play record"),
                 Ok(false) => {}
                 Err(e) => log!("the last run's song not added: {}", e.kind()),
             });
-        } else if !self.settings.keep_listening_stats {
+        } else {
             self.stop_recording();
         }
     }
@@ -171,6 +170,9 @@ impl Controller {
     /// "Listening stats" is off: nothing is kept of the song playing.
     pub(super) fn stop_recording(&mut self) {
         self.forget_listens();
+        if self.settings.listening_stats_unknown {
+            return;
+        }
         let dir = self.play_log.dir.clone();
         crate::task::write_in_order(move || {
             if let Err(e) = stats::forget_playing(&dir) {
@@ -533,6 +535,36 @@ mod tests {
                 stats::load(&c.play_log.dir, 0, i64::MAX).is_empty(),
                 "clear={clear}"
             );
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn unknown_settings_leave_the_last_song_and_record_no_more() {
+        use std::fs;
+
+        for contents in [None, Some("broken = ["), Some("keep_listening_stats = 1")] {
+            let home = crate::test_home("plays-unknown");
+            let paths = featherplay_store::Paths::from_home(&home);
+            let dir = stats::dir(&paths);
+            let file = paths.config.join("settings.toml");
+            let mut c = crate::controller::tests::offline(paths.clone()).await;
+            let listen = listen_then_next(5, 100, 99).remove(0);
+            let kept = record(&listen, &track("old"), TrackId("old".into()), None, None, 0);
+            stats::keep_playing(&dir, &kept).unwrap();
+            if let Some(text) = contents {
+                fs::write(file, text).unwrap();
+            } else {
+                fs::create_dir_all(file).unwrap();
+            }
+            c.settings = featherplay_store::Settings::load(&paths);
+            c.recover_listen();
+            // Even a change while the file is held cannot authorise this run.
+            c.settings.keep_listening_stats = true;
+            c.listened(listen, true);
+            assert!(crate::task::writes_done(Duration::from_secs(5)).await);
+            assert!(stats::load(&dir, 0, i64::MAX).is_empty(), "{contents:?}");
+            assert_eq!(stats::playing(&dir), Some(kept));
         }
     }
 
