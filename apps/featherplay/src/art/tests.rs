@@ -1025,3 +1025,65 @@ fn a_song_after_one_without_a_cover_brings_its_colours_on_their_way() {
     }
     assert!(rt.state.controls.flow.way().is_some());
 }
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_larger_cover_fills_the_tile_already_showing_its_thumbnail() {
+    check_upgrade::<300, 40>();
+    check_upgrade::<350, 160>();
+}
+
+#[cfg(feature = "probe")]
+fn check_upgrade<const WIDTH: u32, const SMALL: u32>() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-home", true).unwrap();
+    let track = s.player.as_ref().unwrap().upcoming[0].clone();
+    prime_field(&mut s, &track);
+    let url = track_url(&track).unwrap();
+    let held = Held::new();
+    let mut spec = rune::AppSpec::without_init("test", (640., 400.), |s: &State, _| {
+        let up = &s.player.as_ref().unwrap().upcoming;
+        rune::row()
+            .child(s.cover(&up[0], WIDTH as f32))
+            .child(s.cover(&up[0], SMALL as f32))
+            .child(s.cover(&up[1], 96.))
+    });
+    spec.poll = Some(|s: &mut State, _, _| s.drain());
+    let mut rt = rune::App::new(spec)
+        .with_state(s)
+        .headless_runtime((640., 400.), rune::Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.frame(0.);
+    let s = &rt.state;
+    let (key, entry) = s.art.entries.get_key_value(url.as_ref()).unwrap();
+    let thumb = entry.ready.as_ref().unwrap();
+    let pixels = thumb.whole().clone();
+    let small = thumb.for_pixels(40).clone();
+    assert_eq!(pixels.size().0, 226);
+    let ticket = entry.loading.as_ref().unwrap().ticket;
+    for job in s.art.entries.values().filter_map(|e| e.loading.as_ref()) {
+        job.task.abort();
+    }
+    drop(held);
+    let key = key.clone();
+    let read = load::read(s.source(), key.clone(), Crop::Square, WIDTH);
+    let cover = s
+        .transport
+        .runtime
+        .block_on(s.transport.runtime.spawn(read))
+        .unwrap();
+    s.post()
+        .send(move |s: &mut State| land(s, &key, Crop::Square, ticket, cover));
+    let before = rt.stats.commits;
+    rt.frame(0.);
+    let cover = rt.state.art.entries[url.as_ref()].ready.as_ref().unwrap();
+    if SMALL == 160 {
+        // The 160px tile now needs the new 224px level instead of the whole.
+        assert!(rt.stats.commits > before);
+        assert_eq!(cover.for_pixels(160).size().0, 224);
+    } else {
+        assert_eq!(rt.stats.commits, before);
+        assert_eq!(pixels.size().0, 320);
+        assert_eq!(small.signature(), cover.for_pixels(40).signature());
+    }
+}

@@ -111,6 +111,9 @@ struct Entry {
     used: Cell<u64>,
     /// How wide the last view drew it at most, or what asked for it since.
     drawn: Cell<u32>,
+    /// A tile that needs no upgrade uses the full picture. When a larger
+    /// one arrives, this tile may switch to a newly available smaller level.
+    whole_in_use: Cell<bool>,
     ready: Option<Cover>,
     loading: Option<Loading>,
     /// Tiles whose request for it is still mounted. One that it filled in place
@@ -199,9 +202,23 @@ struct Waiting {
     pixels: Vec<(u32, Pixels)>,
     /// The largest edge a tile asked for.
     edge: u32,
+    /// Two widths sharing a thumbnail may need different levels once it arrives.
+    split: bool,
 }
 
 impl Waiting {
+    /// Keep the pictures that a new view would replace, including smaller
+    /// copies of the same cover in the sidebar and queue.
+    fn upgrade(&mut self, thumbnail: &Cover, physical: u32) {
+        if let Some((width, _)) = self.pixels.first() {
+            self.split |= *width != physical;
+            return;
+        }
+        self.edge = edge_for(physical);
+        self.pixels.push((physical, thumbnail.whole().clone()));
+        self.pixels.extend_from_slice(&thumbnail.smaller);
+    }
+
     /// Show `cover` in every tile, as a view built now would.
     fn land(self, cover: &mut Cover) {
         // A freshly decoded level has no readers yet. A cover kept in its
@@ -245,6 +262,9 @@ impl Entry {
     /// A view that began at `view` draws it so wide.
     fn draw(&self, tick: u64, view: u64, physical: u32) {
         let first = self.used.replace(tick) < view;
+        if first {
+            self.whole_in_use.set(false);
+        }
         let before = if first { 0 } else { self.drawn.get() };
         self.drawn.set(before.max(physical));
     }
@@ -356,6 +376,7 @@ impl Artwork {
                 return false;
             };
             let url = url.clone();
+            self.waiting[crop as usize].get_mut().remove(&url);
             if let Some(cover) = self
                 .for_crop_mut(crop)
                 .remove(&url)
@@ -577,12 +598,13 @@ fn fill_in(s: &mut State, url: &str, crop: Crop) -> bool {
         .art
         .for_crop_mut(crop)
         .get_mut(url)
+        .filter(|e| !e.whole_in_use.get())
         .and_then(|e| e.ready.as_mut())
     else {
         return false;
     };
     // A larger tile joined this request and asks for more.
-    if waiting.edge > cover.edge {
+    if waiting.edge > cover.edge || waiting.split {
         return false;
     }
     waiting.land(cover);
@@ -1225,8 +1247,9 @@ impl State {
         let physical = physical_width(width, self.art.scale.get());
         let edge = edge_for(physical);
         let cached = self.art.for_crop(crop).get_key_value(url);
+        let needs = cached.is_none_or(|(_, entry)| entry.needs(edge));
         let mut displayed = 0;
-        if let Some((_, entry)) = cached {
+        if let Some((key, entry)) = cached {
             entry.draw(self.art.tick(), self.art.view.get(), physical);
             if entry.failed().is_some() {
                 // `poll` sees when it is due.
@@ -1234,7 +1257,17 @@ impl State {
             }
             if let Some(image) = &entry.ready {
                 displayed = image.edge;
-                tile = tile.pixels(image.for_size(width, self.art.scale.get()));
+                let pixels = image.for_pixels(physical);
+                tile = tile.pixels(pixels);
+                if needs {
+                    self.art.waiting[crop as usize]
+                        .borrow_mut()
+                        .entry(key.clone())
+                        .or_default()
+                        .upgrade(image, physical);
+                } else if image.pixels.get().is_some_and(|p| std::ptr::eq(p, pixels)) {
+                    entry.whole_in_use.set(true);
+                }
             }
         }
         let mut empty = false;
@@ -1251,7 +1284,7 @@ impl State {
                 empty = true;
             }
         }
-        if cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
+        if !needs {
             return if empty { stands(tile) } else { tile };
         }
 
