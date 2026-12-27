@@ -91,6 +91,7 @@ pub(crate) enum Step<'a> {
 pub(crate) struct People {
     pub list: Vec<Person>,
     pub loading: bool,
+    pub expired: bool,
 }
 
 pub(crate) struct Page<'a> {
@@ -620,8 +621,16 @@ impl Draw<'_> {
         };
         let mut acts = row().flex_wrap().pt(16.).gap(8.);
         if !of.loading {
+            if of.expired {
+                acts = acts.child(self.pill("account-switch", "Sign in", true, Act::Switch));
+            }
             if of.list.is_empty() {
-                acts = acts.child(self.pill("account-refresh", "Try again", true, Act::Refresh));
+                acts = acts.child(self.pill(
+                    "account-refresh",
+                    "Try again",
+                    !of.expired,
+                    Act::Refresh,
+                ));
             }
             acts = acts.child(self.pill(
                 "account-default",

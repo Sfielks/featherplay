@@ -107,6 +107,7 @@ pub(in crate::account) fn people(s: &State) -> People {
     People {
         list: s.account.identities.iter().map(one).collect(),
         loading: s.account.loading.is_some(),
+        expired: s.account.expired,
     }
 }
 
@@ -141,6 +142,8 @@ pub(in crate::account) fn act(s: &mut State, tx: &mut Tx, revision: u64, act: Ac
         }
         Act::Guest => s.navigate(Page::Home),
         Act::Keep => {
+            // Cancelling a replacement takes an unfinished choice back to the picker.
+            s.account.ask = !s.signed_in;
             s.account.transition(Now::Manage);
             super::enter(s);
         }

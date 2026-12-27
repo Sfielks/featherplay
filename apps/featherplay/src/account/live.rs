@@ -509,6 +509,9 @@ fn read(s: &mut State, after: std::time::Duration) {
     };
     let identity = api.identity().clone();
     let ask = s.account.ask;
+    if ask {
+        s.account.expired = false;
+    }
     s.account.transition(Step::Manage);
     let revision = s.account.revision;
     let post = s.post();
@@ -537,13 +540,7 @@ fn read(s: &mut State, after: std::time::Duration) {
                     // A failed refresh says nothing about the previous identities.
                     s.account.loading = None;
                     if shown {
-                        let what = crate::home::Trouble::of(&error);
-                        let message = Message::new(s.tr(what.title)).failed();
-                        match error {
-                            ApiError::ConsentRequired => s.tell(crate::menus::consent(s, message)),
-                            ApiError::AuthExpired => s.tell(crate::menus::sign_in(s, message)),
-                            _ => s.account.message = Some(s.tr(what.title)),
-                        }
+                        lookup_failed(s, error);
                     }
                     return;
                 }
@@ -558,6 +555,22 @@ fn read(s: &mut State, after: std::time::Duration) {
         });
     });
     s.account.loading = Some(job.abort_handle());
+}
+
+fn lookup_failed(s: &mut State, error: ApiError) {
+    let title = s.tr(crate::home::Trouble::of(&error).title);
+    match error {
+        ApiError::ConsentRequired => s.tell(crate::menus::consent(s, Message::new(title).failed())),
+        ApiError::AuthExpired if !pending(s) => {
+            s.tell(crate::menus::sign_in(s, Message::new(title).failed()))
+        }
+        _ => {
+            if pending(s) {
+                s.account.expired = matches!(error, ApiError::AuthExpired);
+            }
+            s.account.message = Some(title);
+        }
+    }
 }
 
 fn send(s: &mut State, action: Action) {

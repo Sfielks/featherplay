@@ -53,6 +53,9 @@ you can still listen for this run. You'll need to sign in again next time.
 If YouTube Music refuses a request, featherplay checks whether you're still signed in.
 An unclear answer leaves your sign-in in place. If Google asks for consent, choose
 **Open in browser** to review your choices on YouTube Music.
+If the session ends while **Choose an account** is loading, choose **Sign in**
+to see the sign-in methods or **Try again** to refresh the account list.
+Opening the methods keeps your library and saved session in place.
 
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
 the question that follows. This also clears the library cache and the positions of

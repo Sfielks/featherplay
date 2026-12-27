@@ -52,6 +52,7 @@ pub(super) fn people(s: &State) -> People {
     People {
         list: if s.signed_in { list } else { Vec::new() },
         loading: false,
+        expired: false,
     }
 }
 

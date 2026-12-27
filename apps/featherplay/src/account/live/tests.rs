@@ -37,6 +37,43 @@ fn session_check_sign_in_opens_the_methods_without_signing_out() {
 }
 
 #[test]
+fn expired_identity_lookup_offers_retry_and_sign_in_in_the_picker() {
+    use crate::{Page, State, transport::Transport};
+    let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+    s.transport.catalog.set(live());
+    s.event(UiEvent::AskIdentity);
+    assert_eq!(
+        s.account.gate(&UiEvent::Account { signed_in: true }),
+        Gate::Read
+    );
+    super::lookup_failed(&mut s, featherplay_ytm::ApiError::AuthExpired);
+    assert_eq!(s.page, Page::Account);
+    assert!(s.account.ask && !s.signed_in);
+    assert_eq!(s.account.message.as_deref(), Some("Your session has ended"));
+    let mut sent = s.transport.capture_actions();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    assert!(rt.find("account-refresh").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Try again"))
+    );
+    let (x, y) = rt.find("account-switch").expect("Sign in");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    assert!(rt.find("account-methods").is_some());
+    assert!(matches!(
+        rt.state.transport.catalog.source(),
+        Source::Live(_)
+    ));
+    assert!(!std::iter::from_fn(|| sent.try_recv().ok()).any(|a| matches!(a, Action::Account(_))));
+}
+
+#[test]
 fn confirmation_is_required_and_only_works_once() {
     let mut account = Account::default();
     assert!(account.confirm_out().is_none());
