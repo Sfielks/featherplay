@@ -66,8 +66,11 @@ pub(crate) fn scrolling(mut panel: El) -> El {
     panel.child(guarded(list).on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx)))
 }
 
-/// Read both from the same presented frame. Focus can move and rebuild the
-/// view before the scroll it requested has been drawn.
+/// A row acts once it has been drawn in view: focus can move and rebuild the
+/// view before the scroll it requested has been drawn. Rune looks up what was
+/// drawn by the place in the tree, which is another element's when the page
+/// changed earlier in this turn. The list then isn't drawn where it is laid
+/// out, and the layout decides.
 pub(crate) fn when_visible(
     tx: &mut rune::Tx,
     scope: String,
@@ -75,15 +78,33 @@ pub(crate) fn when_visible(
     opening: bool,
     press: impl FnOnce(rune::StateAccess<'_>, &mut rune::Tx) + 'static,
 ) {
-    let clip = Rc::new(Cell::new(None));
-    let viewport = clip.clone();
-    tx.read_presented(&*scope, move |_: &mut State, rect, tx| {
-        viewport.set(rect);
+    type Rect = [f32; 4];
+    // The list and the row as laid out, and the list as drawn.
+    let laid = Rc::new(Cell::new([None::<Rect>; 2]));
+    let drawn = Rc::new(Cell::new(None::<Rect>));
+    for (i, key) in [&scope, &name].into_iter().enumerate() {
+        let found = laid.clone();
+        tx.read_layout(key.as_str(), move |_: &mut State, rect, tx| {
+            let mut both = found.get();
+            both[i] = rect;
+            found.set(both);
+            tx.live_only();
+        });
+    }
+    let list = drawn.clone();
+    tx.read_presented(scope.as_str(), move |_: &mut State, rect, tx| {
+        list.set(rect.map(|(rect, _)| rect));
         tx.live_only();
     });
     tx.read_presented_erased(name.clone(), move |s, row, tx| {
-        let visible = match (clip.get(), row) {
-            (Some(([_, top, _, high], _)), Some(([_, y, _, h], _))) => {
+        let ([at, laid], was) = (laid.get(), drawn.get());
+        let same = |a: Rect, b: Rect| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.);
+        let places = match (at, was) {
+            (Some(at), Some(was)) if !same(at, was) => (Some(at), laid),
+            _ => (was, row.map(|(rect, _)| rect)),
+        };
+        let visible = match places {
+            (Some([_, top, _, high]), Some([_, y, _, h])) => {
                 // A row taller than the viewport can only fill it.
                 let shown = (y + h).min(top + high) - y.max(top);
                 shown > 0. && shown + 0.5 >= h.min(high)

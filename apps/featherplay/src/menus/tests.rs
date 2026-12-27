@@ -914,6 +914,25 @@ fn a_playlist_command_scrolled_away_takes_two_presses() {
     assert!(rt.presented("playlist-sheet").is_some());
 }
 
+/// The page behind may gain or lose elements between the last frame and the press.
+#[test]
+fn a_menu_takes_enter_in_the_turn_the_page_changes() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("still-now-playing", true).unwrap();
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
+    rt.update(|_, tx| tx.focus("lyrics-menu", true));
+    rt.frame(0.);
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+    rt.update(|s, _| {
+        let player = s.player.as_mut().unwrap();
+        player.playing = !player.playing;
+    });
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+}
+
 /// A menu that lay over its button gave the second press of a double click to a row.
 #[test]
 fn a_menu_stands_beside_the_button_it_came_from() {
