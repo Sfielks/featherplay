@@ -3,6 +3,8 @@
 use featherplay_core::i18n;
 use featherplay_store::Settings;
 
+mod labels;
+
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 }
@@ -28,6 +30,8 @@ impl Language {
         let code = resolve(setting, forced, preferred);
         i18n::install(&CATALOG);
         i18n::select(code);
+        rune::labels::set_locale(code);
+        rune::set_labels(labels::name);
         Self
     }
 
@@ -95,7 +99,18 @@ mod tests {
 
     #[test]
     fn switching_changes_both_window_and_controller_messages() {
+        use rune::{Label, labels::label};
         let ui = Language::choose("pt-BR", None, &[]);
+        assert_eq!(
+            [Label::Cut, Label::Copy, Label::Paste, Label::SelectAll].map(label),
+            ["Cortar", "Copiar", "Colar", "Selecionar tudo"]
+        );
+        assert_eq!(label(Label::MatchCount(2, 5)), "2 de 5");
+        assert_eq!(label(Label::Menu("Edit")), "Editar");
+        assert_eq!(label(Label::About("featherplay")), "Sobre featherplay");
+        assert_eq!(label(Label::MoreNestedLines(2)), "Mais 2 linhas aninhadas");
+        assert_eq!(label(Label::Key("Space")), "Espaço");
+        assert_eq!(rune::labels::locale().as_deref(), Some("pt-BR"));
         assert_eq!(ui.tr("Settings"), "Configurações");
         assert_eq!(ui.tr("Now playing: {}"), "Tocando agora: {}");
         assert_eq!(
@@ -111,8 +126,11 @@ mod tests {
         if cfg!(debug_assertions) {
             Language::choose(PSEUDO, None, &[]);
             assert_eq!(ui.tr("Settings"), "[Settings]");
+            assert_eq!(label(Label::Cut), "[Cut]");
         }
         Language::choose("en", None, &[]);
+        assert_eq!(label(Label::SelectAll), "Select All");
+        assert_eq!(rune::labels::locale().as_deref(), Some("en"));
         assert_eq!(ui.tr("Settings"), "Settings");
         assert_eq!(
             featherplay_core::trn!("{n} song" | "{n} songs" % 0),

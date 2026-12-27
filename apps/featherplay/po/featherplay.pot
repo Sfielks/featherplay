@@ -2015,6 +2015,379 @@ msgstr ""
 msgid "Open firewall settings"
 msgstr ""
 
+#: src/frosted.rs:578 src/frosted.rs:597 src/frosted.rs:691 src/i18n/labels.rs:51 src/messages/tests.rs:35 src/messages/tests.rs:79 src/messages/tests.rs:163 src/messages/tests.rs:233 src/messages/tests.rs:259 src/probe/switches.rs:386 src/queue/entries.rs:521 src/queue/entries.rs:527 src/state.rs:1857 src/state.rs:1878
+msgid "Saved"
+msgstr ""
+
+#: src/i18n.rs:128 src/i18n/labels.rs:11
+msgid "Select All"
+msgstr ""
+
+#: src/i18n/labels.rs:8
+msgid "Cut"
+msgstr ""
+
+#: src/i18n/labels.rs:10
+msgid "Paste"
+msgstr ""
+
+#: src/i18n/labels.rs:13
+msgid "Redo"
+msgstr ""
+
+#: src/i18n/labels.rs:14
+msgid "Learn Spelling"
+msgstr ""
+
+#: src/i18n/labels.rs:15
+msgid "No Guesses Found"
+msgstr ""
+
+#: src/i18n/labels.rs:16
+msgid "Spellcheck"
+msgstr ""
+
+#: src/i18n/labels.rs:17
+msgid "Spellcheck Languages"
+msgstr ""
+
+#: src/i18n/labels.rs:18 src/i18n/labels.rs:18
+msgid "Edit"
+msgstr ""
+
+#: src/i18n/labels.rs:20
+msgid "Minimize"
+msgstr ""
+
+#: src/i18n/labels.rs:21
+msgid "Maximize"
+msgstr ""
+
+#: src/i18n/labels.rs:25
+msgid "Bring All to Front"
+msgstr ""
+
+#: src/i18n/labels.rs:26
+msgid "Start Dictation…"
+msgstr ""
+
+#: src/i18n/labels.rs:27
+msgid "Emoji & Symbols"
+msgstr ""
+
+#: src/i18n/labels.rs:28
+msgid "Spelling and Grammar"
+msgstr ""
+
+#: src/i18n/labels.rs:29
+msgid "Check Spelling While Typing"
+msgstr ""
+
+#: src/i18n/labels.rs:30
+msgid "Substitutions"
+msgstr ""
+
+#: src/i18n/labels.rs:31
+msgid "Smart Quotes"
+msgstr ""
+
+#: src/i18n/labels.rs:32
+msgid "Smart Dashes"
+msgstr ""
+
+#: src/i18n/labels.rs:33
+msgid "Text Replacement"
+msgstr ""
+
+#: src/i18n/labels.rs:34
+msgid "About {}"
+msgstr ""
+
+#: src/i18n/labels.rs:35
+msgid "Services"
+msgstr ""
+
+#: src/i18n/labels.rs:36
+msgid "Hide {}"
+msgstr ""
+
+#: src/i18n/labels.rs:37
+msgid "Hide Others"
+msgstr ""
+
+#: src/i18n/labels.rs:38
+msgid "Show All"
+msgstr ""
+
+#: src/i18n/labels.rs:39
+msgid "Quit {}"
+msgstr ""
+
+#: src/i18n/labels.rs:40
+msgid "Open Link"
+msgstr ""
+
+#: src/i18n/labels.rs:41
+msgid "Copy Link"
+msgstr ""
+
+#: src/i18n/labels.rs:42
+msgid "Save Image As…"
+msgstr ""
+
+#: src/i18n/labels.rs:43
+msgid "Copy Image"
+msgstr ""
+
+#: src/i18n/labels.rs:44
+msgid "Copy Image Address"
+msgstr ""
+
+#: src/i18n/labels.rs:46
+msgid "Close tab"
+msgstr ""
+
+#: src/i18n/labels.rs:47
+msgid "Working"
+msgstr ""
+
+#: src/i18n/labels.rs:48
+msgid "Needs attention"
+msgstr ""
+
+#: src/i18n/labels.rs:49
+msgid "Unread"
+msgstr ""
+
+#: src/i18n/labels.rs:50
+msgid "Failed"
+msgstr ""
+
+#: src/i18n/labels.rs:54
+msgid "Search {}"
+msgstr ""
+
+#: src/i18n/labels.rs:57
+msgid "Zoom to fit"
+msgstr ""
+
+#: src/i18n/labels.rs:58
+msgid "Context menu"
+msgstr ""
+
+#: src/i18n/labels.rs:61
+msgid "Previous match"
+msgstr ""
+
+#: src/i18n/labels.rs:62
+msgid "Next match"
+msgstr ""
+
+#: src/i18n/labels.rs:65
+msgid "Expand fold at line {}"
+msgstr ""
+
+#: src/i18n/labels.rs:66
+msgid "Collapse fold at line {}"
+msgstr ""
+
+#: src/i18n/labels.rs:67
+msgid "Text input"
+msgstr ""
+
+#: src/i18n/labels.rs:68
+msgid "Password input"
+msgstr ""
+
+#: src/i18n/labels.rs:69
+msgid "Resize {}"
+msgstr ""
+
+#: src/i18n/labels.rs:71
+msgid "Drag or use the Left and Right arrow keys. Press Enter to fit or reset."
+msgstr ""
+
+#: src/i18n/labels.rs:75
+msgid "{n} more nested line"
+msgid_plural "{n} more nested lines"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/i18n/labels.rs:78
+msgctxt "key"
+msgid "Space"
+msgstr ""
+
+#: src/i18n/labels.rs:79
+msgctxt "key"
+msgid "Play/Pause"
+msgstr ""
+
+#: src/i18n/labels.rs:80
+msgctxt "key"
+msgid "Play"
+msgstr ""
+
+#: src/i18n/labels.rs:81
+msgctxt "key"
+msgid "Pause"
+msgstr ""
+
+#: src/i18n/labels.rs:82
+msgctxt "key"
+msgid "Next Track"
+msgstr ""
+
+#: src/i18n/labels.rs:83
+msgctxt "key"
+msgid "Previous Track"
+msgstr ""
+
+#: src/i18n/labels.rs:84
+msgctxt "key"
+msgid "Stop"
+msgstr ""
+
+#: src/i18n/labels.rs:85
+msgctxt "key"
+msgid "Fast Forward"
+msgstr ""
+
+#: src/i18n/labels.rs:86
+msgctxt "key"
+msgid "Rewind"
+msgstr ""
+
+#: src/i18n/labels.rs:87
+msgctxt "key"
+msgid "Back"
+msgstr ""
+
+#: src/i18n/labels.rs:88
+msgctxt "key"
+msgid "Forward"
+msgstr ""
+
+#: src/i18n/labels.rs:89
+msgctxt "key"
+msgid "Mode Change"
+msgstr ""
+
+#: src/i18n/labels.rs:90
+msgctxt "key"
+msgid "Group Next"
+msgstr ""
+
+#: src/i18n/labels.rs:91
+msgctxt "key"
+msgid "Menu"
+msgstr ""
+
+#: src/i18n/labels.rs:92
+msgctxt "key"
+msgid "Print Screen"
+msgstr ""
+
+#: src/i18n/labels.rs:93
+msgctxt "key"
+msgid "Page Up"
+msgstr ""
+
+#: src/i18n/labels.rs:94
+msgctxt "key"
+msgid "Page Down"
+msgstr ""
+
+#: src/i18n/labels.rs:95
+msgctxt "key"
+msgid "Caps Lock"
+msgstr ""
+
+#: src/i18n/labels.rs:96
+msgctxt "key"
+msgid "Num Lock"
+msgstr ""
+
+#: src/i18n/labels.rs:97
+msgctxt "key"
+msgid "Scroll Lock"
+msgstr ""
+
+#: src/i18n/labels.rs:98
+msgctxt "key"
+msgid "Return"
+msgstr ""
+
+#: src/i18n/labels.rs:99
+msgctxt "key"
+msgid "Enter"
+msgstr ""
+
+#: src/i18n/labels.rs:100
+msgctxt "key"
+msgid "Tab"
+msgstr ""
+
+#: src/i18n/labels.rs:101
+msgctxt "key"
+msgid "Esc"
+msgstr ""
+
+#: src/i18n/labels.rs:102
+msgctxt "key"
+msgid "Backspace"
+msgstr ""
+
+#: src/i18n/labels.rs:103
+msgctxt "key"
+msgid "Delete"
+msgstr ""
+
+#: src/i18n/labels.rs:104
+msgctxt "key"
+msgid "Insert"
+msgstr ""
+
+#: src/i18n/labels.rs:105
+msgctxt "key"
+msgid "Home"
+msgstr ""
+
+#: src/i18n/labels.rs:106
+msgctxt "key"
+msgid "End"
+msgstr ""
+
+#: src/i18n/labels.rs:107
+msgctxt "key"
+msgid "Ctrl"
+msgstr ""
+
+#: src/i18n/labels.rs:108
+msgctxt "key"
+msgid "Alt"
+msgstr ""
+
+#: src/i18n/labels.rs:109
+msgctxt "key"
+msgid "Shift"
+msgstr ""
+
+#: src/i18n/labels.rs:110
+msgctxt "key"
+msgid "Super"
+msgstr ""
+
+#: src/i18n/labels.rs:111
+msgctxt "key"
+msgid "Win"
+msgstr ""
+
+#: src/i18n/labels.rs:112
+msgctxt "key"
+msgid "Hyper"
+msgstr ""
+
 #: src/controls/panels/speakers.rs:293 src/i18n.rs:99 src/i18n.rs:113 src/i18n.rs:116 src/i18n.rs:116 src/preferences/frame.rs:181 src/preferences/frame.rs:485 src/preferences/frame.rs:547 src/shell/sidebar.rs:875 src/stats/page.rs:36
 msgid "Settings"
 msgstr ""

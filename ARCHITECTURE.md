@@ -21,6 +21,8 @@ Only `apps/featherplay` depends on Rune. Its `Cargo.toml` pins a Git revision an
 the runtime, rendering, text, accessibility and desktop features. Views are Rust functions
 that return Rune elements. The build script bundles the gettext catalogue, renders icons
 from `ui/logo/`, turns the mark's shapes into glyphs and embeds the Windows resources.
+`i18n::Language` selects the catalogue and sets Rune's locale and label callback on
+startup and on language changes. Rune supplies dictionary names in that locale.
 
 ### Startup and test modes
 

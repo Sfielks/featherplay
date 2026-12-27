@@ -2522,6 +2522,379 @@ msgstr "Os dispositivos precisam estar na mesma rede que este PC."
 msgid "Open firewall settings"
 msgstr "Abrir configurações do firewall"
 
+#: src/frosted.rs:578 src/frosted.rs:597 src/frosted.rs:691 src/i18n/labels.rs:51 src/messages/tests.rs:35 src/messages/tests.rs:79 src/messages/tests.rs:163 src/messages/tests.rs:233 src/messages/tests.rs:259 src/probe/switches.rs:386 src/queue/entries.rs:521 src/queue/entries.rs:527 src/state.rs:1857 src/state.rs:1878
+msgid "Saved"
+msgstr "Salvo"
+
+#: src/i18n.rs:128 src/i18n/labels.rs:11
+msgid "Select All"
+msgstr "Selecionar tudo"
+
+#: src/i18n/labels.rs:8
+msgid "Cut"
+msgstr "Cortar"
+
+#: src/i18n/labels.rs:10
+msgid "Paste"
+msgstr "Colar"
+
+#: src/i18n/labels.rs:13
+msgid "Redo"
+msgstr "Refazer"
+
+#: src/i18n/labels.rs:14
+msgid "Learn Spelling"
+msgstr "Adicionar ao dicionário"
+
+#: src/i18n/labels.rs:15
+msgid "No Guesses Found"
+msgstr "Nenhuma sugestão encontrada"
+
+#: src/i18n/labels.rs:16
+msgid "Spellcheck"
+msgstr "Verificação ortográfica"
+
+#: src/i18n/labels.rs:17
+msgid "Spellcheck Languages"
+msgstr "Idiomas da verificação ortográfica"
+
+#: src/i18n/labels.rs:18 src/i18n/labels.rs:18
+msgid "Edit"
+msgstr "Editar"
+
+#: src/i18n/labels.rs:20
+msgid "Minimize"
+msgstr "Minimizar"
+
+#: src/i18n/labels.rs:21
+msgid "Maximize"
+msgstr "Maximizar"
+
+#: src/i18n/labels.rs:25
+msgid "Bring All to Front"
+msgstr "Trazer tudo para a frente"
+
+#: src/i18n/labels.rs:26
+msgid "Start Dictation…"
+msgstr "Iniciar ditado…"
+
+#: src/i18n/labels.rs:27
+msgid "Emoji & Symbols"
+msgstr "Emojis e símbolos"
+
+#: src/i18n/labels.rs:28
+msgid "Spelling and Grammar"
+msgstr "Ortografia e gramática"
+
+#: src/i18n/labels.rs:29
+msgid "Check Spelling While Typing"
+msgstr "Verificar ortografia ao digitar"
+
+#: src/i18n/labels.rs:30
+msgid "Substitutions"
+msgstr "Substituições"
+
+#: src/i18n/labels.rs:31
+msgid "Smart Quotes"
+msgstr "Aspas inteligentes"
+
+#: src/i18n/labels.rs:32
+msgid "Smart Dashes"
+msgstr "Travessões inteligentes"
+
+#: src/i18n/labels.rs:33
+msgid "Text Replacement"
+msgstr "Substituição de texto"
+
+#: src/i18n/labels.rs:34
+msgid "About {}"
+msgstr "Sobre {}"
+
+#: src/i18n/labels.rs:35
+msgid "Services"
+msgstr "Serviços"
+
+#: src/i18n/labels.rs:36
+msgid "Hide {}"
+msgstr "Ocultar {}"
+
+#: src/i18n/labels.rs:37
+msgid "Hide Others"
+msgstr "Ocultar outros"
+
+#: src/i18n/labels.rs:38
+msgid "Show All"
+msgstr "Mostrar tudo"
+
+#: src/i18n/labels.rs:39
+msgid "Quit {}"
+msgstr "Sair de {}"
+
+#: src/i18n/labels.rs:40
+msgid "Open Link"
+msgstr "Abrir link"
+
+#: src/i18n/labels.rs:41
+msgid "Copy Link"
+msgstr "Copiar link"
+
+#: src/i18n/labels.rs:42
+msgid "Save Image As…"
+msgstr "Salvar imagem como…"
+
+#: src/i18n/labels.rs:43
+msgid "Copy Image"
+msgstr "Copiar imagem"
+
+#: src/i18n/labels.rs:44
+msgid "Copy Image Address"
+msgstr "Copiar endereço da imagem"
+
+#: src/i18n/labels.rs:46
+msgid "Close tab"
+msgstr "Fechar guia"
+
+#: src/i18n/labels.rs:47
+msgid "Working"
+msgstr "Em andamento"
+
+#: src/i18n/labels.rs:48
+msgid "Needs attention"
+msgstr "Requer atenção"
+
+#: src/i18n/labels.rs:49
+msgid "Unread"
+msgstr "Não lido"
+
+#: src/i18n/labels.rs:50
+msgid "Failed"
+msgstr "Falha"
+
+#: src/i18n/labels.rs:54
+msgid "Search {}"
+msgstr "Pesquisar em {}"
+
+#: src/i18n/labels.rs:57
+msgid "Zoom to fit"
+msgstr "Ajustar à janela"
+
+#: src/i18n/labels.rs:58
+msgid "Context menu"
+msgstr "Menu de contexto"
+
+#: src/i18n/labels.rs:61
+msgid "Previous match"
+msgstr "Resultado anterior"
+
+#: src/i18n/labels.rs:62
+msgid "Next match"
+msgstr "Próximo resultado"
+
+#: src/i18n/labels.rs:65
+msgid "Expand fold at line {}"
+msgstr "Expandir trecho na linha {}"
+
+#: src/i18n/labels.rs:66
+msgid "Collapse fold at line {}"
+msgstr "Recolher trecho na linha {}"
+
+#: src/i18n/labels.rs:67
+msgid "Text input"
+msgstr "Campo de texto"
+
+#: src/i18n/labels.rs:68
+msgid "Password input"
+msgstr "Campo de senha"
+
+#: src/i18n/labels.rs:69
+msgid "Resize {}"
+msgstr "Redimensionar {}"
+
+#: src/i18n/labels.rs:71
+msgid "Drag or use the Left and Right arrow keys. Press Enter to fit or reset."
+msgstr "Arraste ou use as setas para a esquerda e para a direita. Pressione Enter para ajustar ou redefinir."
+
+#: src/i18n/labels.rs:75
+msgid "{n} more nested line"
+msgid_plural "{n} more nested lines"
+msgstr[0] "Mais {n} linha aninhada"
+msgstr[1] "Mais {n} linhas aninhadas"
+
+#: src/i18n/labels.rs:78
+msgctxt "key"
+msgid "Space"
+msgstr "Espaço"
+
+#: src/i18n/labels.rs:79
+msgctxt "key"
+msgid "Play/Pause"
+msgstr "Reproduzir/pausar"
+
+#: src/i18n/labels.rs:80
+msgctxt "key"
+msgid "Play"
+msgstr "Reproduzir"
+
+#: src/i18n/labels.rs:81
+msgctxt "key"
+msgid "Pause"
+msgstr "Pausar"
+
+#: src/i18n/labels.rs:82
+msgctxt "key"
+msgid "Next Track"
+msgstr "Próxima faixa"
+
+#: src/i18n/labels.rs:83
+msgctxt "key"
+msgid "Previous Track"
+msgstr "Faixa anterior"
+
+#: src/i18n/labels.rs:84
+msgctxt "key"
+msgid "Stop"
+msgstr "Parar"
+
+#: src/i18n/labels.rs:85
+msgctxt "key"
+msgid "Fast Forward"
+msgstr "Avançar"
+
+#: src/i18n/labels.rs:86
+msgctxt "key"
+msgid "Rewind"
+msgstr "Retroceder"
+
+#: src/i18n/labels.rs:87
+msgctxt "key"
+msgid "Back"
+msgstr "Voltar"
+
+#: src/i18n/labels.rs:88
+msgctxt "key"
+msgid "Forward"
+msgstr "Avançar"
+
+#: src/i18n/labels.rs:89
+msgctxt "key"
+msgid "Mode Change"
+msgstr "Mudar modo"
+
+#: src/i18n/labels.rs:90
+msgctxt "key"
+msgid "Group Next"
+msgstr "Próximo grupo"
+
+#: src/i18n/labels.rs:91
+msgctxt "key"
+msgid "Menu"
+msgstr "Menu"
+
+#: src/i18n/labels.rs:92
+msgctxt "key"
+msgid "Print Screen"
+msgstr "Print Screen"
+
+#: src/i18n/labels.rs:93
+msgctxt "key"
+msgid "Page Up"
+msgstr "Page Up"
+
+#: src/i18n/labels.rs:94
+msgctxt "key"
+msgid "Page Down"
+msgstr "Page Down"
+
+#: src/i18n/labels.rs:95
+msgctxt "key"
+msgid "Caps Lock"
+msgstr "Caps Lock"
+
+#: src/i18n/labels.rs:96
+msgctxt "key"
+msgid "Num Lock"
+msgstr "Num Lock"
+
+#: src/i18n/labels.rs:97
+msgctxt "key"
+msgid "Scroll Lock"
+msgstr "Scroll Lock"
+
+#: src/i18n/labels.rs:98
+msgctxt "key"
+msgid "Return"
+msgstr "Enter"
+
+#: src/i18n/labels.rs:99
+msgctxt "key"
+msgid "Enter"
+msgstr "Enter"
+
+#: src/i18n/labels.rs:100
+msgctxt "key"
+msgid "Tab"
+msgstr "Tab"
+
+#: src/i18n/labels.rs:101
+msgctxt "key"
+msgid "Esc"
+msgstr "Esc"
+
+#: src/i18n/labels.rs:102
+msgctxt "key"
+msgid "Backspace"
+msgstr "Backspace"
+
+#: src/i18n/labels.rs:103
+msgctxt "key"
+msgid "Delete"
+msgstr "Delete"
+
+#: src/i18n/labels.rs:104
+msgctxt "key"
+msgid "Insert"
+msgstr "Insert"
+
+#: src/i18n/labels.rs:105
+msgctxt "key"
+msgid "Home"
+msgstr "Home"
+
+#: src/i18n/labels.rs:106
+msgctxt "key"
+msgid "End"
+msgstr "End"
+
+#: src/i18n/labels.rs:107
+msgctxt "key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+#: src/i18n/labels.rs:108
+msgctxt "key"
+msgid "Alt"
+msgstr "Alt"
+
+#: src/i18n/labels.rs:109
+msgctxt "key"
+msgid "Shift"
+msgstr "Shift"
+
+#: src/i18n/labels.rs:110
+msgctxt "key"
+msgid "Super"
+msgstr "Super"
+
+#: src/i18n/labels.rs:111
+msgctxt "key"
+msgid "Win"
+msgstr "Win"
+
+#: src/i18n/labels.rs:112
+msgctxt "key"
+msgid "Hyper"
+msgstr "Hyper"
+
 #: src/controls/panels/speakers.rs:293 src/i18n.rs:99 src/i18n.rs:113
 #: src/i18n.rs:116 src/preferences/frame.rs:181 src/preferences/frame.rs:485
 #: src/preferences/frame.rs:547 src/shell/sidebar.rs:875 src/stats/page.rs:36
