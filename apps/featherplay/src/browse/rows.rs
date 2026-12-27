@@ -372,10 +372,15 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
         Class::Wide => (164., 20.),
         Class::ExtraWide => (176., 20.),
     };
+    let (side, columns, span) = if s.fit_shelves() {
+        let (side, columns) = crate::ui::size::fit_covers(width, gap, side);
+        (side, columns, width)
+    } else {
+        let columns = ((width + gap) / (side + gap)).floor().max(1.);
+        (side, columns as usize, columns * (side + gap) - gap)
+    };
     let height = side + crate::ui::parts::list::card_text(false);
     let stride = side + gap;
-    let columns = ((width + gap) / stride).floor().max(1.);
-    let span = columns * stride - gap;
     let generation = s.browse.generation;
     let revision = s.browse.order.revision;
     let key = format!("shelf-{generation}-{group}");
@@ -432,11 +437,11 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
             tx.live_only();
         })
         .child(tiles);
-    if n as f32 > columns {
+    if n > columns {
         if s.browse.content.groups[group].more.is_none() {
             heading = heading.child(el().grow(1.));
         }
-        let step = columns * stride;
+        let step = columns as f32 * stride;
         for (dir, word, icon) in [
             (-1., /* tr */ "Scroll left", Icon::Back),
             (1., "Scroll right", Icon::Forward),

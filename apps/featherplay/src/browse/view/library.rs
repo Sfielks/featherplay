@@ -172,13 +172,18 @@ impl Measure {
     fn new(room: Room, class: Class, tab: Tab, size: Option<CardSize>, lead: bool) -> Self {
         let (window, tall) = room.window;
         let narrow = class == Class::Narrow;
-        let grid = if narrow {
+        let gut = if class == Class::Medium { 32. } else { 40. };
+        let fit = window < crate::ui::size::FIXED_SHELVES;
+        let reserved = window - room.rail - room.right - 2. * class.inset();
+        // Reserve Last added while albums load so a late reply never moves
+        // the grid. If it cannot fit beside Up next, use the whole page.
+        let beside = matches!(tab, Tab::All | Tab::Albums) && room.width - reserved - gut >= 160.;
+        let grid = if narrow || fit && !beside {
             room.width
         } else {
-            (window - room.rail - room.right - 2. * class.inset()).min(room.width)
+            reserved.min(room.width)
         };
         let grid = grid.floor().max(1.);
-        let gut = if class == Class::Medium { 32. } else { 40. };
         let aside = if narrow { 0. } else { room.width - grid - gut };
         let gap = if class < Class::Wide { 16. } else { 20. };
         let want = match size {
@@ -190,7 +195,8 @@ impl Measure {
             _ => 124.,
         };
         let cols = ((grid + gap) / (want + gap)).round().max(2.);
-        let card = ((grid - gap * (cols - 1.)) / cols).floor().max(1.);
+        let card = ((grid - gap * (cols - 1.)) / cols).max(1.);
+        let card = if fit { card } else { card.floor() };
         let list = size.is_none();
         Self {
             class,

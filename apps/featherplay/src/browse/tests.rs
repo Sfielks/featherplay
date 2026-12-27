@@ -2128,6 +2128,54 @@ fn play_on_an_artists_page_goes_on_after_the_top_songs() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn small_artist_and_library_shelves_reach_the_page_edge() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (page, width, open) in [
+        ("artist", 480., false),
+        ("search", 808., false),
+        ("library", 808., true),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        if page == "artist"
+            && let Rows::Cards(items) = &mut s.browse.content.groups[1].rows
+        {
+            items.resize(12, items[0].clone());
+        }
+        let mut rt = still(s, (width, 940.));
+        if open {
+            rt.update(|s, _| s.toggle_queue());
+        }
+        rt.frame(0.);
+        rt.frame(0.25);
+        let key = if page == "library" {
+            "library-shelf".to_owned()
+        } else {
+            format!("shelf-{}-1", rt.state.browse.generation)
+        };
+        let [left, _, room, _] = rt.presented("page-content").unwrap().0;
+        let [x, _, w, _] = rt.presented(&key).unwrap().0;
+        assert_eq!(x + w, left + room - rt.state.class().inset(), "{page}");
+        if page == "artist" {
+            rt.click(&format!("{key}-1"));
+            rt.frame(0.25);
+            rt.frame(0.25);
+            let before = rt.scroll_offset_f64(&key).unwrap().0;
+            assert!(before > 0.);
+            rt.set_viewport((540., 940.), 1.);
+            rt.frame(0.);
+            rt.frame(0.25);
+            let after = rt.scroll_offset_f64(&key).unwrap().0;
+            // Still three covers, each with a little more room.
+            assert!(
+                (after - before * 516. / 456.).abs() < 0.1,
+                "{before} to {after}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn history_artist_releases_keep_the_selected_kind() {
     use rune::tooling::HeadlessScopeGuard;
 

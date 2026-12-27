@@ -1163,9 +1163,12 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
     } else {
         2
     };
-    let cell = ((width + gap) / fit as f32 - gap)
-        .floor()
-        .min(if beside { 560. } else { width });
+    let cell = (width + gap) / fit as f32 - gap;
+    let cell = if s.fit_shelves() {
+        cell
+    } else {
+        cell.floor().min(if beside { 560. } else { width })
+    };
     let places = fit * rows;
     let grid = if len > places {
         paged(s, width, [cell, gap], [fit, rows], beside)

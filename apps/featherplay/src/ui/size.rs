@@ -18,6 +18,27 @@ pub(crate) const LEAST: (f32, f32) = (480., 600.);
 /// The widest column of songs and their counts in History and Stats.
 pub(crate) const SONG_COLUMN: f32 = 1280.;
 
+/// From here on shelves have fixed-size covers and reserve space for Up next.
+pub(crate) const FIXED_SHELVES: f32 = 1200.;
+
+impl crate::State {
+    pub(crate) fn fit_shelves(&self) -> bool {
+        self.song.width() < FIXED_SHELVES
+    }
+}
+
+/// Fit whole covers near their usual size. Add another before the spare
+/// space would make any cover more than 24 points larger.
+pub(crate) fn fit_covers(width: f32, gap: f32, side: f32) -> (f32, usize) {
+    let span = width + gap;
+    let stride = side + gap;
+    let columns = (span / stride)
+        .round()
+        .max((span / (stride + 24.)).ceil())
+        .max(1.);
+    (span / columns - gap, columns as usize)
+}
+
 /// How long a page takes to fade out under the bar.
 pub(crate) const FADE: f32 = 42.;
 

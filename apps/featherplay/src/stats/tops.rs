@@ -394,9 +394,12 @@ pub(super) fn tiles(s: &State, items: &[Top], artists: bool, width: f32) -> El {
     };
     let generation = s.stats.generation;
     let columns = ((width + 12.) / 144.).floor().clamp(2., 8.) as usize;
-    let size = ((width + 12.) / columns as f32 - 12.)
-        .clamp(40., 178.)
-        .floor();
+    let size = (width + 12.) / columns as f32 - 12.;
+    let size = if s.fit_shelves() {
+        size.max(40.)
+    } else {
+        size.clamp(40., 178.).floor()
+    };
     let mut group = col().gap(10.).child(section(t, heading));
     for (r, chunk) in items.chunks(columns).enumerate() {
         let mut line = row().gap(12.);

@@ -150,7 +150,12 @@ fn covers<'a>(
 ) -> Option<El> {
     let gap = if width < BESIDE { 16. } else { GAP };
     let columns = ((width + gap) / (LEAST + gap)).floor().max(2.);
-    let side = ((width + gap) / columns).floor() - gap;
+    let stride = (width + gap) / columns;
+    let side = if s.fit_shelves() {
+        stride
+    } else {
+        stride.floor()
+    } - gap;
     let items: Vec<_> = items.take(columns as usize * ROWS).collect();
     if items.is_empty() {
         return None;

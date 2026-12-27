@@ -57,6 +57,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Home and Library
 
+- Shelves fit whole covers across a small window, even with **Up next** open.
+  The arrows line up with the last cover.
 - In smaller windows, Search and Settings show their full hints and keyboard
   shortcuts whenever they fit.
 - Search opens in one panel with your own words first. Press `Enter` to search

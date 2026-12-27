@@ -239,6 +239,16 @@ impl Shape {
         Self::Cards
     }
 
+    fn target(self, feed: bool) -> f32 {
+        match self {
+            Self::Videos => 300.,
+            _ if feed => 168.,
+            Self::Playlists => 160.,
+            Self::Artists => 120.,
+            _ => 192.,
+        }
+    }
+
     fn layout(self, width: f32, feed: bool, sheet: bool) -> Layout {
         let gap = if self == Self::Songs { SONG_GAP } else { GAP };
         let fit = |cell: f32| ((width + gap) / (cell + gap)).floor() as usize;
@@ -253,21 +263,39 @@ impl Shape {
             (cell, columns)
         } else if feed {
             let cell = if self == Self::Videos {
-                (width * 0.8).floor().clamp(1., 300.)
+                width * 0.8
             } else {
-                ((width - 2. * GAP) / 2.).floor().clamp(1., 168.)
-            };
+                (width - 2. * GAP) / 2.
+            }
+            .floor()
+            .clamp(1., self.target(feed));
             (cell, fit(cell).max(1))
         } else {
-            let target = match self {
-                Self::Playlists => 160.,
-                Self::Artists => 120.,
-                Self::Videos => 300.,
-                _ => 192.,
-            };
+            let target = self.target(feed);
             let columns = fit(target).max(2);
             (divided(columns).min(target), columns)
         };
+        self.cells(cell, gap, per_page)
+    }
+
+    fn fitted(self, width: f32, feed: bool) -> Layout {
+        if self == Self::Songs {
+            let columns = if width < 480. {
+                1.
+            } else {
+                ((width + SONG_GAP) / (320. + SONG_GAP)).round().max(2.)
+            };
+            return self.cells(
+                (width + SONG_GAP) / columns - SONG_GAP,
+                SONG_GAP,
+                columns as usize,
+            );
+        }
+        let (cell, columns) = crate::ui::size::fit_covers(width, GAP, self.target(feed));
+        self.cells(cell, GAP, columns)
+    }
+
+    fn cells(self, cell: f32, gap: f32, per_page: usize) -> Layout {
         let art = if self == Self::Videos {
             (cell * 9. / 16.).round()
         } else {
@@ -305,15 +333,22 @@ fn shelf(s: &State, row: usize, width: f32, full: f32, sheet: bool) -> El {
         return col();
     };
     let feed = s.home.tab == Tab::Feed;
-    let mut layout = Shape::of(&shelf.items, feed).layout(full, feed, sheet);
+    let shape = Shape::of(&shelf.items, feed);
+    let fit = s.fit_shelves();
+    let mut layout = if fit {
+        shape.fitted(width, feed)
+    } else {
+        shape.layout(full, feed, sheet)
+    };
     // A short set of picks can use the columns already in view. Decide
     // before counting how many Up next covers, so it never shuffles the songs.
     let rows = if layout.shape == Shape::Songs {
-        let rows = shelf
-            .items
-            .len()
-            .div_ceil(layout.per_page)
-            .clamp(1, SONG_ROWS);
+        let columns = if fit && full != width {
+            shape.fitted(full, feed).per_page
+        } else {
+            layout.per_page
+        };
+        let rows = shelf.items.len().div_ceil(columns).clamp(1, SONG_ROWS);
         layout.height = rows as f32 * ROW_HEIGHT;
         rows
     } else {
@@ -321,9 +356,11 @@ fn shelf(s: &State, row: usize, width: f32, full: f32, sheet: bool) -> El {
     };
     // Change only how many whole columns are visible, keeping each song
     // on its row even for a short shelf.
-    layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
-        .floor()
-        .max(1.) as usize;
+    if !fit {
+        layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
+            .floor()
+            .max(1.) as usize;
+    }
     let rail = Rail {
         index: i,
         generation: s.home.generation,
@@ -337,7 +374,11 @@ fn shelf(s: &State, row: usize, width: f32, full: f32, sheet: bool) -> El {
             0.
         },
     };
-    let span = layout.per_page as f32 * rail.step - layout.gap;
+    let span = if fit {
+        width
+    } else {
+        layout.per_page as f32 * rail.step - layout.gap
+    };
     let block = rail.view(
         s,
         span,
@@ -620,6 +661,56 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
 #[cfg(test)]
 mod tests {
     use super::{HomeItem, Shape, captions};
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn small_shelves_fill_the_page_with_whole_covers() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        for page in ["still-home-returning", "still-explore"] {
+            let mut s = crate::probe::start(page, true).unwrap();
+            crate::probe::wait(&mut s, crate::home::perf_ready).unwrap();
+            if page == "still-explore" {
+                let shelf = &mut s.home.releases[0];
+                shelf.items = vec![shelf.items[0].clone(); 17];
+            } else {
+                crate::home::lengthen(&mut s);
+            }
+            let mut rt = crate::probe::reduced(s, (808., 1000.));
+            for width in [808., 480., 640., 852., 940., 980., 1100., 1199.] {
+                rt.set_viewport((width, 1000.), 1.);
+                for open in [false, true] {
+                    rt.update(|s, _| {
+                        if s.queue_visible() != open {
+                            s.toggle_queue()
+                        }
+                    });
+                    rt.step_headless(0.);
+                    rt.step_headless(0.25);
+                    let [x, _, w, _] = rt.presented("page-content").unwrap().0;
+                    let pad = rt.state.class().inset();
+                    let [left, _, side, _] = rt.presented("home-card-0-0").unwrap().0;
+                    let [arrow, _, button, _] = rt.presented("shelf-next-0").unwrap().0;
+                    let right = x + w - pad;
+                    assert_eq!(left, x + pad, "{page} {width} {open}");
+                    if page == "still-home-returning" && width == 808. && !open {
+                        for key in ["home-feature", "home-shortcut-2"] {
+                            let [x, _, w, _] = rt.presented(key).unwrap().0;
+                            assert!((x + w - right).abs() < 0.1, "{key}");
+                        }
+                    }
+                    assert!(
+                        (arrow + button - 4. - right).abs() < 0.1,
+                        "{page} {width} {open}: {arrow} + {button} vs {right}"
+                    );
+                    let count =
+                        ((right - left + super::GAP) / (side + super::GAP)).round() as usize;
+                    let last = format!("home-card-0-{}", count - 1);
+                    let [x, _, w, _] = rt.presented(&last).unwrap().0;
+                    assert!((x + w - right).abs() < 0.1, "{last} at {width}");
+                }
+            }
+        }
+    }
 
     #[cfg(feature = "probe")]
     #[test]

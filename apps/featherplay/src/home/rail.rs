@@ -515,7 +515,8 @@ mod tests {
         shelf.items = vec![playlist.clone(); 17];
         state.home.feed.shelves = vec![shelf; 6];
         state.home.feed.more = None;
-        crate::browse::tests::window(state, (980., 1080.))
+        // Four 168-point covers, three gaps, the rail and the page insets.
+        crate::browse::tests::window(state, (4. * 168. + 3. * 20. + 72. + 48., 1080.))
     }
 
     #[cfg(feature = "probe")]

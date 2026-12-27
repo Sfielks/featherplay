@@ -283,7 +283,8 @@ fn more_failed(s: &State, error: &ApiError, width: f32) -> El {
 
 fn moods(s: &State, width: f32) -> El {
     let columns = ((width / 175.) as usize).max(1);
-    let cell = ((width - 8. * (columns - 1) as f32) / columns as f32).floor();
+    let cell = (width - 8. * (columns - 1) as f32) / columns as f32;
+    let cell = if s.fit_shelves() { cell } else { cell.floor() };
     let mut grid = col().w(width).gap(8.);
     for (i, group) in s.home.moods.iter().enumerate() {
         let name = plain(&group.title);
