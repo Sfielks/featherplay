@@ -490,39 +490,24 @@ async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
     r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
     assert!(path.exists());
-    let marker = r.c.paths.config.join("signed-out");
-    assert_eq!(std::fs::read(&marker).unwrap(), b"clear");
     r.fake.refuse(&[]);
     r.retry_login().await;
-    assert_eq!(std::fs::read(&marker).unwrap(), b"clear");
     r.c.account = Default::default();
     r.c.account.outside = r.fake;
     assert_eq!(r.next_login(), None);
-    r.begin_login("SAPISID=B");
-    assert!(
-        r.events
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, UiEvent::AccountNotice(AccountEvent::SignInFailed(_))))
-    );
-    assert!(r.c.api.is_none());
+    // While the list can't go, the new session stays off the disk.
+    r.sign_in("SAPISID=B").await;
+    assert!(!r.c.session_file.persistent());
     assert_eq!(r.fake.has(YT), None);
     drop(held);
+    // A sign-in that is refused removes nothing: the lists can be an older
+    // version's by now, which doesn't know that this one was signed out.
+    r.begin_login("panic");
+    r.login_checked().await;
+    assert!(path.exists());
     r.sign_in("SAPISID=B").await;
     assert_eq!(r.next_login().as_deref(), Some("SAPISID=B"));
     assert!(!path.exists());
-    // Once everything is gone nothing is owed, so lists that an older version
-    // makes before the next sign-in here stay. A retry for the login keeps that.
-    r.fake.refuse(&[(Call::Delete, YT)]);
-    r.sign_out().await;
-    assert_eq!(std::fs::read(&marker).unwrap(), b"");
-    r.fake.refuse(&[]);
-    r.retry_login().await;
-    assert_eq!(std::fs::read(&marker).unwrap(), b"");
-    r.seed_library();
-    r.begin_login("SAPISID=C");
-    assert!(path.exists());
 }
 
 #[tokio::test]

@@ -29,16 +29,16 @@ fn marker(paths: &Paths) -> std::path::PathBuf {
     paths.config.join("signed-out")
 }
 
-// An empty marker protects an unconfirmed save. Only explicit sign-out owes a clear.
+// Written by an explicit sign-out: the next sign-in that is kept clears the library
+// again, in case a file was in use. An empty marker only protects an unconfirmed save.
 const CLEAR: &[u8] = b"clear";
 
-fn clear_requested(paths: &Paths) -> io::Result<bool> {
-    let path = marker(paths);
+fn clear_requested(path: &std::path::Path) -> io::Result<bool> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Ok(meta) if !meta.is_file() || meta.len() != CLEAR.len() as u64 => Ok(false),
         Err(e) => Err(e),
-        Ok(_) => Ok(featherplay_store::read_cache(&path, CLEAR.len())? == CLEAR),
+        Ok(_) => Ok(featherplay_store::read_cache(path, CLEAR.len())? == CLEAR),
     }
 }
 
@@ -84,29 +84,8 @@ impl Controller {
         (self.ui.events)(UiEvent::Account { signed_in: false });
     }
 
-    fn finish_sign_out(&mut self) -> io::Result<()> {
-        let asked = clear_requested(&self.paths)?;
-        if self.account.clear_library || asked {
-            LibraryCache::new(&self.paths).clear()?;
-            self.account.clear_library = false;
-        }
-        if asked {
-            // Lists made from now on are nobody's leftovers, also those of an
-            // older version, which doesn't know this file.
-            featherplay_store::write_atomic(&marker(&self.paths), b"")?;
-        }
-        Ok(())
-    }
-
     pub(super) fn sign_in(&mut self, cookies: Cookies) {
         if self.account.signing_in.is_some() {
-            return;
-        }
-        if let Err(e) = self.finish_sign_out() {
-            log!("finishing sign-out failed: {}", e.kind());
-            (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SignInFailed(
-                tr!("Another program is using your files").into(),
-            )));
             return;
         }
         self.account.signing_in = Some(Vec::new());
@@ -238,8 +217,6 @@ impl Controller {
     pub(super) fn sign_out(&mut self) {
         log!("signing out");
         self.account.signing_in = None;
-        // Owed until it is done, so the file below says so first.
-        self.account.clear_library = true;
         self.delete_login(None);
         if let Err(e) = self.episode_file.invalidate() {
             log!(
@@ -258,7 +235,7 @@ impl Controller {
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
         self.clear_ratings();
-        if let Err(e) = self.finish_sign_out() {
+        if let Err(e) = LibraryCache::new(&self.paths).clear() {
             log!("removing the library cache failed: {}", e.kind());
         }
         self.forget_saved_streams();
@@ -275,12 +252,7 @@ impl Controller {
                 Some(id) if id != current.id => return,
                 Some(_) => {}
             }
-            let owed = if self.account.clear_library {
-                CLEAR
-            } else {
-                b""
-            };
-            let marked = featherplay_store::write_atomic(&marker(&self.paths), owed).is_ok();
+            let marked = featherplay_store::write_atomic(&marker(&self.paths), CLEAR).is_ok();
             (current.id, marked)
         };
         if !marked {
@@ -383,6 +355,9 @@ fn prepare_login(
     marker: &std::path::Path,
 ) -> io::Result<()> {
     catalog.replace_session(Some(cache.clone()));
+    if clear_requested(marker)? {
+        cache.clear()?;
+    }
     featherplay_store::write_atomic(marker, b"")?;
     cache.forget_fetched()
 }

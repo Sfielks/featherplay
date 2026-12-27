@@ -961,9 +961,9 @@ fixed, and `identity::desktop_entry` gives its name to MPRIS and notifications. 
 carry `APP_ID` through `rune::set_app_id` in `apps/featherplay/src/launch.rs`.
 
 Edits to local lists run through `LibraryCache::update` on the ordered writer.
-A missing or damaged file starts empty. If a read fails for another reason, it is
-tried again for a moment. Then that edit leaves the file alone and the next edit reads
-it again. A pin that failed that way goes to the disk with the next one.
+A missing or damaged file starts empty. If a read fails for another reason,
+that edit leaves the file alone and the next edit reads it again. A pin that failed
+that way goes to the disk with the next one.
 
 Quick search keeps the guest's five picks in `{cache}/guest/`, separate from each
 identity's `picked.json`. Older versions shared `{cache}/quick-search.json` across logins
@@ -1006,10 +1006,10 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-out writes `{config}/signed-out` before changing the login. The file says `clear`
-only while library files that were still in use have to go. The next sign-in removes
-them, even after a restart, and empties the file. Sign-in itself writes an empty marker,
-so a failed save never asks for a clear.
+Sign-out clears the library and writes `clear` to `{config}/signed-out` before changing
+the login. The next sign-in that passes its check clears the library again, in case a
+file was in use. If that fails, the session stays off the disk. Sign-in itself writes an
+empty marker, so a failed save never asks for a clear.
 Startup and reconnect skip the login unless the file is known to be absent. A new
 sign-in needs that file before writing to the store. Only a successful write and an
 exact read-back let it remove the file. A renewal leaves the file alone. While a new

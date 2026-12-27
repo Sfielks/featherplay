@@ -178,8 +178,8 @@ removes it for all of them. If another profile saves a different account, this
 profile can show its previous lists until the first refresh.
 
 A small file in the settings folder keeps this copy signed out until you save a
-new sign-in here. If a library file was in use at sign-out, featherplay finishes
-removing it before you can sign in again. If the marker can't be written, featherplay warns you that you
+new sign-in here. If a library file was in use at sign-out, the next sign-in
+removes it. If the marker can't be written, featherplay warns you that you
 may be signed in again on restart. If the password store can't remove the sign-in, you can **Try again**
 until a new sign-in may have replaced it.
 
