@@ -366,7 +366,7 @@ impl SessionSaves {
         }
     }
 
-    /// A rename changes the whole session even when the tracks stay the same.
+    /// A source change needs a whole save even when the tracks stay the same.
     pub fn set_playing_from(&mut self, from: Option<PlayedFrom>) {
         if self.playing_from != from {
             self.playing_from = from;

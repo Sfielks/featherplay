@@ -630,9 +630,9 @@ impl Controller {
                 let source = std::sync::Arc::new(crate::catalog::Source::Live(api));
                 self.action(Action::RateFrom(id, status, source));
             }
-            Action::PlaylistRenamed(id, title, source) => {
+            Action::PlaylistChanged(id, title, source) => {
                 if self.ui.catalog.accepts_write(&source)
-                    && self.playing_from.rename_playlist(&id, &title)
+                    && self.playing_from.playlist_changed(&id, title.as_deref())
                 {
                     self.persist();
                     self.push_state();
@@ -1740,12 +1740,16 @@ mod tests {
         )));
         c.ui.catalog.set((*source).clone());
         let rename = |id: &str| {
-            Action::PlaylistRenamed(PlaylistId(id.into()), from.label.clone(), source.clone())
+            Action::PlaylistChanged(
+                PlaylistId(id.into()),
+                Some(from.label.clone()),
+                source.clone(),
+            )
         };
         c.action(rename("PL2"));
         assert_eq!(c.playing_from.label, "Late drive");
         let mut radio = PlayingFrom::named("Late drive radio");
-        assert!(!radio.rename_playlist(&PlaylistId("PL1".into()), "Night ride"));
+        assert!(!radio.playlist_changed(&PlaylistId("PL1".into()), Some("Night ride")));
         assert_eq!(radio.label, "Late drive radio");
         c.action(rename("VLPL1"));
         assert_eq!(c.queue_info().playing_from, from);
@@ -1756,7 +1760,7 @@ mod tests {
         c.session_file.set_owner(None);
         c.clear_ratings();
         c.persist_now();
-        assert_eq!(saved(), Some(from));
+        assert_eq!(saved(), Some(from.clone()));
         c.queue_action(QueueAction::PlayFrom {
             tracks: vec![track("c")],
             start: 0,
@@ -1765,5 +1769,30 @@ mod tests {
         });
         c.persist_now();
         assert_eq!(saved(), None);
+
+        // A deletion changes the source alone. Check the file before any quit-time save.
+        c.queue_action(QueueAction::PlayFrom {
+            tracks: vec![track("a"), track("b")],
+            start: 0,
+            radio: false,
+            from: from.clone(),
+        });
+        c.persist_now();
+        let queue = c.player.session().queue;
+        let delete =
+            |id: &str| Action::PlaylistChanged(PlaylistId(id.into()), None, source.clone());
+        c.action(delete("PL2"));
+        assert_eq!(c.queue_info().playing_from, from);
+        c.action(delete("VLPL1"));
+        assert_eq!(c.queue_info().playing_from, PlayingFrom::default());
+        assert!(crate::task::writes_done(Duration::from_secs(30)).await);
+        assert_eq!(saved(), None);
+        assert_eq!(
+            featherplay_store::load_session(&paths)
+                .unwrap()
+                .session
+                .queue,
+            queue
+        );
     }
 }

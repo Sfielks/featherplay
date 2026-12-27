@@ -121,15 +121,18 @@ pub struct PlayingFrom {
 }
 
 impl PlayingFrom {
-    /// A radio has a name of its own and no playlist page.
-    pub fn rename_playlist(&mut self, id: &PlaylistId, title: &str) -> bool {
+    /// A deleted playlist loses both its name and its link. A radio has no playlist page.
+    pub fn playlist_changed(&mut self, id: &PlaylistId, title: Option<&str>) -> bool {
         use featherplay_ytm::convert::bare_playlist_id;
 
         if let Some(Place::Playlist(page)) = &self.page
             && bare_playlist_id(&page.0) == bare_playlist_id(&id.0)
-            && self.label != title
+            && title != Some(self.label.as_str())
         {
-            title.clone_into(&mut self.label);
+            match title {
+                Some(title) => title.clone_into(&mut self.label),
+                None => *self = Self::default(),
+            }
             return true;
         }
         false

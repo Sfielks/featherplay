@@ -234,7 +234,7 @@ impl Queue {
         self.making.changed(before, next);
     }
 
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 

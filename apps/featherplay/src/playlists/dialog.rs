@@ -745,11 +745,6 @@ fn rename(
                 if let Some(owner) = owner {
                     crate::imports::renamed(s, &id, &title, &owner);
                 }
-                s.send(Action::PlaylistRenamed(
-                    id.clone(),
-                    title.clone(),
-                    origin.clone(),
-                ));
                 let message = Message::of(&title, tr!("Playlist renamed")).done();
                 let message = message.playlist(s, &id, None);
                 s.tell(if undoable {
@@ -774,6 +769,18 @@ fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
         None => s.browse.saves.edit(&id.0, None),
     }
     crate::home::playlist_changed(s, id, title);
+    if let Some(player) = &mut s.player
+        && s.browse
+            .saves
+            .clear_deleted_source(&mut player.queue.playing_from)
+    {
+        s.queue.changed();
+    }
+    s.send(Action::PlaylistChanged(
+        id.clone(),
+        title.map(str::to_owned),
+        s.source(),
+    ));
     let now = std::time::Instant::now();
     if let Some(Ok(page)) = s.playlists.dialog.as_mut().and_then(|d| d.library.as_mut()) {
         let before = page.rows.len();

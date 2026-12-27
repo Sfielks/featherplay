@@ -110,6 +110,15 @@ impl Saves {
         matches!(self.edits.get(bare_playlist_id(id)), Some(None))
     }
 
+    /// Also cover player snapshots already on their way when deletion was confirmed.
+    pub(crate) fn clear_deleted_source(&self, from: &mut PlayingFrom) -> bool {
+        if matches!(&from.page, Some(Place::Playlist(id)) if self.gone(&id.0)) {
+            *from = PlayingFrom::default();
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
         self.changes.retain(|save| {
             !(save.is(&id.0) && matches!(&save.item, HomeItem::Playlist(p) if p.owned))
@@ -346,7 +355,7 @@ impl Browse {
         self.saves.renamed(id, title);
         // Later pages must still match the source of the playing queue.
         if let Some(playing) = &mut self.playing {
-            playing.from.rename_playlist(id, title);
+            playing.from.playlist_changed(id, Some(title));
         }
         self.playlists_changed();
     }

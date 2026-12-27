@@ -65,6 +65,50 @@ fn playlist_change_retires_the_pressed_destination_in_the_open_picker() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn deleting_the_playing_playlist_keeps_the_queue_without_its_source() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let mut rt = browse::tests::still(s, (1280., 800.));
+    let list = browse::playlist(&rt.state).unwrap().summary.clone();
+    rt.click("browse-play-0");
+    probe_wait(&mut rt, |s| {
+        s.player.as_ref().is_some_and(|p| {
+            p.playing && p.queue.playing_from.label == list.title && !p.upcoming.is_empty()
+        })
+    });
+    let before = rt.state.player.clone().unwrap();
+    assert!(before.queue.playing_from.page.is_some());
+    for answer in ["playlist-keep", "playlist-delete-confirm"] {
+        rt.click("playlist-tools");
+        rt.click("playlist-delete");
+        assert_eq!(
+            rt.state.player.as_ref().unwrap().queue.playing_from,
+            before.queue.playing_from
+        );
+        rt.click(answer);
+    }
+    probe_wait(&mut rt, |s| s.browse.saves.gone(&list.id.0));
+    let player = rt.state.player.as_ref().unwrap();
+    assert!(player.playing);
+    assert_eq!(player.queue.current, before.queue.current);
+    assert_eq!(player.upcoming, before.upcoming);
+    assert_eq!(player.queue.playing_from, Default::default());
+    rt.state.event(UiEvent::Player(before.clone()));
+    assert_eq!(
+        rt.state.player.as_ref().unwrap().queue.playing_from,
+        Default::default()
+    );
+    assert!(rt.state.send(Action::Next));
+    probe_wait(&mut rt, |s| {
+        s.player.as_ref().unwrap().queue.current != before.queue.current
+    });
+    let player = rt.state.player.as_ref().unwrap();
+    assert_eq!(player.current.as_ref().unwrap().id, before.upcoming[0].id);
+    assert_eq!(player.queue.playing_from, Default::default());
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn renaming_keeps_the_rows_and_the_new_name_through_a_late_read() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let s = crate::probe::start("playlist", true).unwrap();

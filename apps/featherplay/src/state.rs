@@ -868,7 +868,7 @@ impl State {
         if !self.ready() || !account::permit(self, &action) || !rooms::permit(self, &action) {
             return false;
         }
-        let action = match action {
+        let mut action = match action {
             Action::Playlist(command) => Action::PlaylistFrom(command, self.source()),
             Action::Rate(id, rating) => {
                 let source = self.source();
@@ -881,9 +881,11 @@ impl State {
             }
             other => other,
         };
-        match &action {
+        match &mut action {
             Action::QueueFrom(QueueAction::PlayFrom { from, .. }, ..)
             | Action::Queue(QueueAction::PlayFrom { from, .. }) => {
+                // A sidebar play request can finish after the playlist was deleted.
+                self.browse.saves.clear_deleted_source(from);
                 home::queue_started(&mut self.home, from.page.clone());
                 self.transport.catalog.replace_queue();
             }
@@ -1167,7 +1169,12 @@ impl State {
         self.deliver(event);
     }
 
-    fn deliver(&mut self, event: UiEvent) {
+    fn deliver(&mut self, mut event: UiEvent) {
+        if let UiEvent::Player(player) = &mut event {
+            self.browse
+                .saves
+                .clear_deleted_source(&mut player.queue.playing_from);
+        }
         queue::event(self, &event);
         rooms::event(self, &event);
         crate::undo::invalidate(self);
