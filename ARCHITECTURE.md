@@ -394,8 +394,8 @@ Under `apps/featherplay/src/`, start with these modules.
   how much of the page comes through, and holds the test that small text can be read on it.
   `frosted/soft.rs` brings what comes over the page for a moment and takes it away, solid or
   glass. A menu or list is in place from the start. Its background grows from the button
-  or row that opened it. In a scrolling menu, Enter can take the opening selection at
-  once. After focus moves, Enter or Space first reveals a row that was outside the
+  or row that opened it. In a scrolling menu, Enter can take the opening selection
+  from its first frame. After focus moves, Enter or Space first reveals a row that was outside the
   visible area on the last frame. A screen reader can still activate a row by name.
   `ui/parts/pop.rs` resizes the same surface when a list replaces a menu. A dialog rises
   and fades in. On the way out a picture stays until the blur has faded. One live value
@@ -961,8 +961,9 @@ fixed, and `identity::desktop_entry` gives its name to MPRIS and notifications. 
 carry `APP_ID` through `rune::set_app_id` in `apps/featherplay/src/launch.rs`.
 
 Edits to local lists run through `LibraryCache::update` on the ordered writer.
-A missing or damaged file starts empty. If a read fails for another reason,
-that edit leaves the file alone and the next edit reads it again.
+A missing or damaged file starts empty. If a read fails for another reason, it is
+tried again for a moment. Then that edit leaves the file alone and the next edit reads
+it again. A pin that failed that way goes to the disk with the next one.
 
 Quick search keeps the guest's five picks in `{cache}/guest/`, separate from each
 identity's `picked.json`. Older versions shared `{cache}/quick-search.json` across logins
@@ -1005,9 +1006,10 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-out writes `clear` to `{config}/signed-out` before changing the login. The next
-sign-in finishes removing any library files that were still in use, even after a
-restart. Sign-in itself writes an empty marker, so a failed save never asks for a clear.
+Sign-out writes `{config}/signed-out` before changing the login. The file says `clear`
+only while library files that were still in use have to go. The next sign-in removes
+them, even after a restart, and empties the file. Sign-in itself writes an empty marker,
+so a failed save never asks for a clear.
 Startup and reconnect skip the login unless the file is known to be absent. A new
 sign-in needs that file before writing to the store. Only a successful write and an
 exact read-back let it remove the file. A renewal leaves the file alone. While a new
