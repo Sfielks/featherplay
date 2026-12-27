@@ -692,7 +692,7 @@ fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
         assert_eq!(focus.split('-').next(), key.split('-').next());
         rt.update(|_, tx| tx.focus("settings", false));
         let opacity = shown(&mut rt);
-        assert_eq!(rt.presented_focus_key().as_deref(), Some("settings"));
+        assert_eq!(rt.presented_focus_key(), Some("settings"));
         assert!(!rt.state.holds(key));
         if page == "still-playlist" {
             let track = &crate::browse::playlist(&rt.state).unwrap().tracks[0];
