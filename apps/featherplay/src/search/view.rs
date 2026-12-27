@@ -430,10 +430,10 @@ pub(crate) fn search_box(
         rim = rim.group_border(hover);
         icon = icon.group_color(t.dim);
     }
-    // In a zoomed narrow window the search can be an icon until focused.
-    // Once typing starts, leave all of its width to the edit and Clear.
+    // Keep the hint in place on focus. In a narrow field only the typed
+    // text and Clear need the icon's space.
     let small = width < 100.;
-    let show_icon = !small || !edit.focused && edit.text.is_empty();
+    let show_icon = !small || edit.text.is_empty();
     let mut bar = row()
         .key(keys.bar)
         .size(width, 36.)
@@ -1433,13 +1433,25 @@ fn both_searches_fit_their_hints_without_moving_the_editor() {
                 "{page} at {width}"
             );
         }
-        let at = rt.presented(input).unwrap().0[0];
-        rt.click(input);
-        rt.frame(0.);
-        assert_eq!(rt.presented(input).unwrap().0[0], at);
+        let focus = |rt: &mut rune::Runtime<State>| {
+            let at = rt.presented(input).unwrap().0[0];
+            rt.click(input);
+            rt.frame(0.);
+            assert_eq!(rt.presented_focus_key(), Some(input));
+            assert_eq!(rt.presented(input).unwrap().0[0], at);
+            at
+        };
+        let at = focus(&mut rt);
         crate::probe::press(&mut rt, Key::Text("x".into()));
         assert_eq!(rt.presented(input).unwrap().0[0], at);
         assert_eq!(rt.presented_focus_key(), Some(input));
+
+        // At 150% zoom the Windows music search just fits “Search”, then only its icon.
+        for width in [690., 480.] {
+            let mut s = crate::probe::start(page, true).unwrap();
+            s.settings.zoom = 150;
+            focus(&mut crate::browse::tests::still(s, (width, 720.)));
+        }
     }
 }
 
