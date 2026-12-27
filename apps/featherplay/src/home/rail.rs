@@ -156,7 +156,7 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
     let interrupted = s.wheel.interrupted(tx);
     let pulls = !away && s.wheel.anchored();
     let mut next_land = f64::INFINITY;
-    for pos in s.home.offsets.get_mut().values_mut() {
+    for pos in s.home.offsets().borrow_mut().values_mut() {
         if interrupted && matches!(pos.glide, Some(Travel::Wheel(_))) {
             pos.glide = None;
             pos.goal = pos.at;
@@ -206,7 +206,8 @@ fn active_rail(s: &mut State) -> Option<Rail> {
     if rail.generation != s.home.generation || s.page != s.home.tab.page() {
         return None;
     }
-    let position = s.home.offsets.get_mut().get(&rail.index)?;
+    let offsets = s.home.offsets().borrow();
+    let position = offsets.get(&rail.index)?;
     matches!(position.glide, Some(Travel::Wheel(_))).then_some(rail)
 }
 
@@ -239,7 +240,7 @@ impl Rail {
         if wheel {
             s.home.rail_rest = Some(now + duration + 0.060);
         }
-        let offsets = s.home.offsets.get_mut();
+        let mut offsets = s.home.offsets().borrow_mut();
         let previous = offsets.get(&self.index).map_or(0., |p| p.goal);
         let goal = self.goal(previous, &action);
         if goal == previous {
@@ -294,10 +295,8 @@ impl Rail {
         if self.generation != s.home.generation || s.page != s.home.tab.page() {
             return (false, false);
         }
-        let pos = s
-            .home
-            .offsets
-            .get_mut()
+        let mut offsets = s.home.offsets().borrow_mut();
+        let pos = offsets
             .entry(self.index)
             .or_insert_with(|| Position::new(self.step));
         let next = self.goal(pos.at, &Move::Wheel(-dx));
@@ -419,7 +418,7 @@ impl Rail {
         let mut goal = 0.;
         let mut moving = false;
         let mut turn = None;
-        if let Some(pos) = s.home.offsets.borrow_mut().get_mut(&self.index) {
+        if let Some(pos) = s.home.offsets().borrow_mut().get_mut(&self.index) {
             if pos.step != self.step || pos.goal > last || pos.at > last {
                 pos.step = self.step;
                 pos.goal = pos.goal.min(last).round();
@@ -704,20 +703,20 @@ mod tests {
                 rt.wheel_event(WheelEvent::new(-8., 0.).at(x, y).precise(true));
                 rt.frame(1. / 60.);
             }
-            let at = rt.state.home.offsets.borrow()[&0].at;
+            let at = rt.state.home.offsets().borrow()[&0].at;
             assert!(
                 (at * 188. - 240.).abs() < 0.01,
                 "reduced {reduced}, at {at}"
             );
             rt.frame(0.13);
             if reduced {
-                let offsets = rt.state.home.offsets.borrow();
+                let offsets = rt.state.home.offsets().borrow();
                 assert_eq!(offsets[&0].at, 2.);
                 assert!(!offsets[&0].moving());
             }
             rt.frame(0.5);
             rt.frame(0.5);
-            let at = rt.state.home.offsets.borrow()[&0].at;
+            let at = rt.state.home.offsets().borrow()[&0].at;
             assert_eq!(at, 2., "reduced {reduced}, landed at {at} after 240pt");
 
             // Pull back to the start in small steps and keep going past it.
@@ -727,7 +726,7 @@ mod tests {
             }
             rt.frame(0.5);
             rt.frame(0.5);
-            assert_eq!(rt.state.home.offsets.borrow()[&0].at, 0.);
+            assert_eq!(rt.state.home.offsets().borrow()[&0].at, 0.);
         }
     }
 
@@ -762,12 +761,12 @@ mod tests {
         for _ in 0..33 {
             rt.frame(1. / 240.);
         }
-        let before = rt.state.home.offsets.borrow()[&0].at;
+        let before = rt.state.home.offsets().borrow()[&0].at;
         click(&mut rt, "shelf-prev-0");
         for _ in 0..11 {
             rt.frame(1. / 240.);
         }
-        let after = rt.state.home.offsets.borrow()[&0].at;
+        let after = rt.state.home.offsets().borrow()[&0].at;
         let gap = right - edge(&rt, "home-card-0-5");
         assert!(
             gap <= 20. || rt.presented("home-card-0-6").is_some(),
@@ -794,7 +793,7 @@ mod tests {
         rt.set_viewport((1568., 1080.), 1.);
         rt.frame(0.);
         rt.frame(0.5);
-        assert_eq!(rt.state.home.offsets.borrow()[&0].at, 4.);
+        assert_eq!(rt.state.home.offsets().borrow()[&0].at, 4.);
         assert!(rt.presented("home-card-0-4").is_some());
     }
 
@@ -880,7 +879,7 @@ mod tests {
         for _ in 0..80 {
             rt.frame(FRAME);
         }
-        let pos = rt.state.home.offsets.borrow().get(&0).unwrap().at;
+        let pos = rt.state.home.offsets().borrow().get(&0).unwrap().at;
         assert!(
             (pos - pos.round()).abs() < 0.001,
             "shelf did not settle on a whole column: {pos}"

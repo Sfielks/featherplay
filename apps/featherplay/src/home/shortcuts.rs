@@ -1213,11 +1213,16 @@ fn paged(
     };
     if let Some((_, before)) = sc.rail.replace(Some((rail, places)))
         && before != places
-        && let Some(position) = s.home.offsets.borrow_mut().get_mut(&RAIL)
+        && let Some(position) = s.home.feed_offsets.borrow_mut().get_mut(&RAIL)
     {
         position.regroup(before, places);
     }
-    let now = s.home.offsets.borrow().get(&RAIL).map_or(0, Position::page);
+    let now = s
+        .home
+        .feed_offsets
+        .borrow()
+        .get(&RAIL)
+        .map_or(0, Position::page);
     let dots = dots(s, rail.columns, now.min(rail.columns - 1));
     let head = head(s, under, Some(dots));
     let high = rows as f32 * (size + between) - between;

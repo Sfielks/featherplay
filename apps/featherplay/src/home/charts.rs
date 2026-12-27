@@ -14,6 +14,7 @@ const ANCHOR: &str = "chart-country";
 #[derive(Default)]
 pub(super) struct ChartTab {
     pub data: Option<Charts>,
+    pub offsets: super::Offsets,
     pub task: Option<(u64, JoinHandle<()>)>,
     pub open: bool,
     // Remember the requested code on failure so Try again retries that country.
@@ -39,6 +40,7 @@ impl ChartTab {
         }
         self.requested.clone_from(&charts.country);
         self.data = Some(charts);
+        self.offsets.get_mut().clear();
         self.open = false;
     }
 }

@@ -87,6 +87,8 @@ impl From<Vec<HistoryDay>> for History {
     }
 }
 
+type Offsets = std::cell::RefCell<HashMap<usize, rail::Position>>;
+
 #[derive(Default)]
 pub(crate) struct Home {
     pub(crate) tab: Tab,
@@ -102,6 +104,7 @@ pub(crate) struct Home {
     /// The page came where that stood.
     back: bool,
     feed: HomeFeed,
+    feed_offsets: Offsets,
     /// Only the first batch can put a shelf ahead of the others. Keep the
     /// service's order in the feed itself for the featured pick.
     mixes: usize,
@@ -113,9 +116,9 @@ pub(crate) struct Home {
     fetched: Option<Instant>,
     releases: Vec<HomeShelf>,
     releases_fetched: Option<Instant>,
-    /// Where the shelves stood while another tab uses the same row numbers.
-    release_offsets: HashMap<usize, rail::Position>,
+    release_offsets: Offsets,
     mood: Option<Vec<HomeShelf>>,
+    mood_offsets: Offsets,
     // A reply with no rows is still an answer when the page is refreshed.
     moods_read: bool,
     history_read: bool,
@@ -125,7 +128,6 @@ pub(crate) struct Home {
     // Queue length, independent of playback ticks and cover arrivals.
     remaining: std::cell::Cell<Option<(u64, Option<u64>)>>,
     primary_width: crate::ui::motion::Long,
-    offsets: std::cell::RefCell<HashMap<usize, rail::Position>>,
     rail_rest: Option<f64>,
     wheel_rail: Option<rail::Rail>,
     shortcuts: shortcuts::Shortcuts,
@@ -141,6 +143,17 @@ impl Home {
             Tab::Mood(_) => self.mood.as_deref().unwrap_or_default(),
             Tab::Charts => self.charts.shelves(),
             Tab::Moods | Tab::History => &[],
+        }
+    }
+
+    // Shelf numbers start at zero on each tab. A reply can replace the
+    // shelves of one tab while another is on screen.
+    fn offsets(&self) -> &Offsets {
+        match self.tab {
+            Tab::Feed => &self.feed_offsets,
+            Tab::Releases => &self.release_offsets,
+            Tab::Charts => &self.charts.offsets,
+            Tab::Mood(_) | Tab::Moods | Tab::History => &self.mood_offsets,
         }
     }
 
@@ -189,7 +202,7 @@ impl Home {
         self.repeats = false;
         self.cached_at = None;
         // Its shortcuts are the same, and stay on their page.
-        let offsets = self.offsets.get_mut();
+        let offsets = self.feed_offsets.get_mut();
         offsets.retain(|shelf, _| *shelf == shortcuts::RAIL);
     }
 
@@ -250,16 +263,14 @@ impl Home {
                 clean_explore(&mut shelves);
                 if self.tab == Tab::Releases {
                     self.releases = shelves;
+                    self.release_offsets.get_mut().clear();
                     self.releases_fetched = Some(Instant::now());
                 } else {
                     self.mood = Some(shelves);
+                    self.mood_offsets.get_mut().clear();
                 }
-                self.offsets.get_mut().clear();
             }
-            Reply::Charts(charts) => {
-                self.charts.accept(charts);
-                self.offsets.get_mut().clear();
-            }
+            Reply::Charts(charts) => self.charts.accept(charts),
             Reply::Moods(mut sections) => {
                 sections.retain(|section| !section.moods.is_empty());
                 self.moods = sections;
@@ -427,15 +438,8 @@ fn select(s: &mut State, tab: Tab) {
     let home = &mut s.home;
     if tab != home.tab {
         home.invalidate();
-        let offsets = home.offsets.get_mut();
-        if home.tab == Tab::Releases {
-            home.release_offsets = std::mem::take(offsets);
-        } else if tab == Tab::Releases {
-            *offsets = std::mem::take(&mut home.release_offsets);
-        } else {
-            offsets.clear();
-        }
         home.mood = None;
+        home.mood_offsets.get_mut().clear();
         home.tab = tab;
     }
     match home.tab {
@@ -900,10 +904,30 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn back_keeps_the_release_shelf_when_home_refreshes() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let mut fresh = s.home.feed.clone();
+        fresh.shelves[0].title.push_str(" (updated)");
+        s.home.accept(Reply::Feed(fresh));
+        assert!(s.home.pending.is_some());
+        s.navigate(Page::Explore);
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        check_release_shelf(s);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn back_from_home_keeps_the_release_page_and_its_shelf_in_place() {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-explore", true).unwrap();
         crate::probe::wait(&mut s, perf_ready).unwrap();
+        check_release_shelf(s);
+    }
+
+    #[cfg(feature = "probe")]
+    fn check_release_shelf(mut s: State) {
         let mut shelf = s.home.releases[0].clone();
         shelf.items = vec![shelf.items[0].clone(); 17];
         s.home.releases = vec![shelf; 5];
@@ -912,18 +936,45 @@ mod tests {
         rt.update(|_, tx| tx.scroll_to_instant("home-releases", 0., 120.));
         rt.frame(0.5);
         let top = rt.scroll_offset_f64("home-releases").unwrap().1;
-        let first = rt.state.home.offsets.borrow()[&0].page();
+        let first = rt.state.home.offsets().borrow()[&0].page();
         assert!(top > 0. && first > 0);
         let key = format!("home-card-0-{first}");
         let before = rt.find(&key).unwrap();
         rt.click("home");
+        assert!(rt.state.home.pending.is_none());
         assert_eq!(rt.state.page, Page::Home);
         rt.click("back");
         for _ in 0..6 {
             rt.frame(0.1);
         }
+        assert_eq!(rt.state.page, Page::Explore);
+        assert!(fresh(rt.state.home.releases_fetched));
+        assert_eq!(rt.state.home.offsets().borrow()[&0].page(), first);
         assert_eq!(rt.scroll_offset_f64("home-releases").unwrap().1, top);
         assert_eq!(rt.find(&key), Some(before));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn home_keeps_its_shelf_after_explore_loads() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.home.mixes = 0;
+        lengthen(&mut s);
+        let mut rt = crate::browse::tests::still(s, (1100., 960.));
+        rt.click("shelf-next-0");
+        rt.frame(0.5);
+        let first = rt.state.home.offsets().borrow()[&0].page();
+        assert!(first > 0);
+        rt.update(|s, _| s.navigate(Page::Explore));
+        crate::browse::tests::wait_for(&mut rt, "releases", |rt| perf_ready(&rt.state) == Ok(true));
+        assert!(rt.state.home.offsets().borrow().is_empty());
+        rt.update(|s, _| s.back());
+        for _ in 0..6 {
+            rt.frame(0.1);
+        }
+        assert_eq!(rt.state.page, Page::Home);
+        assert_eq!(rt.state.home.offsets().borrow()[&0].page(), first);
     }
 
     #[cfg(feature = "probe")]

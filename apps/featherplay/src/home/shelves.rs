@@ -81,7 +81,7 @@ impl super::Home {
     }
 
     pub(crate) fn shelf_moving(&self, shelf: usize) -> bool {
-        self.offsets
+        self.offsets()
             .borrow()
             .get(&shelf)
             .is_some_and(|pos| pos.moving())
@@ -730,7 +730,7 @@ mod tests {
             rt.wheel_event(rune::WheelEvent::new(-65., 0.).at(x, y).precise(true));
             rt.frame(0.2);
             rt.frame(0.4);
-            assert_eq!(rt.state.home.offsets.borrow()[&shelf].page(), 1);
+            assert_eq!(rt.state.home.offsets().borrow()[&shelf].page(), 1);
         }
     }
 
