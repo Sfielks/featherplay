@@ -219,7 +219,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         s.controls.followers.at(&moves);
     }
     let (open, reduced) = (s.controls.panel.is_some(), s.wheel.reduced.get());
-    let gone = s.controls.pop.poll(open, tx, reduced);
+    let gone = s.controls.pop.poll(open, tx, reduced || s.art.unseen);
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();

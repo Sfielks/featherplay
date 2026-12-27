@@ -975,6 +975,48 @@ fn up_next_takes_the_tools_for_the_words_away_in_its_own_time() {
 }
 
 #[test]
+fn timing_buttons_are_visible_with_glass() {
+    let _scope = HeadlessScopeGuard::enter();
+    for glass in [false, true] {
+        let mut s = crate::probe::start("still-lyrics", true).unwrap();
+        s.settings.nowplaying_side_open = false;
+        s.settings.lyrics_lrclib = true;
+        s.settings.frosted_glass = glass;
+        sync(&mut s);
+        let mut rt = with_lines(s, (1280., 800.));
+        rt.set_renderer_kind(rune::RendererKind::Gpu);
+        rt.set_render_tier(Some(rune::RenderTier::HardwareGpu));
+        arrive(&mut rt);
+        assert_eq!(rt.state.frosted.get(), glass);
+        rt.click("lyrics-menu");
+        arrive(&mut rt);
+        rt.click("lyrics-timing-open");
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        let buttons = [
+            "lyrics-sooner",
+            "lyrics-later",
+            "lyrics-tap",
+            "lyrics-reset",
+            "lyrics-tap-done",
+        ];
+        let ink = buttons.map(|key| {
+            let e = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap();
+            e.opacity * e.layer_opacity
+        });
+        assert!(
+            ink.iter().all(|i| *i > 0.9),
+            "glass {glass}, buttons {ink:?}"
+        );
+    }
+}
+
+#[test]
 fn the_title_and_the_timing_strip_stay_in_the_window() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();

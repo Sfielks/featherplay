@@ -252,27 +252,19 @@ impl Pop {
         }
     }
 
-    /// Whoever opens it by the keyboard has it at once. With reduced motion
-    /// only its words come in.
+    /// Whoever opens it by the keyboard or with reduced motion has it at once.
     pub(crate) fn open(&mut self, at_once: bool, reduced: bool) {
         if !self.shown() {
             self.rows = Rows::default();
         }
         self.news.set(Some(!at_once));
-        if at_once {
-            self.opening.jump(true);
-        } else if reduced {
-            self.opening.step(true, Tick::NONE, true);
-        }
         if at_once || reduced {
-            // It has no size to come from.
+            self.opening.jump(true);
             self.turn.step(true, 0., Tick::NONE, false);
+            // A key can reopen it while a row is still fading in.
+            let full = self.places.get().to;
+            self.rows.reach(full, full, 1., true);
         }
-    }
-
-    /// What it shows now came by a key.
-    pub(crate) fn by_key(&self) {
-        self.news.set(Some(false));
     }
 
     /// Another list takes its place, from the size that it has now.
@@ -304,7 +296,11 @@ impl Pop {
         if open && !self.opening.open() {
             self.turn.step(true, 0., tick, false);
         }
-        self.opening.step(open, tick, reduced);
+        if reduced {
+            self.opening.jump(open);
+        } else {
+            self.opening.step(open, tick, false);
+        }
         if shown || open {
             self.turn.step(true, speed::REVEAL, tick, !reduced);
         }

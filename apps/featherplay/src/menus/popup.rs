@@ -301,7 +301,7 @@ fn dismiss(s: &mut State) {
 /// True once a closed menu has gone, and its view can go too.
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let (open, reduced) = (super::popup_open(s), s.wheel.reduced.get());
-    let gone = s.menus.pop.poll(open, tx, reduced);
+    let gone = s.menus.pop.poll(open, tx, reduced || s.art.unseen);
     if gone {
         s.menus.last = Shown::default();
     }

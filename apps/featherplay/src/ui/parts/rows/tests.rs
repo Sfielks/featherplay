@@ -333,6 +333,72 @@ fn a_press_beside_a_menu_on_its_way_closes_it() {
     }
 }
 
+/// A key can also turn a menu round while its last picture is leaving.
+#[test]
+fn keyboard_menus_have_their_rows_in_the_first_frame() {
+    let _scope = HeadlessScopeGuard::enter();
+    for glass in [false, true] {
+        for (page, button, key, row) in [
+            ("still-playlist", "browse-sort", Key::Enter, "order-Title"),
+            ("home", "liked-songs", Key::ContextMenu, "sidebar-play"),
+            (
+                "settings/playback",
+                "pref-Skip silence",
+                Key::Enter,
+                "pref-Skip silence-0",
+            ),
+            ("still-queue", "upcoming-1", Key::ContextMenu, "song-next"),
+        ] {
+            let mut rt = window(page, (1280., 1060.));
+            rt.set_renderer_kind(rune::RendererKind::Gpu);
+            rt.set_render_tier(Some(rune::RenderTier::HardwareGpu));
+            rt.update(|s, tx| {
+                s.settings.frosted_glass = glass;
+                tx.focus(button, true);
+            });
+            rt.frame(0.);
+            assert_eq!(rt.state.frosted.get(), glass);
+            for again in [false, true] {
+                crate::probe::press(&mut rt, key.clone());
+                let ink = rt.presented(row).map(|(_, ink)| ink);
+                assert!(
+                    ink.is_some_and(|ink| ink > 0.99) && rt.find(row).is_some(),
+                    "{row}, glass {glass}, reopened {again}: {ink:?}"
+                );
+                if row == "song-next" {
+                    rt.update(|_, tx| tx.focus("song-add", true));
+                    rt.frame(0.);
+                    crate::probe::press(&mut rt, Key::Right);
+                    assert!(rt.presented("aside-new").unwrap().1 > 0.99);
+                    assert!(rt.find("aside-new").is_some());
+                    crate::probe::press(&mut rt, Key::Left);
+                }
+                crate::probe::press(&mut rt, Key::Escape);
+                rt.frame(1. / 60.);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pointer_opens_the_whole_menu_when_motion_is_reduced_or_the_window_is_hidden() {
+    let _scope = HeadlessScopeGuard::enter();
+    for hidden in [false, true] {
+        let mut rt = window("still-queue", (1100., 760.));
+        rt.update(|s, _| {
+            if hidden {
+                s.desktop.hidden = true;
+            } else {
+                s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+            }
+        });
+        rt.frame(0.);
+        press(&mut rt, "more");
+        let (_, ink) = rt.presented("more-speed").unwrap();
+        assert!(ink > 0.99, "hidden {hidden}: {ink}");
+    }
+}
+
 /// At 240 Hz, menu rows ease in behind the expanding ground instead of popping in one frame,
 /// both on normal open and when reversing mid-close.
 #[test]

@@ -98,7 +98,8 @@ impl Soft {
             return false;
         }
         let new = self.open && self.there.value() == 0.;
-        let seen = seen && !(new && by_keys && self.glides == Glides::Opens);
+        let opening = self.open && !self.there.open();
+        let seen = seen && !(opening && by_keys && self.glides == Glides::Opens);
         let end = usize::from(!self.open);
         let [there, way] = if self.from.is_some() {
             [OPENS[end]; 2]

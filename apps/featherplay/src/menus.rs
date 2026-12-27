@@ -270,7 +270,7 @@ pub(crate) fn back_to_song(s: &mut State, tx: &mut Tx) {
         s.menus.open.anchor = previous.anchor;
         s.menus.open.upcoming = previous.upcoming;
         if tx.press_point().is_none() {
-            s.menus.pop.by_key();
+            s.menus.pop.open(true, false);
         }
         tx.focus("song-add", tx.focus_visible());
         tx.scroll_into_view_in("song-actions", "song-add");

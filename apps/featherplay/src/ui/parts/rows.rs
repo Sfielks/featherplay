@@ -53,7 +53,6 @@ impl Rows {
         let mut n = [0; 2];
         self.walk(on, (None, false), (open, back), &mut n);
         self.0.rows.borrow_mut().truncate(n[0]);
-        self.draw();
     }
 
     /// `at` says which list this is in, and whether in a row.
@@ -81,13 +80,10 @@ impl Rows {
     fn row(&self, row: &mut El, i: usize, list: Option<usize>) {
         let mut all = self.0.rows.borrow_mut();
         if all.len() == i {
-            let (now, full, ink) = self.0.way.get();
-            let rest =
-                self.0.snap.get() && now == full && full[2] > 0. && full[3] > 0. && ink >= 1.;
             all.push(Row {
                 at: Live::new([0.; 4]),
-                seen: Live::new(if rest { 1. } else { LEAST }),
-                rise: Trail::at(if rest { 1. } else { 0. }),
+                seen: Live::new(LEAST),
+                rise: Trail::default(),
                 own: 1.,
                 list,
             });
@@ -98,6 +94,7 @@ impl Rows {
         if let Some(at) = &row.handlers.drawn_rect {
             held.at = at.clone();
         }
+        self.draw_row(held);
         let one = std::mem::replace(row, el());
         *row = one.drawn_rect_into(&held.at).live_opacity(&held.seen);
     }
@@ -184,23 +181,25 @@ impl Rows {
     }
 
     fn draw(&self) {
-        let (now, full, ink) = self.0.way.get();
-        let snap = self.0.snap.get();
         for row in &mut *self.0.rows.borrow_mut() {
-            let target = come(now, full, row.at.get());
-            if snap || target < row.rise.value() {
-                row.rise.jump(target);
-            }
-            let seen = (row.rise.value().min(target) * ink * row.own).max(LEAST);
-            row.seen.set(seen);
+            self.draw_row(row);
         }
+    }
+
+    fn draw_row(&self, row: &mut Row) {
+        let (now, full, ink) = self.0.way.get();
+        let target = come(now, full, row.at.get());
+        if self.0.snap.get() || target < row.rise.value() {
+            row.rise.jump(target);
+        }
+        let seen = (row.rise.value().min(target) * ink * row.own).max(LEAST);
+        row.seen.set(seen);
     }
 }
 
 fn come(now: [f32; 4], full: [f32; 4], at: [f32; 4]) -> f32 {
-    if full[2] <= 0. || full[3] <= 0. {
-        return 0.;
-    }
+    // A menu opened at once can still be waiting for its first layout. A panel
+    // without an anchor never has a growing rectangle. Both have all their rows.
     if now == full {
         return 1.;
     }
