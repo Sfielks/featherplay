@@ -168,6 +168,66 @@ fn a_song_goes_between_the_two_it_was_let_go_between() {
 }
 
 #[test]
+fn picked_rows_dropped_across_a_heading_do_not_overlap() {
+    for reduced in [true, false] {
+        for (picked, target, order) in [
+            (&[2, 3][..], 4, &[0, 1, 4, 2, 3, 5][..]),
+            (&[1, 2, 3], 6, &[0, 4, 5, 6, 1, 2, 3]),
+            (&[2, 4, 6], 0, &[2, 4, 6, 0, 1, 3, 5]),
+        ] {
+            let mut d = Desk::with("playlist", true, 3);
+            let song = d.rt.state.player.as_ref().unwrap().upcoming[0].clone();
+            d.edit(QueueAction::PlayNextAll(vec![song.clone(); 4]));
+            if order.len() == 7 {
+                d.edit(QueueAction::Enqueue(vec![song]));
+            }
+            if !reduced {
+                d.rt.set_system_reduced_motion(false);
+                d.rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+            }
+            for &i in picked {
+                picks::pick(&mut d.rt.state, i, true, false);
+            }
+            d.settle();
+            let tops = |d: &Desk| (0..order.len()).map(|i| d.top(i)).collect::<Vec<_>>();
+            let rest = tops(&d);
+            let from = d.middle(&format!("upcoming-{}", picked[0]));
+            let to = d.middle(&format!("upcoming-{target}"));
+            let mut sent = d.rt.state.transport.capture_actions();
+            d.drag(from, to);
+            assert_eq!(d.rt.state.queue.dragging.as_ref().unwrap().rows, picked);
+            d.let_go(to);
+            assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|a| {
+                matches!(a, Action::QueueFrom(QueueAction::Move { rows, .. }, ..) if rows.len() == picked.len())
+            }));
+            if !reduced {
+                d.settle();
+                d.settle();
+            }
+            let rows: Vec<_> = order
+                .iter()
+                .map(|i| d.rt.presented(&format!("upcoming-{i}")).unwrap())
+                .collect();
+            assert!(rows.iter().all(|(_, ink)| *ink > 0.9), "{rows:?}");
+            for pair in rows.windows(2) {
+                let [_, y, _, h] = pair[0].0;
+                assert!(y + h <= pair[1].0[1] + 0.1, "overlap after drop: {rows:?}");
+            }
+            // The controller refused the move and returned the unchanged queue.
+            d.rt.update(|s, _| {
+                let mut player = s.player.clone().unwrap();
+                player.queue.answered = s.queue.asked;
+                player.queue.refused = Some(s.queue.asked);
+                s.event(featherplay_controller::controller::UiEvent::Player(player));
+            });
+            d.settle();
+            d.settle();
+            assert_eq!(tops(&d), rest);
+        }
+    }
+}
+
+#[test]
 fn headings_stay_with_their_songs_while_a_gap_is_open() {
     let mut d = Desk::with("playlist", true, 3);
     let song = d.rt.state.player.as_ref().unwrap().upcoming[0].clone();

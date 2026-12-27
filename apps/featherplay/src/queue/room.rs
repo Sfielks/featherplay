@@ -418,7 +418,9 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
     if let (Some(moved), Some(at)) = (moved, over) {
         making.go(moved.rows(), |i| {
             if drag.rows.binary_search(&i).is_ok() {
-                top(&heads, moved.place(i)) - top(&heads, i)
+                // All picked songs land under the target's headings,
+                // even when the move shifts those headings.
+                top(&heads, at) - top(&heads, i) + (moved.place(i) as f32 - at as f32) * ROW
             } else {
                 (moved.place(i) as f32 - i as f32) * ROW
             }
