@@ -240,14 +240,20 @@ fn field(s: &State, width: f32) -> El {
                 }
             })
             .on_input_key(input_key)
+            .on_input_press(|s: &mut State, _, _| {
+                super::show_history(s);
+                false
+            })
             .on_focus_change(|s: &mut State, focused, _| {
                 if !focused {
                     dismiss(s);
-                } else if s.search.edit.text.is_empty() && current(s) {
-                    s.search.history();
                 }
             })
             .on_submit(submit)
+    })
+    .on_press(|s: &mut State, tx: &mut Tx| {
+        super::show_history(s);
+        tx.focus("search", false);
     })
 }
 
@@ -791,6 +797,52 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
             .frame_motion(Spring::from_omega_zeta(motion::speed::MOVE, 1.))
             .transition_motion(reveal, close),
     )
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn opening_a_page_and_moving_focus_do_not_open_recent_searches() {
+    use crate::browse::tests::{still, wait_for};
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let results = [480., 1280.].map(|width| {
+        [("explore", "tab-moods"), ("search", "search-albums")].map(|(page, tab)| {
+            let mut s = crate::probe::start(page, true).unwrap();
+            assert!(super::bind(&mut s));
+            s.search.remember("Rock");
+            let mut rt = still(s, (width, 700.));
+            rt.click(tab);
+            let card = if page == "search" {
+                format!("{}-0-0", rt.state.browse.prepare_version().0)
+            } else {
+                "mood-0-0".to_owned()
+            };
+            wait_for(&mut rt, &card, |rt| rt.find(&card).is_some());
+            rt.frame(0.1);
+            let (x, y) = rt.find(&card).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.1);
+            rt.frame(0.1);
+            assert!(
+                matches!(rt.state.home.tab, crate::home::Tab::Mood(_))
+                    || rt.state.page == crate::Page::List
+            );
+            let opened = visible(&rt.state);
+            rt.update(|_, tx| tx.focus("search", false));
+            rt.frame(0.1);
+            assert_eq!(rt.presented_focus_key(), Some("search"));
+            let focused = visible(&rt.state);
+            rt.click("search");
+            rt.frame(0.1);
+            assert!(visible(&rt.state), "pressing the field opens history");
+            rt.update(|s, _| s.navigate(crate::Page::Home));
+            rt.frame(0.1);
+            assert!(!visible(&rt.state));
+            (opened, focused)
+        })
+    });
+    assert_eq!(results, [[(false, false); 2]; 2]);
 }
 
 #[cfg(all(test, feature = "probe"))]

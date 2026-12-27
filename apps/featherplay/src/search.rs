@@ -212,6 +212,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+// A page change can move focus to the field when its opener disappears.
+// Only an explicit press or shortcut should open the search history.
+fn show_history(s: &mut State) {
+    if s.search.edit.text.is_empty() && current(s) {
+        s.search.history();
+    }
+}
+
 pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
     crate::shell::close_sidebar(s);
     s.hide_compact_queue();
@@ -228,6 +236,7 @@ pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
     s.search.selected = None;
     let edit = &mut s.search.edit;
     edit.set_selection(0, edit.text.len());
+    show_history(s);
     tx.focus("search", false);
 }
 

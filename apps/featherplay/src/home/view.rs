@@ -169,6 +169,7 @@ pub(super) fn more(s: &State, width: f32) -> El {
 }
 
 fn explore(s: &mut State, to: Tab) {
+    crate::search::dismiss(s);
     // Switching tabs replaces this history entry. A mood is a detail page.
     if matches!(s.home.tab, Tab::Mood(_)) || matches!(to, Tab::Mood(_)) {
         s.remember_page();
