@@ -943,7 +943,11 @@ mod tests {
     #[test]
     fn a_menu_grows_only_where_it_will_be() {
         let _scope = HeadlessScopeGuard::enter();
-        let mut rt = window("settings/playback", (900., 850.));
+        // Keep the entire button above the bar, with too little room for
+        // the menu below it. A press through the bar must do nothing.
+        let mut rt = window("settings/playback", (900., 900.));
+        let [_, top, _, height] = rt.presented("pref-Skip silence").unwrap().0;
+        assert!(top + height <= rt.presented("bar-around").unwrap().0[1]);
         let shown = |rt: &Runtime<State>| {
             let mut all = rt.elements().into_iter();
             // Until it is there its ground grows under it.
@@ -962,7 +966,7 @@ mod tests {
                 shown(&rt)
             })
             .collect();
-        let [x, y, w, h] = *way.last().unwrap();
+        let [x, y, w, h] = *way.last().expect("Skip silence did not open");
         let (_, button) = rt.find("pref-Skip silence").unwrap();
         assert!(y + h < button, "it opens downwards: {y} {h} {button}");
         for [left, top, wide, high] in &way {
