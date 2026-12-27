@@ -452,13 +452,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 #[cfg(feature = "probe")]
 fn picture(s: &State) -> cover::Picture {
-    let track = s.current();
-    let url = track.and_then(art::track_url);
-    match track.zip(url) {
-        Some((track, url)) if art::dominant_for(s, &url).is_some() => {
-            cover::Picture::Song(url.as_ref().into(), Arc::new(track.clone()))
+    match s.current().and_then(art::track_url) {
+        Some(url) if art::dominant_for(s, &url).is_some() => {
+            cover::Picture::Song(url.as_ref().into())
         }
-        Some((_, url)) if !art::failed(s, &url) => cover::Picture::Waits,
+        Some(url) if !art::failed(s, &url) => cover::Picture::Waits,
         _ => cover::Picture::None,
     }
 }
@@ -477,7 +475,8 @@ pub(crate) fn high(s: &State) -> f32 {
 pub(crate) fn view(s: &State) -> rune::El {
     let frame = Frame::new(s, None);
     let draw = |picture: &cover::Picture| match picture {
-        cover::Picture::Song(_, track) => s.cover(track, cover::SIDE),
+        // As in the live window, only the sleeve rounds the picture.
+        cover::Picture::Song(url) => s.image_in(Some(url), cover::SIDE, 0.),
         _ => rune::el(),
     };
     let now = s.position_ms;

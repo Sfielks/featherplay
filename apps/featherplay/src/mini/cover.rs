@@ -3,8 +3,6 @@
 
 use std::sync::Arc;
 
-#[cfg(feature = "probe")]
-use featherplay_core::model::Track;
 use rune::{El, Live, Pixels, Tx, WakeKey, el};
 
 use crate::controls::{BARE, Slip};
@@ -24,9 +22,9 @@ pub(super) enum Picture {
     Waits,
     #[cfg_attr(feature = "probe", allow(dead_code, reason = "for the window itself"))]
     Pixels(Arc<str>, Pixels),
-    /// The probe draws the cover of a song as every page does.
+    /// The probe looks up the cover by its address.
     #[cfg(feature = "probe")]
-    Song(Arc<str>, Arc<Track>),
+    Song(Arc<str>),
 }
 
 impl Picture {
@@ -35,7 +33,7 @@ impl Picture {
             Self::None | Self::Waits => None,
             Self::Pixels(url, _) => Some(url),
             #[cfg(feature = "probe")]
-            Self::Song(url, _) => Some(url),
+            Self::Song(url) => Some(url),
         }
     }
 
