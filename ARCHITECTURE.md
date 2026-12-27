@@ -417,7 +417,8 @@ Under `apps/featherplay/src/`, start with these modules.
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   The sidebar, Library, playlist pages and picker share names and ownership by
   playlist ID for menus and initial questions. On confirmation, Rename, Undo and
-  Delete read the playlist header once. Retrying a failed add does the same.
+  Delete read the playlist header once. Retrying a failed add checks the same
+  header for ownership without changing the remembered name.
   Only a Delete command for that ID in the editable header proves ownership.
   A failed check or a change of login cancels the write. Rename and Delete ask
   again if the title differs, except when the service still returns the exact

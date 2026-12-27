@@ -719,6 +719,34 @@ fn a_partial_playlist_picker_offers_consent() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn an_add_check_cannot_restore_an_old_name() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let row = browse::playlist(&s).unwrap().summary.clone();
+    let id = row.id.0.clone();
+    let song = s.browse_visible_song(0).unwrap().clone();
+    let add = s.hold_reply(|s| {
+        let target = EditTarget {
+            id: row.id,
+            title: row.title,
+        };
+        dialog::check(
+            s,
+            s.source(),
+            target,
+            dialog::Change::Add(vec![song], vec![], HashSet::new()),
+        );
+    });
+    sidebar_edit(&mut s, &id, false);
+    s.playlists.draft = TextEdit::new("New name");
+    dialog::submit(&mut s);
+    crate::probe::wait(&mut s, |s| Ok(!editing(s, &id))).unwrap();
+    assert_eq!(owned(&s, &id), Some("New name"));
+    add(&mut s);
+    assert_eq!(owned(&s, &id), Some("New name"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playlist_change_waits_for_the_previous_name_before_undo() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home-returning", true).unwrap();

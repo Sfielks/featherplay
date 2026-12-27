@@ -968,7 +968,9 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         let mut row = match result {
             Ok(row) => row,
             Err(ApiError::NotFound) => {
-                s.home.forget_playlist(&target.id);
+                if edit {
+                    s.home.forget_playlist(&target.id);
+                }
                 let line = s.tr("This playlist isn't in your library any more");
                 return s.tell(Message::of(target.title, line).failed());
             }
@@ -991,7 +993,9 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         if row.owned && s.browse.saves.lags(&key, &target.title, &row.title) {
             row.title.clone_from(&target.title);
         }
-        s.home.playlist_answers(std::iter::once(&row), false);
+        if edit {
+            s.home.playlist_answers(std::iter::once(&row), false);
+        }
         if !row.owned {
             let line = s.tr("You don't own this playlist.");
             return s.tell(Message::of(row.title, line).failed());
