@@ -210,6 +210,28 @@ fn play_and_find_go_by_the_list_that_is_shown() {
 }
 
 #[test]
+fn sorting_liked_songs_at_the_top_keeps_the_whole_head() {
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [1100., 480.] {
+        let mut rt = home(width, 40);
+        open_songs(&mut rt);
+        longer(&mut rt);
+        rt.frame(0.1);
+        let line = rt.presented(SONGS).unwrap().0;
+        press(&mut rt, "browse-sort");
+        press(&mut rt, "order-Artist");
+        assert_eq!(rt.state.browse.order.sort, PlaylistSort::Artist);
+        assert!((rt.presented(SONGS).unwrap().0[1] - line[1]).abs() < 1.);
+        assert!(
+            rt.scroll_offset_f64(&crate::scene::list(&rt.state))
+                .unwrap()
+                .1
+                < 1.
+        );
+    }
+}
+
+#[test]
 fn the_other_list_starts_at_its_first_row_under_a_line_that_stays() {
     let _scope = HeadlessScopeGuard::enter();
     for width in [1100., 480., 360.] {

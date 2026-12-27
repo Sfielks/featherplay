@@ -1624,6 +1624,35 @@ fn a_replaced_playlists_later_songs_never_join_the_new_queue() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn another_order_starts_with_the_first_row_under_the_tools() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for width in [480., 1280.] {
+        let state = crate::probe::start("long-playlist", true).unwrap();
+        let mut rt = still(state, (width, 800.));
+        for top in [0., 1400.] {
+            rt.update(|s, tx| tx.scroll_to_instant(crate::scene::list(s), 0., top));
+            rt.frame(0.1);
+            let y = rt.presented("browse-sort").unwrap().0[1];
+            rt.click("browse-sort");
+            rt.click("order-Artist");
+            rt.frame(0.25);
+            rt.frame(0.25);
+            let first = rt.state.browse.order.index(0).unwrap();
+            let row = rt
+                .presented(&format!("playlist-pick-{first}"))
+                .expect("first song")
+                .0;
+            assert!(
+                (rt.presented("browse-sort").unwrap().0[1] - y).abs() < 1.,
+                "{width} {top}"
+            );
+            assert!(row[1] > y && row[1] < y + 100., "{row:?} under {y}");
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playing_the_second_filtered_row_queues_only_the_visible_sorted_songs() {
     use featherplay_controller::controller::Action as Sent;
     let _scope = rune::tooling::HeadlessScopeGuard::enter();

@@ -74,7 +74,7 @@ pub(crate) struct Shelf {
     top: Rc<Cell<f32>>,
     /// Where it goes with the next frame, so that what is in sight stays.
     to: Cell<Option<f32>>,
-    /// What stands over the tools of Liked songs.
+    /// What stands over the tools of a playlist.
     pub(super) lead: Rc<Cell<f32>>,
     /// Whether the kinds stand in a row, or behind one button.
     tabs: Cell<bool>,
@@ -605,7 +605,9 @@ const SIZES: [(Option<CardSize>, &str); 4] = [
 
 /// Another list under the same tools: from its start, with the tools where
 /// they are.
-fn to_start(s: &State, tx: &mut Tx) {
+fn to_start(s: &mut State, tx: &mut Tx) {
+    s.wheel.stop();
+    s.browse.shelf.to.set(None);
     tx.scroll_to_instant(crate::scene::list(s), 0., start(s));
 }
 
@@ -662,9 +664,13 @@ fn pick_size(s: &mut State, size: Option<CardSize>, tx: &mut Tx) {
 }
 
 fn close_find(s: &mut State, tx: &mut Tx) {
+    let filtered = !s.browse.order.find.text.is_empty();
     s.browse.order.find.clear();
     s.browse.order.finding = false;
     reorder(s);
+    if filtered {
+        to_start(s, tx);
+    }
     let picks = &mut s.browse.shelf.picks;
     picks.seeking = false;
     let next = if picks.any() {

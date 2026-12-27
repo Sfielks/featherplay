@@ -430,7 +430,6 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                     s.browse.order.find = rune::TextEdit::new(name.clone());
                     super::super::open_find(s);
                     super::reorder(s);
-                    tx.scroll_to_instant(crate::scene::list(s), 0., 0.);
                     tx.focus("browse-find", false);
                 });
             most = most.child(item);

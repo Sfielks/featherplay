@@ -228,18 +228,18 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             if playlist(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
-            let liked = super::showing_liked(s);
+            let sortable = data.list_id().is_some() || super::showing_liked(s);
             if let Some(mut head) = head {
-                if liked {
+                if sortable {
                     head = b.shelf.under(head, s.class().lead(), 16.);
                 }
                 page = page.child(head.mb(16.));
-            } else if liked {
+            } else if sortable {
                 b.shelf.lead.set(s.class().lead());
             }
             let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
             let choice = liked::choice(s);
-            if liked {
+            if sortable {
                 page = b.shelf.follow(page);
             }
             let mut section = col().w_full();
@@ -778,6 +778,9 @@ fn tabs() -> El {
 fn reorder(s: &mut State) {
     s.browse.reorder();
     crate::playlists::retain_visible(s);
+    if s.library() == Page::List {
+        to_first(s);
+    }
 }
 
 fn clear_filter(s: &mut State, tx: &mut Tx) {
@@ -805,10 +808,7 @@ fn find(s: &State, width: f32) -> El {
             }
         })
         .on_edit(|s: &mut State| &mut s.browse.order.find)
-        .on_input_change(|s: &mut State, tx| {
-            reorder(s);
-            tx.scroll_to_instant(crate::scene::list(s), 0., 0.);
-        })
+        .on_input_change(|s: &mut State, _| reorder(s))
         .on_input_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
             if event.key != Key::Escape
                 || !event.mods.is_empty()
