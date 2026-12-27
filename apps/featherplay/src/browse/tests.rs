@@ -2345,10 +2345,30 @@ fn artist_albums(size: (f32, f32), resize: Option<f32>) {
 }
 
 #[cfg(feature = "probe")]
+fn fill_library(s: &mut State, count: usize) {
+    for group in s.browse.content.groups.iter_mut().take(3) {
+        let Rows::Cards(items) = &mut group.rows else {
+            panic!()
+        };
+        items.resize(count, items[0].clone());
+        for (i, item) in items.iter_mut().enumerate() {
+            match item {
+                HomeItem::Playlist(p) => p.id = PlaylistId(format!("list-{i}")),
+                HomeItem::Album(a) => a.id = AlbumId(format!("album-{i}")),
+                HomeItem::Artist(a) => a.id = ArtistId(format!("artist-{i}")),
+                _ => panic!(),
+            }
+        }
+    }
+    s.browse.order.rebuild(&s.browse.content);
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn the_library_uses_the_whole_page_without_saved_albums() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-library", true).unwrap();
+    fill_library(&mut s, 48);
     let Rows::Cards(albums) = &mut s.browse.content.groups[1].rows else {
         panic!()
     };
@@ -2362,15 +2382,28 @@ fn the_library_uses_the_whole_page_without_saved_albums() {
     };
     assert!(right(&rt, "library-grid-All") < right(&rt, "library-shelf"));
     rt.update(|s, _| s.browse.content.groups[1].fill = Fill::Ready);
-    for width in [808., 1100., 1280.] {
-        rt.set_viewport((width, 940.), 1.);
+    let full = |rt: &mut rune::Runtime<State>| {
         rt.frame(0.);
         assert!(rt.presented("last-added").is_none());
         assert_eq!(
-            right(&rt, "library-grid-All"),
-            right(&rt, "library-shelf"),
-            "{width}"
+            right(rt, "library-grid-All"),
+            right(rt, "library-shelf"),
+            "{:?}",
+            rt.state.browse.content.groups[1].fill
         );
+    };
+    for width in [808., 1100., 1280.] {
+        rt.set_viewport((width, 940.), 1.);
+        full(&mut rt);
+        for reply in [
+            Update::Shelf(1, Content::single(Rows::Cards(vec![]))),
+            Update::ShelfFailed(1),
+        ] {
+            rt.update(|s, _| drop(s.hold_reply(refresh)));
+            full(&mut rt);
+            rt.update(|s, _| receive(s, s.browse.generation, s.source(), reply));
+            full(&mut rt);
+        }
     }
 }
 

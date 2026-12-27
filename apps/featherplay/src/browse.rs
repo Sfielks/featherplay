@@ -372,7 +372,7 @@ impl Browse {
         let own = [self.tab];
         let tabs = if content.all { &Tab::SHELVES[..] } else { &own };
         for (&tab, group) in tabs.iter().zip(content.groups) {
-            if group.rows.len() != 0 || matches!(group.fill, Fill::Ready | Fill::Refreshing) {
+            if group.rows.len() != 0 || group.fill.known() {
                 self.kept.retain(|(kept, _)| *kept != tab);
                 self.kept.push((tab, group.rows));
             }
@@ -670,10 +670,7 @@ pub(crate) fn refresh(s: &mut State) {
     let page = s.library();
     if s.browse.content.all {
         for group in &mut s.browse.content.groups {
-            group.fill = match group.fill {
-                Fill::Waiting | Fill::Failed => Fill::Waiting,
-                _ => Fill::Refreshing,
-            };
+            group.fill = group.fill.refresh();
         }
     }
     // A page with nothing on it stays as it is until there is something.
@@ -692,7 +689,7 @@ fn retry_shelves(s: &mut State) {
     }
     for group in &mut s.browse.content.groups {
         if group.fill.broken() {
-            group.fill = Fill::Waiting;
+            group.fill = group.fill.refresh();
         }
     }
     start(s, Page::Library, true);
@@ -1398,7 +1395,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             }
         }
         Update::ShelfFailed(i) if active && b.content.all => {
-            b.content.groups[i].fill = Fill::Failed;
+            b.content.groups[i].fill.fail();
         }
         Update::Shelf(i, mut data) if active && b.content.all => {
             let (cached, complete) = (data.preview, !data.partial);
@@ -1532,7 +1529,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 if b.content.all {
                     for group in &mut b.content.groups {
                         if group.fill.pending() {
-                            group.fill = Fill::Failed;
+                            group.fill.fail();
                         }
                     }
                     let part = |g: &data::Group| g.fill.broken();

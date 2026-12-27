@@ -164,7 +164,7 @@ impl Measure {
                 .content
                 .groups
                 .get(ALBUMS)
-                .is_some_and(|group| group.fill == Fill::Ready && group.rows.len() == 0);
+                .is_some_and(|group| group.fill.known() && group.rows.len() == 0);
         let mut m = Self::new(
             s.browse.shelf.room.get(),
             s.class(),
@@ -1373,7 +1373,12 @@ fn trouble(s: &State, width: f32) -> Option<El> {
     let name = names.join(", ");
     let why = if let Some(e) = b.error.as_ref().filter(|e| e.refused()) {
         s.tr(Trouble::of(e).title)
-    } else if b.content.groups.iter().any(|g| g.fill == Fill::Failed) {
+    } else if b
+        .content
+        .groups
+        .iter()
+        .any(|g| matches!(g.fill, Fill::Failed { .. }))
+    {
         s.tr("The music service didn't answer. Nothing is lost.")
     } else {
         s.tr("Only part of this list loaded.")

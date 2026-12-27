@@ -70,16 +70,37 @@ pub(super) enum Fill {
     /// A known list (possibly empty) while the service is asked again.
     Refreshing,
     Partial,
-    Failed,
+    /// An unsuccessful refresh still leaves the last answer in place.
+    Failed {
+        known: bool,
+    },
 }
 
 impl Fill {
+    pub(super) fn known(self) -> bool {
+        !matches!(self, Self::Waiting | Self::Failed { known: false })
+    }
+
+    pub(super) fn refresh(self) -> Self {
+        if self.known() {
+            Self::Refreshing
+        } else {
+            Self::Waiting
+        }
+    }
+
+    pub(super) fn fail(&mut self) {
+        *self = Self::Failed {
+            known: self.known(),
+        };
+    }
+
     pub(super) fn pending(self) -> bool {
         matches!(self, Self::Waiting | Self::Refreshing)
     }
 
     pub(super) fn broken(self) -> bool {
-        matches!(self, Self::Partial | Self::Failed)
+        matches!(self, Self::Partial | Self::Failed { .. })
     }
 }
 
