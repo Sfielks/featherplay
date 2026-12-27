@@ -376,6 +376,31 @@ mod tests {
     }
 
     #[test]
+    fn a_tiny_sample_after_restore_cannot_replace_the_last_normal_size() {
+        let saved = place(normal(), true, None).unwrap();
+        let tiny = WindowPlacement {
+            scale: 1.,
+            content_size: (107, 23),
+            ..normal()
+        };
+        let mut settings = Settings {
+            main_window: Some(saved),
+            ..Default::default()
+        };
+        if let Some(next) = place(tiny, true, settings.main_window) {
+            Change::MainWindow(next).apply(&mut settings);
+        }
+        let root = std::env::temp_dir().join(format!("window-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let paths = featherplay_store::Paths::from_home(&root);
+        settings.save(&paths).unwrap();
+        let loaded = Settings::load(&paths).main_window.unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        let open = opening(loaded, &[], LEAST, |_| Frame::default()).unwrap();
+        assert_eq!(open.logical, (1000., 640.), "{loaded:?}");
+    }
+
+    #[test]
     fn dragging_replaces_the_deadline_and_returning_to_origin_cancels_it() {
         let mut state = Placement::default();
         let start = Instant::now();

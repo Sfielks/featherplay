@@ -115,15 +115,11 @@ fn versions(s: &mut State, tx: &mut Tx) {
 }
 
 #[test]
-fn first_matches_during_search_are_saved_and_undo_respects_later_answers() {
+fn first_matches_wait_for_search_and_undo_respects_later_answers() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
     let (mut rt, book) = library(Book::default(), folder.path());
-    rt.update(|s, tx| {
-        preview(s, "first", tx).unwrap();
-        let wish = s.imports.wish_mut().unwrap();
-        wish.songs[9].state = Answer::Waits;
-        wish.songs[8] = wish.songs[0].clone();
+    let searching = |s: &mut State| {
         let task = s.transport.runtime.spawn(std::future::pending::<()>());
         s.imports.run = Some(Run {
             job: 7,
@@ -133,11 +129,22 @@ fn first_matches_during_search_are_saved_and_undo_respects_later_answers() {
             away: false,
             task: task.abort_handle(),
         });
-        save_edit(s, 7, Unkept::All);
         changed(s);
+    };
+    rt.update(|s, tx| {
+        preview(s, "first", tx).unwrap();
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs[9].state = Answer::Waits;
+        wish.songs[8] = wish.songs[0].clone();
+        searching(s);
+        save_edit(s, 7, Unkept::All);
     });
     rt.frame(0.1);
+    assert!(rt.presented("import-first-all").is_none());
     press(&mut rt, "import-tab-1");
+    assert!(rt.presented("import-first-careful").is_none());
+    rt.update(|s, _| stop(s));
+    rt.settle_all();
     let y = rt.presented("import-row-0").unwrap().0[1];
     rt.update(|_, tx| tx.focus("import-tab-2", true));
     rt.frame(0.1);
@@ -164,6 +171,10 @@ fn first_matches_during_search_are_saved_and_undo_respects_later_answers() {
         Job::load_all(folder.path()).0.remove(0).lists.remove(0)
     };
     assert_eq!(saved(&rt.state).counts().ready, 10);
+    rt.update(|s, _| searching(s));
+    rt.frame(0.1);
+    assert!(rt.presented("import-first-all").is_none());
+    assert!(rt.presented("import-first-undo").is_some());
     rt.update(|s, tx| {
         let mut track = songs(s)[0].clone();
         track.title = "New Maps".into();
@@ -182,6 +193,54 @@ fn first_matches_during_search_are_saved_and_undo_respects_later_answers() {
     assert!(matches!(wish.songs[2].state, Answer::LeftOut(_)));
     assert!(wish.songs[0].track().is_some() && wish.songs[8].track().is_none());
     assert!(book.lock().unwrap().made.is_empty());
+}
+
+#[test]
+fn conflicting_lengths_explain_the_uncertain_match_before_the_missing_length() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| preview(s, "uncertain", tx).unwrap());
+    rt.settle_all();
+    let text = rt.elements();
+    let says = |row: &str, what: &str| {
+        text.iter()
+            .any(|e| e.path.contains(row) && e.text.as_deref() == Some(what))
+    };
+    assert!(text.iter().any(|e| {
+        e.text
+            .as_ref()
+            .is_some_and(|t| t.contains("1 uncertain match"))
+    }));
+    assert!(says("import-song-0/", "No exact match"));
+    assert!(says("import-song-2/", "No length"));
+    assert!(row::question(&rt.state, 0).starts_with("No exact match"));
+}
+
+#[test]
+fn an_open_check_centres_the_length_beside_choose() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(|s, tx| preview(s, "first", tx).unwrap());
+    rt.frame(0.1);
+    press(&mut rt, "import-tab-1");
+    let track = &rt.state.imports.wish().unwrap().songs[0].offers()[0].track;
+    let length = words::time(words::length(track).unwrap());
+    for width in [1100., 1568., 480.] {
+        rt.set_viewport((width, 760.), 1.);
+        rt.settle_all();
+        let text = rt.elements();
+        let centre = |what: &str| {
+            let e = text
+                .iter()
+                .find(|e| e.path.contains("import-pick-0-0/") && e.text.as_deref() == Some(what))
+                .unwrap();
+            e.rect[1] + e.rect[3] / 2.
+        };
+        let by = centre(&length) - centre("Choose");
+        assert!(by.abs() <= 1., "at {width}, length off by {by}");
+    }
 }
 
 #[test]
@@ -351,7 +410,9 @@ fn renaming_a_playlist_and_undoing_it_keep_the_import_in_step() {
         let id = featherplay_core::model::PlaylistId("VLPLcopy1".into());
         renamed(s, &id, "Wrong account", "other");
         assert_eq!(s.imports.jobs[0].lists[0].name, "Night drives");
+        s.imports.jobs[0].owner = None;
         renamed(s, &id, "After hours", "me");
+        assert_eq!(s.imports.jobs[0].lists[0].name, "After hours");
     });
     assert!(
         rt.state

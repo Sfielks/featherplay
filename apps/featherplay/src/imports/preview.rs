@@ -175,7 +175,7 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
             );
         }
         // A text list with no lengths. Two of the first results need a closer look.
-        "first" => {
+        "first" | "uncertain" => {
             let names = [
                 ("Overpass", "Hana Vale"),
                 ("Blue Hours", "Rio Orchard"),
@@ -224,13 +224,18 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
                     }
                     _ => Doubt::NoLength,
                 };
-                wish.found(
-                    at,
-                    &Found::Doubtful(vec![Offer {
-                        track,
-                        doubts: vec![doubt],
-                    }]),
-                );
+                let mut offers = vec![Offer {
+                    track,
+                    doubts: vec![doubt],
+                }];
+                if what == "uncertain" && at == 0 {
+                    let mut other = offers[0].clone();
+                    other.track.id.0.push_str("-long");
+                    other.track.duration =
+                        other.track.duration.map(|d| d + Duration::from_secs(60));
+                    offers.push(other);
+                }
+                wish.found(at, &Found::Doubtful(offers));
             }
             put(s, job);
         }
