@@ -162,7 +162,7 @@ pub(super) fn turn_to(s: &mut State, tab: Tab, tx: &mut Tx) {
     if tab == Tab::Check
         && let Some(first) = s.imports.page.rows.first().copied()
     {
-        show(s, first, tx);
+        expand(s, first, tx);
         if let Some(card) = s.imports.page.card_mut(first) {
             card.motion.jump(true);
         }
@@ -210,8 +210,20 @@ pub(super) fn aim(s: &State, at: usize, one: usize) -> (u64, Option<TrackId>) {
     )
 }
 
-/// Opens the song at `at`, and closes the one that is open.
+/// A card can be taller than the viewport. Keep its song below the sticky tabs.
+fn reveal(at: usize, tx: &mut Tx) {
+    tx.scroll_key_to(key_row(at), TABS);
+}
+
 pub(super) fn show(s: &mut State, at: usize, tx: &mut Tx) {
+    expand(s, at, tx);
+    if s.imports.page.open() == Some(at) {
+        reveal(at, tx);
+    }
+}
+
+/// Opens the song at `at`, and closes the one that is open.
+fn expand(s: &mut State, at: usize, tx: &mut Tx) {
     let Some(item) = item(s, at).filter(|item| item.state != Answer::Waits) else {
         return;
     };
@@ -367,6 +379,9 @@ pub(super) fn by_hand(s: &mut State, at: usize, on: bool, tx: &mut Tx) {
     };
     s.imports.page.version += 1;
     tx.animated();
+    if on {
+        reveal(at, tx);
+    }
     let to = if on { "import-hand" } else { "import-by-hand" };
     tx.focus_when_shown(to, false);
 }
@@ -431,7 +446,7 @@ fn beat_over(s: &mut State, beat: Beat, tx: &mut Tx) {
     // It opens where the last one was, so that a row of answers needs no way.
     let place = |at| s.imports.page.rows.iter().position(|row| *row == at);
     let rows = place(next).zip(place(beat.at));
-    show(s, next, tx);
+    expand(s, next, tx);
     if let Some((next, last)) = rows {
         let to = s.imports.page.scroll.get() + (next as f32 - last as f32) * ROW;
         let spring = rune::Spring::from_omega_zeta(speed::MOVE, 1.);
@@ -483,6 +498,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         dirty = true;
     }
     if let Some(key) = look.focus.take() {
+        if let Some(at) = look.open() {
+            reveal(at, tx);
+        }
         tx.focus_when_shown(key, tx.focus_visible());
     }
     dirty

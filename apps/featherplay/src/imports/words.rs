@@ -135,6 +135,10 @@ fn why(offers: &[Offer]) -> (&'static str, &'static str) {
             tr!("Many albums have a song of this name"),
             tr!("Common title"),
         ),
+        Doubt::NoLength if offers.len() == 1 => (
+            tr!("Your file doesn't give the song length"),
+            tr!("No length"),
+        ),
         Doubt::NoLength => (
             tr!("Your file has no length, and more than one version fits"),
             tr!("No length"),
@@ -145,7 +149,12 @@ fn why(offers: &[Offer]) -> (&'static str, &'static str) {
 /// About how long the search for so many songs takes.
 pub(super) fn minutes(songs: usize) -> usize {
     let pace = featherplay_controller::playlist_import::PACE.as_secs_f64();
-    (songs as f64 * pace / 60.).ceil() as usize
+    let seconds = songs as f64 * pace;
+    if seconds < 30. {
+        0
+    } else {
+        (seconds / 60.).ceil() as usize
+    }
 }
 
 pub(super) fn part(n: usize, of: usize) -> String {
@@ -154,7 +163,8 @@ pub(super) fn part(n: usize, of: usize) -> String {
 
 pub(super) fn minutes_left(songs: usize) -> String {
     match minutes(songs) {
-        0 | 1 => tr!("About a minute left").to_owned(),
+        0 => String::new(),
+        1 => tr!("About a minute left").to_owned(),
         n => tr!("About {} minutes left", n),
     }
 }

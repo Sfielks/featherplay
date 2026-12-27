@@ -98,6 +98,95 @@ fn songs(s: &State) -> Vec<featherplay_core::model::Track> {
     fixtures.expect("a real catalogue").radio().unwrap()
 }
 
+fn versions(s: &mut State, tx: &mut Tx) {
+    use featherplay_controller::playlist_import::Doubt;
+    preview(s, "done", tx).unwrap();
+    let tracks = songs(s);
+    let wish = s.imports.wish_mut().unwrap();
+    for (at, n) in [(10, 1), (18, 2), (19, 5)] {
+        let offers = tracks[..n].iter().cloned().map(|track| Offer {
+            track,
+            doubts: vec![Doubt::NoLength],
+        });
+        wish.songs[at].state = Answer::Check(offers.collect());
+    }
+    wish.songs[20].state = Answer::Missing;
+    changed(s);
+}
+
+#[test]
+fn opening_a_song_near_the_bar_shows_its_matches() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    for (at, keyboard) in [(10, false), (18, true), (19, false), (20, true)] {
+        let (mut rt, _) = library(Book::default(), folder.path());
+        if at == 19 {
+            rt.set_viewport((1100., 500.), 1.);
+        }
+        if at == 20 {
+            rt.set_viewport((620., 760.), 1.);
+            rt.set_system_reduced_motion(false);
+        }
+        rt.update(versions);
+        rt.frame(0.1);
+        let key = page::key_of(at);
+        rt.update(move |_, tx| tx.scroll_into_view(format!("import-row-{at}")));
+        rt.settle_all();
+        if keyboard {
+            rt.update(move |_, tx| tx.focus(&key, true));
+            rt.frame(0.1);
+            crate::probe::press(&mut rt, rune::Key::Enter);
+        } else {
+            press(&mut rt, &key);
+        }
+        rt.settle_all();
+        assert_eq!(rt.state.imports.page.open(), Some(at));
+        let top = rt.presented(&page::key_of(at)).unwrap().0[1];
+        let [_, y, _, h] = rt.presented("import-tab-0").unwrap().0;
+        assert!(
+            top >= y + h - 1.,
+            "row {at} starts at {top}, tabs end at {}",
+            y + h
+        );
+        if at == 19 {
+            assert!(
+                top < y + h + 24.,
+                "tall card starts at {top}, tabs end at {}",
+                y + h
+            );
+        } else {
+            let [_, y, _, h] = rt.presented("import-out").unwrap().0;
+            let bar = rt.presented("player-bar").unwrap().0[1];
+            assert!(y + h <= bar, "row {at} ends at {}, bar at {bar}", y + h);
+        }
+    }
+}
+
+#[test]
+fn only_several_matches_can_be_called_several_versions() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    rt.update(versions);
+    let one = row::question(&rt.state, 10);
+    assert!(
+        one.ends_with("Is it this one?") && !one.contains("more than one"),
+        "{one}"
+    );
+    let two = row::question(&rt.state, 18);
+    assert!(
+        two.contains("more than one version fits") && two.ends_with("Which one is it?"),
+        "{two}"
+    );
+}
+
+#[test]
+fn a_short_search_has_no_time_estimate() {
+    assert_eq!(words::minutes_left(4), "");
+    assert_eq!(words::minutes(24), 0);
+    assert_eq!(words::minutes_left(25), "About a minute left");
+}
+
 /// Only the search is a pretended one: the file, its import and the playlist are real.
 #[test]
 fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {

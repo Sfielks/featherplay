@@ -3997,6 +3997,10 @@ msgid "Common title"
 msgstr "[Common title]"
 
 #: src/imports/words.rs:139
+msgid "Your file doesn't give the song length"
+msgstr "[Your file doesn't give the song length]"
+
+#: src/imports/words.rs:139
 msgid "Your file has no length, and more than one version fits"
 msgstr "[Your file has no length, and more than one version fits]"
 

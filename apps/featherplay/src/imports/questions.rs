@@ -166,13 +166,13 @@ fn which(s: &State, import: &featherplay_controller::playlist_import::Import) ->
         songs += 1;
         waits += usize::from(song.id.is_none());
     }
-    let sum = match (songs, waits) {
+    let sum = match (songs, words::minutes(waits)) {
         (0, _) => s.tr("Choose at least one."),
         (n, 0) => trn!("{} song." | "{} songs." % n, count(n as u64)),
-        (n, waits) => {
+        (n, minutes) => {
             let songs = trn!("{} song" | "{} songs" % n, count(n as u64));
-            match words::minutes(waits) {
-                0 | 1 => tr!("{}. Finding them takes about a minute.", songs),
+            match minutes {
+                1 => tr!("{}. Finding them takes about a minute.", songs),
                 n => tr!("{}. Finding them takes about {} minutes.", songs, n),
             }
         }
