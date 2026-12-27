@@ -395,7 +395,10 @@ Under `apps/featherplay/src/`, start with these modules.
   file, searches with the signed-out client one song at a time (`search.rs`, `PACE` apart, a
   pause of `REST` when the service asks for fewer, and waits without giving a song up while
   there is no connection) and keeps every import with its answers in
-  `state.rs`. One import searches at a time. Imports and copies share `playlist_write`.
+  `state.rs`. Choosing a match or leaving a song out answers the other open copies
+  of that file line in the playlist. The page saves all those rows together and
+  opens the next unanswered question. One import searches at a time.
+  Imports and copies share `playlist_write`.
   Only the ID in the create reply identifies the playlist. Without a reply the app
   waits for the person to decide whether to make another one, also in New playlist.
   Each song is unsent, pending or sent. The writer checks permission before and after

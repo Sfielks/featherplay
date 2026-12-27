@@ -240,14 +240,15 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     let (mut rt, book) = library(Book::default(), folder.path());
     let tracks = songs(&rt.state);
     let file = folder.path().join("Night drives.csv");
-    let rows: String = tracks[..4]
-        .iter()
+    let rows: String = [0, 1, 1, 2, 3, 1]
+        .map(|i| &tracks[i])
+        .into_iter()
         .map(|t| format!("\"{}\",\"{}\"\n", t.title, crate::controls::artists(t)))
         .collect();
     std::fs::write(&file, format!("Title,Artist\n{rows}")).unwrap();
     rt.update(move |s, _| take(s, file));
     until(&mut rt, |s| s.imports.shown().is_some());
-    // The first is sure, the next two are doubtful, and the last one is nowhere.
+    // The first is sure, two are doubtful (one three times), and one is nowhere.
     let offer = |i: usize| Offer::from(tracks[i].clone());
     let answers = [
         Found::Sure(tracks[0].clone()),
@@ -272,7 +273,7 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
             away: false,
             task: never.abort_handle(),
         });
-        for (at, found) in answers.into_iter().enumerate() {
+        for (at, found) in [0, 1, 3, 4].into_iter().zip(answers) {
             came(s, number, Step::Found(at, found));
         }
         ended(s, number, Ok(()));
@@ -285,14 +286,28 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     press(&mut rt, "import-tab-1");
     assert_eq!(rt.state.imports.page.open(), Some(1));
     rt.key(rune::KeyEvent::from(rune::Key::Text("2".into())));
-    until(&mut rt, |s| s.imports.page.open() == Some(2));
+    until(&mut rt, |s| s.imports.page.open() != Some(1));
+    assert_eq!(rt.state.imports.page.open(), Some(3));
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(10)))
+    );
+    let saved = Job::load_all(folder.path()).0;
+    for at in [1, 2, 5] {
+        assert_eq!(
+            saved[0].lists[0].songs[at].track().unwrap().id,
+            tracks[4].id
+        );
+    }
     rt.key(rune::KeyEvent::from(rune::Key::Text("1".into())));
     until(&mut rt, |s| s.imports.page.open().is_none());
 
     makes(&mut rt);
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
     let made = book.lock().unwrap().made.clone();
-    let wanted: Vec<TrackId> = [0, 4, 2].map(|i| tracks[i].id.clone()).into();
+    let wanted: Vec<TrackId> = [0, 4, 4, 2, 4].map(|i| tracks[i].id.clone()).into();
     assert_eq!(made.len(), 1);
     assert_eq!((made[0].0.as_str(), &made[0].2), ("Night drives", &wanted));
     assert_eq!(
@@ -304,7 +319,7 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
     rt.click("notice-act");
     until(&mut rt, |s| stands(s) == Some(Stand::Done));
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
-    assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 3);
+    assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 5);
 }
 
 #[test]

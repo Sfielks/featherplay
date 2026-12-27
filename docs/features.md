@@ -129,7 +129,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    is read.
 3. Review **To check** and **Not found**. Click a cover to listen first, then **Choose**
    a match, press `1` to `5`, try your own search or leave the song out. Previews don't
-   count towards History, Stats or scrobbles.
+   count towards History, Stats or scrobbles. If the file repeats a song with the
+   same title, artist, album and length, your choice applies to every copy still
+   waiting for an answer. Each copy keeps its place.
 4. Choose **Create playlist** to add the songs to your account in file order, up to
    5,000 songs. Choose at least one song to create a playlist from an import.
    Check the result for missing songs. If featherplay can't read the new

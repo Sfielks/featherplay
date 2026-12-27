@@ -301,12 +301,17 @@ pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
     let Some(wish) = s.imports.wish_mut() else {
         return;
     };
-    match pick {
+    let rows = match pick {
         Pick::One(one) => wish.choose(at, shown, one),
         Pick::Out => wish.leave_out(at),
-    }
+    };
     let look = &mut s.imports.page;
-    look.seen.insert(at);
+    // Keep answered rows in this tab without pulling in copies from other tabs.
+    look.seen.extend(
+        rows.iter()
+            .copied()
+            .filter(|row| look.rows.binary_search(row).is_ok()),
+    );
     let before = look.beat.filter(|beat| beat.at == at);
     look.beat = Some(Beat {
         at,
@@ -316,14 +321,14 @@ pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
     if let Some(card) = look.card_mut(at) {
         card.said.get_or_insert(said);
     }
-    kept(s, at);
+    kept(s, rows);
     tx.announce(named, rune::LiveRegion::Polite);
     tx.wake_after(Duration::ZERO);
 }
 
-fn kept(s: &mut State, at: usize) {
+fn kept(s: &mut State, rows: Vec<usize>) {
     if let Some((id, list)) = s.imports.shown().map(|(job, list)| (job.id, list)) {
-        save_edit(s, id, Unkept::Songs(list, vec![at]));
+        save_edit(s, id, Unkept::Songs(list, rows));
     }
     changed(s);
 }
@@ -361,7 +366,7 @@ pub(super) fn put_back(s: &mut State, at: usize) {
     }
     if let Some(wish) = s.imports.wish_mut() {
         wish.put_back(at);
-        kept(s, at);
+        kept(s, vec![at]);
     }
 }
 

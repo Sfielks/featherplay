@@ -335,6 +335,33 @@ async fn a_new_playlist_has_no_song_until_it_was_read() {
     assert!(!job.finished());
 }
 
+#[test]
+fn a_manual_choice_and_an_omission_reach_only_open_copies_of_the_file_line() {
+    let mut job = job("a a a a a a a a b");
+    let wish = &mut job.lists[0];
+    wish.songs[4].song.album = "Other".into();
+    wish.songs[5].song.artist = "Ada".into();
+    wish.songs[6].song.seconds = None;
+    wish.songs[7].song.isrc = Some("extra".into());
+    wish.songs[0].state = State::Sure(track("sure", 200).into());
+    wish.songs[1].state = State::LeftOut(Box::new(State::Missing));
+    wish.songs[2].state = State::Failed;
+    wish.songs[3].state = State::Missing;
+    wish.choose(3, vec![track("manual", 200).into()], 0);
+    for at in [2, 3, 7] {
+        assert_eq!(wish.songs[at].track().unwrap().title, "manual");
+    }
+    assert_eq!(wish.counts().waits, 4);
+    wish.songs[2].state = State::Check(vec![track("other", 210).into()]);
+    wish.leave_out(7);
+    assert!(matches!(wish.songs[2].state, State::LeftOut(_)));
+    assert!(matches!(wish.songs[1].state, State::LeftOut(_)));
+    assert_eq!(wish.songs[0].track().unwrap().title, "sure");
+    assert_eq!(wish.songs[3].track().unwrap().title, "manual");
+    wish.put_back(2);
+    assert_eq!(wish.counts().check, 1);
+}
+
 /// The answer to the last part was lost, and a person answers one more song before it was
 /// read again. That one was never sent, and isn't said to be.
 #[tokio::test(start_paused = true)]

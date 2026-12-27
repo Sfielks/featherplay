@@ -304,23 +304,71 @@ impl Wish {
         })
     }
 
-    /// `offers` are the ones that were shown: the first ones, or those of a person's search.
-    pub fn choose(&mut self, at: usize, offers: Vec<Offer>, one: usize) {
-        if !self.fixed(at) && one < offers.len() {
-            let item = &mut self.songs[at];
-            let offers = offers.into_iter().map(slim).collect();
-            item.delivery = Delivery::Unsent;
-            item.state = State::Chosen { at: one, offers };
+    /// The row being edited and any unanswered copies of the same file line.
+    /// An ISRC helps the search, but only a direct link identifies a recording.
+    fn answering(&self, at: usize) -> Vec<usize> {
+        if self.fixed(at) {
+            return Vec::new();
         }
+        let line = &self.songs[at].song;
+        let mut rows = vec![at];
+        for (i, item) in self.songs.iter().enumerate() {
+            let song = &item.song;
+            if i != at
+                && item.delivery == Delivery::Unsent
+                && matches!(
+                    item.state,
+                    State::Waits | State::Check(_) | State::Missing | State::Failed
+                )
+                && song.title == line.title
+                && song.artist == line.artist
+                && song.album == line.album
+                && song.seconds == line.seconds
+                && song.id == line.id
+            {
+                rows.push(i);
+            }
+        }
+        rows
     }
 
-    pub fn leave_out(&mut self, at: usize) {
-        if !self.fixed(at) && !matches!(self.songs[at].state, State::LeftOut(_)) {
+    /// Keep the offers that were shown, including a person's own search. Return the
+    /// places to save, in the same journal edit.
+    pub fn choose(&mut self, at: usize, offers: Vec<Offer>, one: usize) -> Vec<usize> {
+        if one >= offers.len() {
+            return Vec::new();
+        }
+        let rows = self.answering(at);
+        if let Some((&first, rest)) = rows.split_first() {
+            let answer = State::Chosen {
+                at: one,
+                offers: offers.into_iter().map(slim).collect(),
+            };
+            for &i in rest {
+                self.songs[i].state = answer.clone();
+            }
+            self.songs[first].delivery = Delivery::Unsent;
+            self.songs[first].state = answer;
+        }
+        rows
+    }
+
+    pub fn leave_out(&mut self, at: usize) -> Vec<usize> {
+        if self
+            .songs
+            .get(at)
+            .is_some_and(|item| matches!(item.state, State::LeftOut(_)))
+        {
+            return Vec::new();
+        }
+        let rows = self.answering(at);
+        for &at in &rows {
             let item = &mut self.songs[at];
             item.delivery = Delivery::Unsent;
             let was = std::mem::replace(&mut item.state, State::Waits);
             item.state = State::LeftOut(Box::new(was));
         }
+        rows
     }
 
     pub fn put_back(&mut self, at: usize) {
@@ -611,10 +659,17 @@ impl Job {
     pub fn songs(&mut self, list: usize, places: &[usize]) -> Save {
         let mut parts = Vec::new();
         if let Some(wish) = self.lists.get(list) {
-            let all: std::collections::BTreeSet<usize> =
-                places.iter().flat_map(|at| wish.same(*at)).collect();
-            let part = |at: usize| Part::Song(list, at, Box::new(wish.songs[at].clone()));
-            parts.extend(all.into_iter().map(part));
+            // A single choice may already name thousands of copies. Walk the
+            // playlist once, whether we got one place per search or every copy.
+            let songs: HashSet<_> = places
+                .iter()
+                .filter_map(|&at| wish.songs.get(at).map(|item| &item.song))
+                .collect();
+            for (at, item) in wish.songs.iter().enumerate() {
+                if songs.contains(&item.song) {
+                    parts.push(Part::Song(list, at, Box::new(item.clone())));
+                }
+            }
         }
         self.parts(parts)
     }
