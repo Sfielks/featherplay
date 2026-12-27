@@ -1385,7 +1385,7 @@ fn like_changes_places_once_while_more_is_open() {
 #[test]
 fn like_stays_put_through_quick_skips_and_back() {
     let _scope = HeadlessScopeGuard::enter();
-    for (width, room) in [(1040., 244.), (1100., 244.), (1568., 352.), (2560., 834.)] {
+    for (width, room) in [(1040., 244.), (1100., 244.), (1568., 352.), (2560., 400.)] {
         let mut rt = window(width);
         rt.set_system_reduced_motion(false);
         let mut short = rt.state.player.clone().unwrap();
