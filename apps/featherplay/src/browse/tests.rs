@@ -1375,6 +1375,57 @@ fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes()
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_partial_library_reply_updates_ownership_even_when_the_longer_list_stays() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (preview, owner) in [(false, true), (false, false), (true, false)] {
+        let mut s = crate::probe::start("library", true).unwrap();
+        page_sample(&mut s, "playlists");
+        let mut row = crate::menus::tests::own_list("Quiet");
+        let id = row.id.0.clone();
+        let other = crate::menus::tests::own_list("Other");
+        s.browse.content = Content::single(data::playlists(vec![row.clone(), other]));
+        s.browse.content.preview = preview;
+        s.browse.reorder();
+        if !preview {
+            tell_home(
+                &mut s.home,
+                Tab::Playlists,
+                &[HomeItem::Playlist(row.clone())],
+                true,
+            );
+        }
+        drop(s.hold_reply(refresh));
+        crate::playlists::sidebar_edit(&mut s, &id, true);
+        let mut rt = still(s, (1100., 760.));
+        if !preview {
+            assert!(rt.find_by_role("dialog", "Delete “Quiet”?").is_ok());
+        }
+        row.title = "Family archive".into();
+        row.owned = owner;
+        let mut data = Content::single(data::playlists(vec![row]));
+        data.partial = true;
+        rt.update(|s, _| {
+            receive(s, s.browse.generation, s.source(), Update::Loaded(data));
+            receive(s, s.browse.generation, s.source(), Update::End(Ok(())));
+        });
+        rt.frame(0.6);
+        if !preview {
+            rt.click("playlist-delete-confirm");
+            rt.frame(0.);
+            wait_for(&mut rt, "delete reply", |rt| {
+                !crate::playlists::editing(&rt.state, &id)
+            });
+            assert!(!rt.state.browse.saves.gone(&id));
+        }
+        assert_eq!(
+            rt.state.home.sidebar_playlist(&id),
+            Some(("Family archive", owner))
+        );
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn confirmed_delete_returns_to_playlists_and_back_skips_both_forms_of_the_id() {
     use rune::tooling::HeadlessScopeGuard;
 

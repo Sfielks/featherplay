@@ -1382,13 +1382,15 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if b.content.groups.iter().all(|g| g.rows.len() == 0) {
                 b.shelf.coming.here(0, b.tried.is_some() && !still);
             }
-            b.content.replace(data);
+            // A partial page can leave a longer preview on screen. Only the
+            // incoming cards can tell the sidebar whose playlists these are.
             if library == Page::Library
                 && (!cached || matches!(&*origin, Source::Unreachable))
-                && let Some(Rows::Cards(items)) = b.content.groups.first().map(|g| &g.rows)
+                && let Some(Rows::Cards(items)) = data.groups.first().map(|g| &g.rows)
             {
                 tell_home(&mut s.home, b.tab, items, complete);
             }
+            b.content.replace(data);
             b.reorder();
             if library == Page::List {
                 note_page(s);
