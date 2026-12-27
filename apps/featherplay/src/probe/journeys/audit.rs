@@ -357,12 +357,13 @@ fn beside(now: &Look) -> Verdict {
 #[test]
 fn a_page_away_from_its_side_is_found() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    // The sidebar, its rail, none, and the list of Settings.
+    // The sidebar, its rail, none, and the list of Settings, whose page starts
+    // where the search field does.
     for (start, width, edge) in [
         ("still-home", 1280., 232.),
         ("still-home", 1000., 72.),
         ("still-home", 480., 0.),
-        ("still-settings", 1280., 292.),
+        ("still-settings", 1280., 368.),
     ] {
         let s = crate::probe::start(start, true).unwrap();
         let size = (width, 800.);
