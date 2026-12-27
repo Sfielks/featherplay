@@ -758,7 +758,8 @@ fn loading(s: &State, width: f32) -> El {
         let mut cards = row().gap(gap).a11y_hidden();
         let artists = matches!(s.browse.search, Some((_, SearchFilter::Artists)));
         let corner = if artists { size * 0.5 } else { 5. };
-        for _ in 0..((width + gap) / (size + gap)).floor() as usize {
+        let fit = ((width + gap) / (size + gap)).floor() as usize;
+        for _ in 0..fit.min(3) {
             cards = cards.child(
                 col()
                     .gap(10.)

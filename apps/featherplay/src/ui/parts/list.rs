@@ -578,7 +578,7 @@ pub(crate) fn collection_places(look: &Look, album: bool) -> El {
 /// The rows of it alone, under tools that are there.
 pub(crate) fn song_places(look: &Look, album: bool) -> El {
     let mut places = col().w_full().a11y_hidden().inert();
-    for i in 0..12 {
+    for i in 0..3 {
         places = places.child(row_place(look, i, album).mx(-space::ROW_REACH));
     }
     places
@@ -623,6 +623,7 @@ fn row_place(look: &Look, nth: usize, album: bool) -> El {
 }
 
 /// The same for a card.
+#[cfg(feature = "probe")]
 pub(crate) fn card_place(look: &Look, side: f32, frame: Frame, short: bool) -> El {
     let round = frame == Frame::Round;
     let name = bar(look, side * 0.72, 11.);

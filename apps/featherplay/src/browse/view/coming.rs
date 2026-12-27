@@ -11,6 +11,8 @@ use crate::ui::motion::{Swell, Tick, speed};
 const REACH: f32 = 12.;
 /// An answer sooner than this is shown without anything in its place.
 pub(super) const PATIENCE: f64 = 0.15;
+/// A refresh already has something to show. Only mention a long wait.
+const SLOW: f64 = 3.;
 
 pub(super) struct Ink {
     swell: Swell,
@@ -189,18 +191,22 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
         _ => None,
     };
     let b = &s.browse;
-    let empty = b.task.is_some() && empty_groups(s);
-    let waits: [bool; 4] = std::array::from_fn(|i| {
+    let empty = b.task.is_some()
+        && empty_groups(s)
+        && (page != Page::Library || b.content.groups.is_empty());
+    let waits: [Option<f64>; 4] = std::array::from_fn(|i| {
         if !library {
-            return i == 0 && waiting_for.is_some();
+            return (i == 0 && waiting_for.is_some()).then_some(PATIENCE);
         }
         if b.content.all {
-            let groups = &b.content.groups;
-            groups
-                .get(i)
-                .is_some_and(|g| g.rows.len() == 0 && g.fill == Fill::Waiting)
+            let g = b.content.groups.get(i)?;
+            if g.rows.len() == 0 {
+                (g.fill == Fill::Waiting).then_some(PATIENCE)
+            } else {
+                g.fill.pending().then_some(SLOW)
+            }
         } else {
-            i == 0 && empty
+            (i == 0 && empty).then_some(PATIENCE)
         }
     });
     let still = s.hidden || (!library && waiting_for.is_none());
@@ -214,10 +220,13 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
     }
     let mut moving = false;
     for (list, waits) in coming.lists.iter_mut().zip(waits) {
-        if waits {
+        if let Some(delay) = waits {
             let since = *list.since.get_or_insert(tick.now);
-            let left = PATIENCE - (tick.now - since);
+            let left = delay - (tick.now - since);
             if left > 0. && !still {
+                if delay == SLOW && list.place.value() > 0. {
+                    list.place.jump(false);
+                }
                 tx.wake_after(Duration::from_secs_f64(left));
             } else {
                 moving |= list.place.arrive(tick);

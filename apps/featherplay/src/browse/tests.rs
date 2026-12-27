@@ -619,6 +619,113 @@ fn a_kept_list_is_shown_at_once_and_read_again() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn late_library_kinds_follow_the_card_in_sight() {
+    use rune::tooling::HeadlessScopeGuard;
+    let _scope = HeadlessScopeGuard::enter();
+    for (width, list) in [(480., false), (1100., true), (2560., false)] {
+        let mut s = crate::probe::start("library", true).unwrap();
+        s.settings.library_list_view = list;
+        let mut groups = std::mem::take(&mut s.browse.content.groups);
+        let mut artists = groups.remove(2).rows;
+        let Rows::Cards(items) = &mut artists else {
+            panic!()
+        };
+        let mut last = items[0].clone();
+        let HomeItem::Artist(artist) = &mut last else {
+            panic!()
+        };
+        artist.id.0 = "another-artist".into();
+        items.push(last);
+        let key = format!("card-{}", card_id(items.last().unwrap()));
+        let albums = groups.remove(1).rows;
+        let playlists = groups.remove(0).rows;
+        s.browse.content = s.browse.shelves();
+        s.browse.reorder();
+        s.browse.task = Some(s.transport.runtime.spawn(std::future::pending()));
+        let mut rt = window(s, (width, 540.));
+        rt.set_system_reduced_motion(list);
+        for _ in 0..35 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.presented("library-cards").is_none());
+        assert!(rt.presented("library-last").is_none());
+        assert_eq!(rt.presented("library-waiting").unwrap().1, 1.);
+        let send = |s: &mut State, update| {
+            let (generation, source) = (s.browse.generation, s.source());
+            receive(s, generation, source, update);
+        };
+        rt.update(|s, _| send(s, Update::Shelf(2, Content::single(artists))));
+        for _ in 0..35 {
+            rt.frame(1. / 60.);
+        }
+        if width == 480. {
+            let scroll = crate::scene::list(&rt.state);
+            rt.update(|_, tx| tx.scroll_to_instant(scroll.clone(), 0., 200.));
+            rt.frame(0.);
+            assert!(rt.scroll_offset_f64(&scroll).unwrap().1 > 0.);
+        }
+        rt.update(|_, tx| tx.focus(key.clone(), true));
+        rt.frame(0.);
+        rt.settle_all();
+        let before = rt.presented(&key).unwrap().0;
+        for update in [
+            Update::Shelf(1, Content::single(albums)),
+            Update::Shelf(0, Content::single(playlists)),
+            Update::ShelfFailed(3),
+            Update::End(Err(ApiError::Network("offline".into()))),
+        ] {
+            rt.update(|s, _| send(s, update));
+            for _ in 0..24 {
+                rt.frame(1. / 60.);
+                assert_eq!(rt.presented_focus_key(), Some(key.as_str()));
+                assert_eq!(rt.presented(&key).unwrap().0, before, "{width}");
+            }
+        }
+        assert!(rt.presented("library-waiting").is_none());
+        rt.update(|s, _| {
+            retry_shelves(s);
+            assert_eq!(
+                s.browse
+                    .content
+                    .groups
+                    .iter()
+                    .map(|g| g.fill.pending())
+                    .collect::<Vec<_>>(),
+                [false, false, false, true]
+            );
+        });
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_cached_empty_kind_is_quiet_until_a_live_answer_changes_it() {
+    let mut s = crate::probe::start("library", true).unwrap();
+    let artists = s.browse.content.groups.remove(2).rows;
+    s.browse.content = s.browse.shelves();
+    s.browse.task = Some(s.transport.runtime.spawn(std::future::pending()));
+    let (generation, source) = (s.browse.generation, s.source());
+    let mut empty = Content::single(Rows::Cards(vec![]));
+    empty.preview = true;
+    receive(&mut s, generation, source.clone(), Update::Shelf(2, empty));
+    assert_eq!(s.browse.content.groups[2].fill, Fill::Refreshing);
+    s.browse.keep_lists();
+    s.browse.content = s.browse.shelves();
+    assert_eq!(s.browse.content.groups[2].fill, Fill::Refreshing);
+    assert_eq!(s.browse.content.groups[1].fill, Fill::Waiting);
+    receive(
+        &mut s,
+        generation,
+        source,
+        Update::Shelf(2, Content::single(artists)),
+    );
+    let group = &s.browse.content.groups[2];
+    assert_eq!(group.fill, Fill::Ready);
+    assert_ne!(group.rows.len(), 0);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {
     let mut s = crate::probe::start("library", true).unwrap();
     let rows = s.browse.content.groups[0].rows.len();

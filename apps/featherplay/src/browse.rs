@@ -194,6 +194,7 @@ impl Drop for Browse {
 /// How the Library was left.
 #[derive(Clone)]
 struct Left {
+    first_seen: [u8; 4],
     shelves: HashMap<usize, f32>,
     sort: PlaylistSort,
     direction: SortDirection,
@@ -210,6 +211,8 @@ enum Open {
 
 #[derive(Default)]
 struct Order {
+    /// In All, kinds first drawn together keep tab order. Later ones follow.
+    first_seen: std::cell::Cell<[u8; 4]>,
     shelves: HashMap<usize, f32>,
     find: TextEdit,
     /// The Library's field is out, also while it is empty.
@@ -347,7 +350,7 @@ impl Browse {
         let own = [self.tab];
         let tabs = if content.all { &Tab::SHELVES[..] } else { &own };
         for (&tab, group) in tabs.iter().zip(content.groups) {
-            if group.rows.len() != 0 {
+            if group.rows.len() != 0 || matches!(group.fill, Fill::Ready | Fill::Refreshing) {
                 self.kept.retain(|(kept, _)| *kept != tab);
                 self.kept.push((tab, group.rows));
             }
@@ -361,13 +364,9 @@ impl Browse {
 
     /// All, with the lists that are there. Every one is waited for.
     fn shelves(&mut self) -> Content {
-        let groups = Tab::SHELVES.map(|tab| {
-            let rows = self.take_kept(tab);
-            data::Group::shelf(
-                tab,
-                rows.unwrap_or_else(|| Rows::Cards(Vec::new())),
-                Fill::Waiting,
-            )
+        let groups = Tab::SHELVES.map(|tab| match self.take_kept(tab) {
+            Some(rows) => data::Group::shelf(tab, rows, Fill::Refreshing),
+            None => data::Group::shelf(tab, Rows::Cards(Vec::new()), Fill::Waiting),
         });
         Content {
             all: true,
@@ -419,6 +418,7 @@ impl Visit {
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
             stats: (s.page == Page::Stats).then(|| s.stats.position()),
             shelf: matches!(s.page, Page::Library | Page::List | Page::Search).then(|| Left {
+                first_seen: s.browse.order.first_seen.get(),
                 shelves: s.browse.order.shelves.clone(),
                 sort: s.browse.order.sort,
                 direction: s.browse.order.direction,
@@ -478,6 +478,7 @@ pub(crate) fn enter(s: &mut State, page: Page) {
         .take()
         .filter(|_| matches!(page, Page::Library | Page::List | Page::Search))
     {
+        b.order.first_seen.set(left.first_seen);
         b.order.shelves = left.shelves;
         b.order.sort = left.sort;
         b.order.direction = left.direction;
@@ -511,6 +512,7 @@ fn select_library(s: &mut State, tab: Tab) {
     s.clear_forward();
     let b = &mut s.browse;
     b.keep_lists();
+    b.order.first_seen.set([0; 4]);
     b.tab = tab;
     b.order.find = Default::default();
     b.order.finding = false;
@@ -635,12 +637,32 @@ pub(crate) fn refresh(s: &mut State) {
     let page = s.library();
     if s.browse.content.all {
         for group in &mut s.browse.content.groups {
-            group.fill = Fill::Waiting;
+            group.fill = match group.fill {
+                Fill::Waiting | Fill::Failed => Fill::Waiting,
+                _ => Fill::Refreshing,
+            };
         }
     }
     // A page with nothing on it stays as it is until there is something.
     let nothing = s.browse.content.groups.iter().all(|g| g.rows.len() == 0);
     start(s, page, page == Page::Library || nothing);
+}
+
+/// Retry just the missing kinds. The other answers stay on the page.
+fn retry_shelves(s: &mut State) {
+    let b = &mut s.browse;
+    if b.loading() || !b.content.all || s.library() != Page::Library {
+        return;
+    }
+    if matches!(s.browse.source.as_deref(), Some(Source::Unreachable)) {
+        s.send(featherplay_controller::controller::Action::Reconnect);
+    }
+    for group in &mut s.browse.content.groups {
+        if group.fill.broken() {
+            group.fill = Fill::Waiting;
+        }
+    }
+    start(s, Page::Library, true);
 }
 
 /// A write to the songs still needs a fresh read. Leave the old rows in place
@@ -1113,10 +1135,10 @@ fn start_shelves(s: &mut State, generation: u64, source: Arc<Source>) {
     let mut reads = tokio::task::JoinSet::new();
     for (i, tab) in Tab::SHELVES.into_iter().enumerate() {
         let group = &s.browse.content.groups[i];
-        if group.fill != Fill::Waiting {
+        if !group.fill.pending() {
             continue;
         }
-        let shown = group.rows.len() != 0;
+        let shown = group.rows.len() != 0 || group.fill == Fill::Refreshing;
         let cache = cache::reserve(s, &source, &Request::Library(tab), shown);
         let (source, post) = (source.clone(), s.post());
         let read = async move {
@@ -1128,13 +1150,20 @@ fn start_shelves(s: &mut State, generation: u64, source: Arc<Source>) {
                 };
                 post.send(move |s: &mut State| receive(s, generation, origin, update));
             };
-            match cache {
+            let result = match cache {
                 Some(cache) => cache.load(&source, &mut emit).await,
-                None => {
-                    emit(Update::Loaded(cache::fetch(&source, tab, None).await?));
-                    Ok(())
+                None => cache::fetch(&source, tab, None)
+                    .await
+                    .map(|data| emit(Update::Loaded(data))),
+            };
+            if let Err(error) = &result {
+                if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
+                    emit(Update::End(Err(error.clone())));
+                } else {
+                    emit(Update::ShelfFailed(i));
                 }
             }
+            result
         };
         reads.spawn_on(read, &s.transport.runtime);
     }
@@ -1154,6 +1183,7 @@ enum Update {
     Loaded(Content),
     /// One of the lists of All.
     Shelf(usize, Content),
+    ShelfFailed(usize),
     Part(PlaylistPart),
     End(Result<(), ApiError>),
 }
@@ -1302,6 +1332,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 note_page(s);
             }
         }
+        Update::ShelfFailed(i) if active && b.content.all => {
+            b.content.groups[i].fill = Fill::Failed;
+        }
         Update::Shelf(i, mut data) if active && b.content.all => {
             let (cached, complete) = (data.preview, !data.partial);
             let fresh = !cached || matches!(&*origin, Source::Unreachable);
@@ -1323,11 +1356,16 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if complete || next.rows.len() > group.rows.len() {
                 group.rows = next.rows;
             }
-            if fresh {
+            if cached {
+                group.fill = Fill::Refreshing;
+            } else {
                 group.fill = if complete { Fill::Ready } else { Fill::Partial };
-                if complete && let Rows::Cards(items) = &group.rows {
-                    tell_home(&mut s.home, Tab::SHELVES[i], items);
-                }
+            }
+            if fresh
+                && complete
+                && let Rows::Cards(items) = &group.rows
+            {
+                tell_home(&mut s.home, Tab::SHELVES[i], items);
             }
             b.reorder();
         }
@@ -1415,11 +1453,11 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 }
                 if b.content.all {
                     for group in &mut b.content.groups {
-                        if group.fill == Fill::Waiting {
-                            group.fill = Fill::Partial;
+                        if group.fill.pending() {
+                            group.fill = Fill::Failed;
                         }
                     }
-                    let part = |g: &data::Group| g.fill == Fill::Partial;
+                    let part = |g: &data::Group| g.fill.broken();
                     b.content.partial = b.error.is_none() && b.content.groups.iter().any(part);
                 }
                 if matches!(

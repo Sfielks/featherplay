@@ -64,8 +64,22 @@ pub(super) enum Toggle {
 pub(super) enum Fill {
     #[default]
     Ready,
+    /// No answer yet, even from disk.
     Waiting,
+    /// A known list (possibly empty) while the service is asked again.
+    Refreshing,
     Partial,
+    Failed,
+}
+
+impl Fill {
+    pub(super) fn pending(self) -> bool {
+        matches!(self, Self::Waiting | Self::Refreshing)
+    }
+
+    pub(super) fn broken(self) -> bool {
+        matches!(self, Self::Partial | Self::Failed)
+    }
 }
 
 pub(super) struct Group {

@@ -157,12 +157,11 @@ impl Measure {
         );
         m.tools += crate::imports::high(s);
         // Measure in cards so a resize or a change of card size still takes effect.
-        if m.class == Class::ExtraWide && m.aside > 0. && !m.list && lead(s) {
+        if m.class == Class::ExtraWide && m.aside > 0. && !m.list && lead(s) && !late_album(s) {
             let used = longest(&s.browse);
             if used < m.cols {
                 let width = (m.card + m.gap) * used as f32 - m.gap;
-                // Room for the tools, also before the first cards arrive. Keep
-                // placeholders for unanswered groups clear of the album as well.
+                // Leave room for the tools beside the album.
                 m.grid = m.grid.min(width.max(960.));
                 m.cols = ((m.grid + m.gap) / (m.card + m.gap)).floor() as usize;
             }
@@ -234,7 +233,7 @@ impl Measure {
 fn longest(b: &Browse) -> usize {
     let groups = &b.content.groups;
     let waiting = if b.content.all {
-        groups.iter().any(|g| g.fill == Fill::Waiting)
+        groups.iter().any(|g| g.fill.pending())
     } else {
         b.task.is_some()
     };
@@ -254,13 +253,12 @@ fn longest(b: &Browse) -> usize {
     count
 }
 
-/// One kind on the shelf: how many of its cards are shown, or kept a place for.
+/// One kind with cards on the shelf.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Block {
     group: usize,
     shown: usize,
     total: usize,
-    waits: bool,
 }
 
 fn blocks(s: &State, m: &Measure) -> Vec<Block> {
@@ -271,29 +269,24 @@ fn blocks(s: &State, m: &Measure) -> Vec<Block> {
             Some(shown) => shown.len(),
             None => b.order.shown.as_ref().map_or(g.rows.len(), Vec::len),
         };
-        let waits = b.content.all && g.rows.len() == 0 && g.fill == Fill::Waiting;
-        let shown = match (waits, b.content.all) {
-            (true, _) => m.part(),
-            (_, true) => total.min(m.part()),
-            _ => total,
+        let shown = if b.content.all {
+            total.min(m.part())
+        } else {
+            total
         };
         if shown != 0 {
             found.push(Block {
                 group,
                 shown,
                 total,
-                waits,
             });
         }
     }
-    if found.is_empty() && b.task.is_some() && empty_groups(s) {
-        // As many as the window can show.
-        let shown = ((m.tall / m.down).ceil() as usize).max(1) * m.cols;
-        found.push(Block {
-            group: 0,
-            shown,
-            total: 0,
-            waits: true,
+    if b.content.all {
+        let seen = b.order.first_seen.get();
+        found.sort_by_key(|block| match seen[block.group] {
+            0 => u8::MAX,
+            rank => rank,
         });
     }
     found
@@ -331,7 +324,7 @@ pub(super) fn cards(s: &State) -> Vec<(At, &HomeItem)> {
             .filter_map(move |slot| Some(((group, slot), item_at(b, group, slot)?.1)))
             .collect::<Vec<_>>()
     };
-    blocks.iter().filter(|b| !b.waits).flat_map(of).collect()
+    blocks.iter().flat_map(of).collect()
 }
 
 /// A song's row with the focus.
@@ -361,7 +354,7 @@ fn places(s: &State, top: f32) -> Places {
     let m = Measure::of(s);
     let blocks = blocks(s, &m);
     let mut found = Places::new();
-    for block in blocks.iter().filter(|b| !b.waits) {
+    for block in &blocks {
         let y = place(s, &m, &blocks, (block.group, 0)) - top;
         if s.browse.content.all {
             found.insert(head_key(block.group), [0., y]);
@@ -489,7 +482,7 @@ fn standing(s: &State, from: f32, low: f32) -> Vec<Seen> {
         return found;
     }
     let blocks = blocks(s, &m);
-    for block in blocks.iter().filter(|b| !b.waits) {
+    for block in &blocks {
         for slot in 0..block.shown {
             let y = place(s, &m, &blocks, (block.group, slot));
             if y >= low {
@@ -683,6 +676,19 @@ fn close_find(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     let look = &s.look;
+    // Only the order actually drawn counts. A batch of replies in the same
+    // frame starts in the usual tab order, regardless of worker scheduling.
+    let b = &s.browse;
+    if b.content.all {
+        let mut seen = b.order.first_seen.get();
+        let rank = seen.iter().max().copied().unwrap_or_default() + 1;
+        for (at, group) in seen.iter_mut().zip(&b.content.groups) {
+            if *at == 0 && group.rows.len() != 0 {
+                *at = rank;
+            }
+        }
+        b.order.first_seen.set(seen);
+    }
     let m = Measure::of(s);
     let top = s.browse.shelf.top.clone();
     let name = s.tr("Library");
@@ -782,7 +788,7 @@ fn tools(s: &State, m: &Measure) -> El {
         KINDS.iter().position(|k| chosen(s, k.0)),
     );
     // Over a page with nothing on its shelves they end where its words and covers do.
-    let width = if empty_groups(s) {
+    let width = if empty_groups(s) && !b.loading() {
         m.words(lead(s))
     } else {
         m.grid
@@ -1002,7 +1008,7 @@ fn find(s: &State) -> El {
 
 fn first_key(s: &State) -> Option<String> {
     let b = &s.browse;
-    let block = blocks(s, &Measure::of(s)).into_iter().find(|b| !b.waits)?;
+    let block = blocks(s, &Measure::of(s)).into_iter().next()?;
     let index = b.order.index_in(block.group, 0)?;
     match &b.content.groups.get(block.group)?.rows {
         Rows::Cards(items) => items.get(index).map(card_key),
@@ -1241,36 +1247,102 @@ fn no_match(s: &State) -> El {
     home::quiet_page(s, of, [&title, &line], Some(actions), width)
 }
 
+/// The lists that have no answer yet share one quiet line, below the
+/// cards. Empty answers, including yesterday's, have no place to keep.
+fn waiting(s: &State, width: f32) -> Option<El> {
+    let b = &s.browse;
+    b.task.as_ref()?;
+    let mut label = s.tr("Loading…");
+    let mut group = 0;
+    if b.content.all {
+        let pending = b
+            .content
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.fill == Fill::Waiting && g.rows.len() == 0);
+        group = pending.clone().next()?.0;
+        let names = pending.map(|(_, g)| s.tr(g.name)).collect::<Vec<_>>();
+        label = format!("{label}  {}", names.join(", "));
+    } else if !b.content.groups.is_empty() {
+        return None;
+    }
+    let note = row()
+        .key("library-waiting")
+        .w(width)
+        .py(12.)
+        .role("status")
+        .label(&label)
+        .child(crate::ui::parts::words(&label, Type::SecondLine, s.look.ink2).shrink());
+    Some(b.shelf.coming.place(group, note))
+}
+
+fn trouble(s: &State, width: f32) -> Option<El> {
+    let b = &s.browse;
+    let names = b
+        .content
+        .groups
+        .iter()
+        .filter(|g| g.fill.broken())
+        .map(|g| s.tr(g.name))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return None;
+    }
+    let name = names.join(", ");
+    let why = if b.content.groups.iter().any(|g| g.fill == Fill::Failed) {
+        s.tr("The music service didn't answer. Nothing is lost.")
+    } else {
+        s.tr("Only part of this list loaded.")
+    };
+    let again = s.tr("Try again");
+    let button = if b.loading() {
+        el()
+    } else {
+        button::pill(&s.look, Say::new("browse-retry", &again), false, None)
+            .on_press(super::super::retry_shelves)
+    };
+    let note = crate::ui::parts::quiet::part(
+        &s.look,
+        Glyph::Library,
+        &name,
+        Some(&why),
+        button,
+        s.class() == Class::Narrow,
+    );
+    Some(motion::answers(
+        note.key("library-trouble").w(width),
+        s.wheel.reduced.get(),
+    ))
+}
+
 fn body(s: &State, m: &Measure) -> El {
     let b = &s.browse;
     let mut base = col().w_full();
     if b.tab.songs() {
         return base.child(songs(s, m));
     }
-    let waiting = b.task.is_some();
-    let broken = !waiting && (b.error.is_some() || b.content.partial);
-    let again = b.tried.is_some();
-    if empty_groups(s) && (!waiting || again) {
-        return base.child(arrived(s, broken || again));
-    }
-    if broken {
-        base = base.child(failure(s).w(m.grid));
+    let broken = b.task.is_none() && (b.error.is_some() || b.content.partial);
+    let trouble = trouble(s, m.grid);
+    if empty_groups(s) {
+        if trouble.is_some() || (b.loading() && b.tried.is_none()) {
+            return base.children(trouble).children(waiting(s, m.grid));
+        }
+        return base.child(arrived(s, broken || b.tried.is_some()));
     }
     let blocks = blocks(s, m);
     if blocks.is_empty() {
-        return base.child(if b.order.find.text.trim().is_empty() {
-            nothing(s)
-        } else {
-            no_match(s)
-        });
+        base = base.child(no_match(s));
+    } else {
+        if !m.list {
+            base = base.pt(UNDER_TOOLS);
+        }
+        base = base.child(grid(s, m, blocks));
     }
-    if waiting && empty_groups(s) {
-        base = base.role("status").label(s.tr("Loading"));
+    if broken && trouble.is_none() {
+        base = base.child(failure(s).w(m.grid));
     }
-    if !m.list {
-        base = base.pt(UNDER_TOOLS);
-    }
-    base.child(grid(s, m, blocks))
+    base.children(trouble).children(waiting(s, m.grid))
 }
 
 fn songs(s: &State, m: &Measure) -> El {
@@ -1330,30 +1402,17 @@ fn songs(s: &State, m: &Measure) -> El {
     }
     // The way to the other list is there whatever became of this one.
     let mut page = col().w_full().child(head);
-    let waiting = b.task.is_some();
-    let broken = !waiting && (b.error.is_some() || b.content.partial);
+    let busy = b.task.is_some();
+    let broken = !busy && (b.error.is_some() || b.content.partial);
     let again = b.tried.is_some();
-    if total == 0 && (!waiting || again) {
+    if total == 0 && (!busy || again) {
         return page.child(arrived(s, broken || again));
     }
     if broken {
         page = page.child(failure(s).w(m.grid));
     }
     if total == 0 {
-        let count = (m.tall / height::SONG).ceil() as usize;
-        let mut places = col()
-            .w(m.grid + 2. * space::ROW_REACH)
-            .ml(-space::ROW_REACH)
-            .role("status")
-            .label(s.tr("Loading"));
-        let mut later = col().w_full().a11y_hidden();
-        for i in 1..count {
-            later = later.child(list::song_place(look, i));
-        }
-        places = places
-            .child(list::song_place(look, 0))
-            .child(b.shelf.coming.place(0, later));
-        return page.child(places);
+        return page.children(waiting(s, m.grid));
     }
     if n == 0 {
         return page.child(no_match(s));
@@ -1401,7 +1460,7 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
         let blocks = blocks.clone();
         move |s: &State, section: usize, slot: usize| {
             let block = blocks[section];
-            match item_at(&s.browse, block.group, slot).filter(|_| !block.waits) {
+            match item_at(&s.browse, block.group, slot) {
                 Some((_, item)) => format!("{}-{}", block.group, card_key(item)),
                 None => format!("place-{}-{slot}", block.group),
             }
@@ -1412,7 +1471,7 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
         move |s: &State, section: usize, slot: usize| {
             let block = blocks[section];
             let base = el().size(size.0, size.1);
-            match item_at(&s.browse, block.group, slot).filter(|_| !block.waits) {
+            match item_at(&s.browse, block.group, slot) {
                 Some((index, item)) => {
                     let id = card_id(item);
                     let card = card(s, &m, item, block.group, slot, index);
@@ -1430,26 +1489,9 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
                     }
                     let shelf = &s.browse.shelf;
                     let card = shelf.glide.on(card_id(item), card);
-                    let card = shelf.coming.cards(block.group, card);
-                    if slot < m.cols && shelf.coming.replacing_group(block.group) {
-                        let place = keep(s, &m, block.group, slot).absolute(0., 0.).inert();
-                        el().size(size.0, size.1)
-                            .child(shelf.coming.place(block.group, place))
-                            .child(card)
-                    } else {
-                        card
-                    }
+                    shelf.coming.cards(block.group, card)
                 }
-                None => {
-                    // The first row comes with the page, like the album beside it.
-                    // Only fill the rest of the shelf if the answer takes a while.
-                    let place = base.child(keep(s, &m, block.group, slot));
-                    if slot < m.cols {
-                        place
-                    } else {
-                        s.browse.shelf.coming.place(block.group, place)
-                    }
-                }
+                None => base,
             }
         }
     };
@@ -1459,11 +1501,12 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
             .map(|b| GridSection::new(b.shown).header_height(HEAD))
             .collect();
         let heads = blocks.clone();
+        let keys = blocks.clone();
         base.virtual_grid_sections(
             sections,
             size,
             move |s: &State, item| match item {
-                GridSectionItem::Header(i) => format!("head-{i}").into(),
+                GridSectionItem::Header(i) => head_key(keys[i].group).into(),
                 GridSectionItem::Tile { section, index } => name(s, section, index).into(),
             },
             move |s: &State, item| match item {
@@ -1483,7 +1526,7 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
             move |s: &State, i| cell(s, 0, i),
         )
     };
-    let counts: Vec<_> = blocks.iter().map(|b| (b.group, b.shown, b.waits)).collect();
+    let counts: Vec<_> = blocks.iter().map(|b| (b.group, b.shown)).collect();
     let base = base
         .virtual_grid_cols(m.cols)
         .virtual_overscan(0.65, 0.25)
@@ -1546,13 +1589,13 @@ fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if slot / m.cols < last(&blocks[i]) / m.cols {
             Some((group, (slot + m.cols).min(last(&blocks[i]))))
         } else {
-            let next = blocks[i + 1..].iter().find(|b| !b.waits);
+            let next = blocks.get(i + 1);
             next.map(|b| (b.group, column.min(last(b))))
         }
     } else if slot >= m.cols {
         Some((group, slot - m.cols))
     } else {
-        blocks[..i].iter().rev().find(|b| !b.waits).map(|b| {
+        blocks[..i].last().map(|b| {
             let row = last(b) / m.cols * m.cols;
             (b.group, (row + column).min(last(b)))
         })
@@ -1604,7 +1647,7 @@ fn head(s: &State, block: Block, reach: f32) -> El {
     let title = say(&name, Type::Section, look.ink)
         .role("heading")
         .label(name.as_str());
-    let mut line = row()
+    let line = row()
         .w_full()
         .h(HEAD)
         .px(reach)
@@ -1612,33 +1655,22 @@ fn head(s: &State, block: Block, reach: f32) -> El {
         .gap(6.)
         .center_y()
         .child(title);
-    if !block.waits {
-        let all = tr!("All {}", block.total);
-        let key = format!("library-more-{}", block.group);
-        line = line.child(
-            button::words(Inks::plain(look), look, Say::new(&key, &all), false)
-                .px(8.)
-                .label(format!("{name}, {all}"))
-                .focus_group_item(false)
-                .on_press(move |s: &mut State, tx: &mut Tx| show_all(s, tab, tx)),
-        );
-    }
-    line
-}
-
-/// The place of a card that is still to come.
-fn keep(s: &State, m: &Measure, group: usize, nth: usize) -> El {
-    let look = &s.look;
-    if m.list {
-        return list::song_place(look, nth);
-    }
-    let artists = if s.browse.content.all {
-        Tab::SHELVES[group] == Tab::Artists
+    let all = tr!("All {}", block.total);
+    let key = format!("library-more-{}", block.group);
+    let line = line.child(
+        button::words(Inks::plain(look), look, Say::new(&key, &all), false)
+            .px(8.)
+            .label(format!("{name}, {all}"))
+            .focus_group_item(false)
+            .on_press(move |s: &mut State, tx: &mut Tx| show_all(s, tab, tx)),
+    );
+    if s.browse.content.groups[block.group].fill.pending() {
+        let label = s.tr("Loading…");
+        let text = say(&label, Type::SecondLine, look.ink2).shrink();
+        line.child(s.browse.shelf.coming.place(block.group, text))
     } else {
-        s.browse.tab == Tab::Artists
-    };
-    let frame = if artists { Frame::Round } else { Frame::Square };
-    list::card_place(look, m.card, frame, s.browse.tab == Tab::Artists)
+        line
+    }
 }
 
 /// What a card says: its name, the line under it, and what ends that line.
@@ -1958,16 +1990,16 @@ fn albums(s: &State) -> Option<usize> {
     }
 }
 
-/// Whether there is an album saved last, or one may still come.
+/// The scroll anchor measures the new rows before the first frame
+/// records them. A late album must leave the existing grid alone.
+fn late_album(s: &State) -> bool {
+    let seen = s.browse.order.first_seen.get();
+    s.browse.content.all && seen[ALBUMS] != 1 && seen != [0; 4]
+}
+
+/// On a narrow page the extra line above the tools would push every card down.
 fn lead(s: &State) -> bool {
-    let b = &s.browse;
-    // Not while the words of a failure stand there.
-    let failed = empty_groups(s) && (b.tried.is_some() || b.task.is_none());
-    !failed
-        && albums(s).is_some_and(|group| match b.content.groups.get(group) {
-            Some(g) => g.rows.len() != 0 || g.fill == Fill::Waiting,
-            None => b.task.is_some(),
-        })
+    saved(s, 0).is_some() && !(s.class() == Class::Narrow && late_album(s))
 }
 
 /// Albums in the order they were saved, whatever the shelf is sorted by.
@@ -2005,14 +2037,6 @@ fn play_big(s: &State, item: &HomeItem, side: f32, pick: Pick, solid: (Color, Co
     aimed(felt(base, 0.96).help(&name), item, pick, Action::Cover)
 }
 
-/// The place of its cover, until it is known.
-fn no_cover(s: &State, side: f32) -> El {
-    el().size(side, side)
-        .radius(radius::cover(side))
-        .fill(s.look.still)
-        .a11y_hidden()
-}
-
 fn aside(s: &State, m: &Measure) -> El {
     let look = &s.look;
     let most = if s.browse.shelf.room.get().window.0 >= 1920. {
@@ -2040,7 +2064,7 @@ fn aside(s: &State, m: &Measure) -> El {
             ),
     );
     let Some((item, pick)) = saved(s, 0) else {
-        return base.child(no_cover(s, side));
+        return el();
     };
     let of = face(s, item);
     let mut cover = el().size(side, side).child(
@@ -2109,7 +2133,7 @@ fn line(s: &State, m: &Measure) -> El {
     let look = &s.look;
     let base = row().w(m.grid).h(LEAD).pb(12.).gap(16.).center_y();
     let Some((item, pick)) = saved(s, 0) else {
-        return base.child(no_cover(s, 56.));
+        return el();
     };
     let of = face(s, item);
     let label = s.tr("Last added album");
