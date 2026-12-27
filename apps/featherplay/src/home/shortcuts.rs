@@ -680,17 +680,6 @@ impl Home {
         sc.sidebar_order += 1;
     }
 
-    /// An add can finish checking after the playlist has been renamed.
-    pub(crate) fn playlist_ownership(&mut self, id: &PlaylistId, owned: bool) {
-        let sc = &mut self.shortcuts;
-        if let Some((_, mine)) = sc.playlists.get_mut(bare_playlist_id(&id.0))
-            && *mine != owned
-        {
-            *mine = owned;
-            sc.sidebar_order += 1;
-        }
-    }
-
     pub(crate) fn forget_playlist(&mut self, id: &PlaylistId) {
         self.shortcuts.playlists.remove(bare_playlist_id(&id.0));
         self.shortcuts.sidebar_order += 1;

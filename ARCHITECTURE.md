@@ -422,9 +422,8 @@ Under `apps/featherplay/src/`, start with these modules.
   renames, copies and Save Up next. The modal owns the keyboard and restores the previous focus.
   The sidebar, Library, playlist pages and picker share names and ownership by
   playlist ID for menus and initial questions. On confirmation, Rename, Undo and
-  Delete read the playlist header once. Retrying a failed add checks the same
-  header. A missing playlist loses its entry. Otherwise the add check updates
-  only the ownership flag, so a late reply can't undo a rename.
+  Delete read the playlist header once. A missing or unowned playlist loses
+  its local creation record so an empty Library reply cannot restore it.
   Only a Delete command for that ID in the editable header proves ownership.
   A failed check or a change of login cancels the write. Rename and Delete ask
   again if the title differs, except when the service still returns the exact
@@ -441,6 +440,9 @@ Under `apps/featherplay/src/`, start with these modules.
   from that playlist, the controller updates its name or clears the name and page, then
   saves the whole session without changing the tracks.
   Cancelling Add to playlist keeps the songs selected and returns focus to their Add button.
+  Retrying a failed add reopens the picker with the songs still missing, in order.
+  Its heading gives the count and first title. Only choosing a destination can
+  send the songs, after the usual login, ownership and membership checks.
   A delayed creation leaves a newer form alone and offers Open on its message.
   A question over the window takes its place and gives it back, one fading into the other.
   `playlists/copy.rs` reads the source while the form is open. If the count differs

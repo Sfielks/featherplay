@@ -361,8 +361,12 @@ struct Came {
 /// Adds them in their order. The service takes all of a request or, when it has one of the
 /// songs, none. Then what the playlist lists is left out, and the rest goes in by halves until
 /// each song is in or refused alone, as one can be listed with another id.
-async fn add(src: &Source, list: &PlaylistId, ids: Vec<TrackId>) -> Result<Came, ApiError> {
-    let mut came = Came::default();
+async fn add(
+    src: &Source,
+    list: &PlaylistId,
+    ids: Vec<TrackId>,
+    came: &mut Came,
+) -> Result<(), ApiError> {
     let mut read = false;
     // The next one is the last.
     let mut left = vec![ids];
@@ -397,9 +401,9 @@ async fn add(src: &Source, list: &PlaylistId, ids: Vec<TrackId>) -> Result<Came,
         }
     }
     // One that was given twice went in once.
-    let Came { added, there } = &mut came;
+    let Came { added, there } = came;
     there.retain(|id| !added.iter().any(|entry| entry.track == *id));
-    Ok(came)
+    Ok(())
 }
 
 /// The playlist has those that are `there`.
@@ -426,27 +430,32 @@ pub(super) fn write(
     let (list, mut left) = (to.0.clone(), ids(&songs));
     let asked = std::time::Instant::now();
     left.retain(|id| !there.contains(id));
-    let work = move |src: Arc<Source>| async move { add(&src, &list, left).await };
-    menus::request(s, source.clone(), work, move |s, result| match result {
-        _ if s.browse.saves.gone(&to.0.0) => {}
-        Ok(mut came) => {
-            let mut to = to;
-            s.browse.saves.keep(&to.0.0, &mut to.1, asked);
-            came.there.extend(there);
-            told(s, source, to, songs, came, &notes);
+    let work = move |src: Arc<Source>| async move {
+        // A refusal can tell us which songs were there before a later request fails.
+        let mut came = Came {
+            there,
+            ..Came::default()
+        };
+        let result = add(&src, &list, left, &mut came).await;
+        Ok((came, result))
+    };
+    menus::request(s, source.clone(), work, move |s, reply| {
+        let Ok((came, result)) = reply else { return };
+        if s.browse.saves.gone(&to.0.0) {
+            return;
         }
-        Err(e) => {
-            let message =
-                edit_failure(s, &to.1, tr!("Couldn't add to playlist."), &e).adding(&songs);
-            let again = move |s: &mut State| {
-                let target = EditTarget {
-                    id: to.0.clone(),
-                    title: to.1.clone(),
-                };
-                let change = dialog::Change::Add(songs.clone(), notes.clone(), there.clone());
-                dialog::check(s, source.clone(), target, change);
-            };
-            menus::failure_again(s, message, &e, again);
+        let mut to = to;
+        s.browse.saves.keep(&to.0.0, &mut to.1, asked);
+        if let Err(e) = result {
+            let mut missing = songs;
+            missing.retain(|song| !came.there.contains(&song.id));
+            let name = format!("{} · {}", to.1, selection_name(&missing));
+            let message = edit_failure(s, &name, tr!("Couldn't add to playlist."), &e);
+            menus::failure_again(s, message, &e, move |s| {
+                super::add(s, source.clone(), missing.clone());
+            });
+        } else {
+            told(s, source, to, songs, came, &notes);
         }
     });
 }

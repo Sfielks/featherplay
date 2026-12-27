@@ -517,86 +517,6 @@ fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
 
 #[cfg(feature = "probe")]
 #[test]
-fn retrying_an_add_checks_the_playlist_after_it_leaves_the_library() {
-    let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    for owner in [None, Some(false), Some(true)] {
-        retry_add(owner, false);
-    }
-}
-
-#[cfg(feature = "probe")]
-fn retry_add(owner: Option<bool>, cached: bool) -> rune::Runtime<State> {
-    let (mut rt, _) = adding(&["song"]);
-    let fixtures = rt.state.transport.catalog.fixtures().unwrap();
-    fixtures.fail_next_add(featherplay_ytm::ApiError::Network("offline".into()));
-    rt.click("destination:PL1");
-    browse::tests::wait_for(&mut rt, "failed add", |rt| rt.find("notice-act").is_some());
-    assert!(written(&rt.state, "PL1").is_empty());
-    if !cached {
-        rt.update(|s, _| s.home.playlist_cards(&[], true));
-    }
-    let answer = owner.map(|owned| {
-        let mut row = summary("PL1", owned);
-        row.title = "Renamed".into();
-        row
-    });
-    fixtures.answer_playlist_head(answer.ok_or(featherplay_ytm::ApiError::NotFound));
-    rt.frame(0.);
-    assert_eq!(fixtures.reads("playlist_head"), 0);
-    rt.click("notice-act");
-    rt.frame(0.);
-    probe_wait(&mut rt, |s| {
-        s.said().is_some_and(|msg| !msg.contains("Couldn't add"))
-    });
-    assert_eq!(fixtures.reads("playlist_head"), 1);
-    let said = rt.state.said().unwrap();
-    if owner == Some(true) {
-        assert_eq!(written(&rt.state, "PL1"), ["song"]);
-        assert!(said.contains("Renamed"));
-    } else {
-        assert!(written(&rt.state, "PL1").is_empty());
-        assert!(said.contains(if owner.is_none() {
-            "any more"
-        } else {
-            "don't own"
-        }));
-    }
-    rt
-}
-
-#[cfg(feature = "probe")]
-#[test]
-fn a_denied_add_stays_blocked_when_the_picker_cannot_refresh() {
-    let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    for owner in [None, Some(false)] {
-        let mut rt = retry_add(owner, true);
-        let said = rt.state.said().unwrap();
-        let song = rt.state.browse_visible_song(0).unwrap().clone();
-        rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
-        fail_picker(
-            &mut rt,
-            featherplay_ytm::ApiError::Network("offline".into()),
-        );
-        rt.frame(0.);
-        rt.settle_all();
-        if rt.find_by_role("button", "PL1").is_ok_and(|b| !b.disabled) {
-            rt.click("destination:PL1");
-            if !dialog_open(&rt.state) {
-                probe_wait(&mut rt, |s| s.said().is_some_and(|m| m != said));
-            }
-        }
-        assert!(written(&rt.state, "PL1").is_empty());
-        assert_eq!(
-            rt.state.home.sidebar_playlist("PL1"),
-            owner.map(|o| ("PL1", o))
-        );
-        refresh_picker(&mut rt, 0..3);
-        assert!(rt.find_by_role("button", "PL1").is_ok_and(|b| !b.disabled));
-    }
-}
-
-#[cfg(feature = "probe")]
-#[test]
 fn shrinking_the_picker_keeps_the_focused_playlist_in_view() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
@@ -780,61 +700,126 @@ fn a_partial_playlist_picker_offers_consent() {
 }
 
 #[cfg(feature = "probe")]
-fn check_add(s: &mut State, row: PlaylistSummary) {
-    let song = s.browse_visible_song(0).unwrap().clone();
-    let target = EditTarget {
-        id: row.id,
-        title: row.title,
-    };
-    dialog::check(
-        s,
-        s.source(),
-        target,
-        dialog::Change::Add(vec![song], vec![], HashSet::new()),
-    );
-}
-
-#[cfg(feature = "probe")]
 #[test]
-fn a_late_add_failure_cannot_replace_the_delete_retry() {
+fn pressing_during_a_change_from_delete_to_add_never_sends_a_song() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("playlist", true).unwrap();
     let service = s.transport.catalog.fixtures().unwrap();
     let row = browse::playlist(&s).unwrap().summary.clone();
     let id = row.id.0.clone();
-    let song = s
-        .browse_visible_song(0)
-        .unwrap()
-        .display_title()
-        .into_owned();
-    service.answer_playlist_head(Err(featherplay_ytm::ApiError::Network("offline".into())));
-    let late = s.hold_reply(|s| check_add(s, row.clone()));
+    let song = s.browse_visible_song(0).unwrap().clone();
+    let offline = featherplay_ytm::ApiError::Network("offline".into());
+    service.fail_next_add(offline.clone());
+    let late = s.hold_reply(|s| {
+        put(
+            s,
+            s.source(),
+            (row.id.clone(), row.title.clone()),
+            vec![song],
+            vec![],
+        )
+    });
+    service.answer_playlist_head(Err(offline));
     sidebar_edit(&mut s, &id, true);
-    let mut rt = browse::tests::still(s, (1100., 760.));
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt.settle_all();
     rt.click("playlist-delete-confirm");
     browse::tests::wait_for(&mut rt, "failed delete", |rt| {
         rt.find("notice-act").is_some()
     });
+    for _ in 0..50 {
+        rt.frame(1. / 60.);
+    }
+    assert!(messages::read(&rt).unwrap().contains("Couldn't delete"));
+    let (x, y) = rt.find("notice-act").unwrap();
+    rt.pointer_move(x, y);
     rt.frame(0.);
-    rt.settle_all();
-    let before = messages::read(&rt).unwrap();
-    let delete = rt.state.messages.last();
+    service.answer_playlist_head(Ok(row));
+    rt.update(move |s, _| late(s));
+    rt.frame(0.);
+    rt.frame(0.012);
+    rt.pointer_down(x, y);
+    rt.frame(0.066);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    if !dialog_open(&rt.state) {
+        probe_wait(&mut rt, |s| {
+            !written(s, &id).is_empty() || s.said().is_some_and(|m| m.contains("Couldn't add"))
+        });
+    }
+    assert!(written(&rt.state, &id).is_empty());
+    assert_eq!(service.reads("playlist_head"), 1);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn retrying_an_add_shows_only_the_missing_songs_before_choosing() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, list) = adding(&["anchor", "green"]);
+    let service = rt.state.transport.catalog.fixtures().unwrap();
+    let offline = featherplay_ytm::ApiError::Network("offline".into());
+    service.fail_next_add(offline.clone());
+    let s = &mut rt.state;
+    let Mode::Add(songs) = &mut s.playlists.dialog.as_mut().unwrap().mode else {
+        unreachable!()
+    };
+    songs[0].title = "Anchor".into();
+    songs[1].title = "Green".into();
+    let mut other = songs.clone();
+    other[1].id = id("blue");
+    other[1].title = "Blue".into();
+    let late = s.hold_reply(|s| {
+        marks::write(
+            s,
+            s.source(),
+            (list.clone(), "PL1".into()),
+            other,
+            vec![],
+            HashSet::from([id("anchor")]),
+        )
+    });
+    service.fail_next_add(offline);
+    rt.update(|s, _| marks::preview(s, vec![(list, Holds::Some)]));
+    rt.frame(0.);
+    choose(&mut rt, 1);
+    browse::tests::wait_for(&mut rt, "failed add", |rt| rt.find("notice-act").is_some());
+    let green = messages::read(&rt).unwrap();
+    assert!(
+        green.contains("Green") && !green.contains("Anchor"),
+        "{green}"
+    );
     let at = rt.find("notice-act").unwrap();
     rt.pointer_move(at.0, at.1);
     rt.frame(0.);
     rt.update(move |s, _| late(s));
     rt.frame(0.);
-    rt.settle_all();
-    let after = messages::read(&rt).unwrap();
-    service.answer_playlist_head(Ok(row));
+    let blue = messages::read(&rt).unwrap();
+    assert!(blue.contains("Blue") && !blue.contains("Anchor"), "{blue}");
     tap(&mut rt, at);
-    if !dialog_open(&rt.state) && rt.state.said().is_none() {
-        probe_wait(&mut rt, |s| s.said().is_some());
-    }
-    assert!(written(&rt.state, &id).is_empty() || before != after);
-    assert!(rt.state.tells(delete));
-    assert!(before.contains("Couldn't delete the playlist."));
-    assert!(after.contains(&song) && after.contains("Couldn't check the playlist."));
+    assert!(
+        dialog_open(&rt.state),
+        "{at:?} {:?} {:?}",
+        rt.find("notice-act"),
+        rt.state.said()
+    );
+    assert!(written(&rt.state, "PL1").is_empty());
+    assert_eq!(service.reads("playlist_head"), 0);
+    assert!(rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.contains("Blue") && t.contains("1 song"))
+    }));
+    rt.update(|s, _| seed_picker(s, vec![summary("PL2", true)]));
+    rt.frame(0.);
+    choose(&mut rt, 0);
+    assert!(
+        !dialog_open(&rt.state),
+        "PL2: {:?}",
+        rt.find_by_role("button", "PL2").map(|b| b.disabled)
+    );
+    probe_wait(&mut rt, |s| !written(s, "PL2").is_empty());
+    assert_eq!(written(&rt.state, "PL2"), ["blue"]);
 }
 
 #[cfg(feature = "probe")]
@@ -930,22 +915,6 @@ fn retrying_a_rename_shows_both_names_before_sending() {
         owned(s, &row.id.0) == Some("Withdrawn proposal")
     });
     assert_eq!(service.reads("playlist_head"), 2);
-}
-
-#[cfg(feature = "probe")]
-#[test]
-fn an_add_check_cannot_restore_an_old_name() {
-    let mut s = crate::probe::start("playlist", true).unwrap();
-    let row = browse::playlist(&s).unwrap().summary.clone();
-    let id = row.id.0.clone();
-    let add = s.hold_reply(|s| check_add(s, row));
-    sidebar_edit(&mut s, &id, false);
-    s.playlists.draft = TextEdit::new("New name");
-    dialog::submit(&mut s);
-    crate::probe::wait(&mut s, |s| Ok(!editing(s, &id))).unwrap();
-    assert_eq!(owned(&s, &id), Some("New name"));
-    add(&mut s);
-    assert_eq!(owned(&s, &id), Some("New name"));
 }
 
 #[cfg(feature = "probe")]

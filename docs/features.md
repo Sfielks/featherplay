@@ -92,9 +92,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   get only the others. YouTube reports about 200 playlists. You won't see ticks beyond
   those, or if you select more than 30 songs. If you added a song as its music video,
   you might need to open that playlist before you see a tick. If adding songs
-  fails, the message names the playlist and the first song. **Try again** checks
-  that the playlist is still yours. A missing playlist or one you no longer own
-  stays unavailable until YouTube Music lists it as yours again.
+  fails, **Try again** opens **Add to playlist** with just the missing songs.
+  Check the count and the first song, then choose a playlist. A missing playlist
+  or one you no longer own stays unavailable until YouTube Music lists it as yours again.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
   also start a playlist from **Add to playlist**. An empty playlist opens as soon as
   it's ready, unless you opened another form. A playlist made from selected songs

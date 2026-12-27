@@ -381,6 +381,17 @@ pub(crate) fn create_with(s: &mut State, source: Arc<Source>, songs: Vec<Track>,
     }
 }
 
+fn selection_name(songs: &[Track]) -> String {
+    let count = trn!("{n} song" | "{n} songs" % songs.len());
+    match songs.first() {
+        Some(first) => format!(
+            "{count} · {}",
+            featherplay_core::text::plain(&first.display_title())
+        ),
+        None => count,
+    }
+}
+
 pub(crate) fn add(s: &mut State, source: Arc<Source>, songs: Vec<Track>) {
     if !songs.is_empty() && writable(s, &source) {
         show(s, source, Mode::Add(songs), "");
