@@ -476,10 +476,12 @@ impl Frame {
         let rise = if self.reduced { 0. } else { RISE };
         let (seen, way) = moves.risen(at, |at| at.words, rise);
         let room = moves.followers.live(at, |at| at.room);
+        // The moving edge can cross a line before the page's own fade reaches it.
+        let (top, bottom) = if self.below { (0., RISE) } else { (RISE, 0.) };
         let mut stage = el()
             .key("mini-stage")
             .size(WIDTH, WORDS)
-            .clip_y()
+            .clip_fade(0., top, 0., bottom)
             .origin(0.5, f32::from(!self.below))
             .live_h_frac(&room);
         if self.stage.is_none() {
@@ -587,6 +589,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn lyrics_fade_before_the_moving_window_edge() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-lyrics", true).unwrap();
+        s.settings.mini_lyrics = true;
+        s.position_ms = 44_780;
+        toggle(&mut s);
+        let mut rt = runtime(s);
+        frames(&mut rt, 60);
+        rt.click("mini-lyrics");
+        let mut saw_words = false;
+        for _ in 0..40 {
+            rt.frame(1. / 120.);
+            let room = rt.state.mini.moves.at().room;
+            if !(0.3..0.99).contains(&room) {
+                continue;
+            }
+            let image = rt.capture_subtree_pixels("mini-player").unwrap();
+            let rgba = image.rgba();
+            let (pixels, _) = rgba.as_chunks::<4>();
+            let w = image.size().0 as usize;
+            let top = ((1. - room) * super::WORDS).round() as usize;
+            let brightest = |y| {
+                pixels[y * w..(y + 1) * w]
+                    .iter()
+                    .map(|p| p[0])
+                    .max()
+                    .unwrap()
+            };
+            saw_words |= (top + 8..super::WORDS as usize).any(|y| brightest(y) > 160);
+            assert!(brightest(top + 1) < 120, "text against the edge at {top}");
+        }
+        assert!(saw_words);
     }
 
     #[test]
