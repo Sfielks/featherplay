@@ -344,11 +344,24 @@ impl Lyrics {
             .map(|i| start + i)
     }
 
-    fn active(&self, ms: u64) -> Option<usize> {
+    fn started(&self, ms: u64) -> usize {
         let position = Duration::from_millis(ms);
         self.lines()
             .partition_point(|line| self.timing.to_song(line.start) <= position)
-            .checked_sub(1)
+    }
+
+    /// The last line that has begun. Of several at the same time, one that has
+    /// word times comes before a pronunciation that has none.
+    fn active(&self, ms: u64) -> Option<usize> {
+        let last = self.started(ms).checked_sub(1)?;
+        let lines = self.lines();
+        let words = self.sheet.as_ref().map_or(&[][..], |sheet| &sheet.words);
+        let timed = |i: &usize| words.get(*i).is_some_and(|parts| !parts.is_empty());
+        (0..=last)
+            .rev()
+            .take_while(|&i| lines[i].start == lines[last].start)
+            .find(timed)
+            .or(Some(last))
     }
 
     // A sleeping window only needs to know when the displayed text will
@@ -356,10 +369,7 @@ impl Lyrics {
     pub(crate) fn next_cue(&self, ms: u64, words: bool) -> Option<u64> {
         let active = self.active(ms);
         let at = |t| self.timing.to_song(t).as_millis() as u64;
-        let next = self
-            .lines()
-            .get(active.map_or(0, |i| i + 1))
-            .map(|l| at(l.start));
+        let next = self.lines().get(self.started(ms)).map(|l| at(l.start));
         if words && let Some(parts) = active.and_then(|i| self.sheet.as_ref()?.words.get(i)) {
             parts
                 .iter()
@@ -979,6 +989,11 @@ fn word_progress_observes_the_songs_timing_and_backward_seeks() {
             start: Duration::ZERO,
             text: "la la".into(),
         },
+        // Sung at the same time, without word times of its own.
+        Line {
+            start: Duration::ZERO,
+            text: "ra ra".into(),
+        },
         Line {
             start: Duration::from_secs(3),
             text: "next".into(),
@@ -1000,6 +1015,7 @@ fn word_progress_observes_the_songs_timing_and_backward_seeks() {
         timing: Timing::shifted(500),
         ..Default::default()
     };
+    assert_eq!(lyrics.active(500), Some(0));
     assert_eq!(lyrics.next_cue(499, true), Some(500));
     assert_eq!(lyrics.next_cue(500, true), Some(600));
     assert_eq!(lyrics.next_cue(600, true), Some(800));
