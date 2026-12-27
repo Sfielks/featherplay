@@ -6,6 +6,35 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_partial_playlist_picker_offers_consent() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    rt.update(|s, _| {
+        let mut read = LibraryRead::partial(vec![summary("PL0", true)]);
+        read.error = Some(featherplay_ytm::ApiError::ConsentRequired);
+        destinations_read(s, s.playlists.revision, std::time::Instant::now(), Ok(read));
+    });
+    rt.frame(0.1);
+    assert!(rt.find("playlist-retry").is_some());
+    assert!(rt.find_by_role("button", "Open in browser").is_ok());
+    rt.update(|s, _| {
+        destinations_read(
+            s,
+            s.playlists.revision,
+            std::time::Instant::now(),
+            Err(featherplay_ytm::ApiError::AuthExpired),
+        );
+    });
+    rt.frame(0.1);
+    crate::probe::press(&mut rt, Key::End);
+    assert!(rt.find_by_role("button", "Sign in").unwrap().focused);
+    crate::probe::press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.page, Page::Account);
+    assert!(!dialog_open(&rt.state));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn playlist_change_waits_for_the_previous_name_before_undo() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home-returning", true).unwrap();
@@ -55,7 +84,7 @@ fn playlist_change_retires_the_pressed_destination_in_the_open_picker() {
         .dialog
         .as_ref()
         .expect("picker stays open");
-    let rows = &d.library.as_ref().unwrap().as_ref().unwrap().rows;
+    let rows = &d.library.as_ref().unwrap().rows;
     assert_eq!(
         rows.iter().map(|p| p.id.0.as_str()).collect::<Vec<_>>(),
         ["PL0", "PL2"]
@@ -211,7 +240,7 @@ fn dragging_playing_next_and_adding_use_the_same_liked_songs() {
     rt.update(|s, _| {
         s.playlists.revision += 1;
         let rows = vec![summary("PLtarget", true)];
-        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
     });
     rt.frame(0.1);
     choose(&mut rt, 0);
@@ -252,7 +281,7 @@ fn cancelling_the_picker_returns_to_the_selection_until_it_is_sent() {
     rt.update(|s, _| {
         s.playlists.revision += 1;
         let rows = vec![summary("PLtarget", true)];
-        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
     });
     rt.frame(0.);
     choose(&mut rt, 0);
@@ -449,18 +478,13 @@ fn add_keeps_known_destinations_while_asking_again() {
     let source = s.source();
     add(&mut s, source, vec![song]);
     let dialog = s.playlists.dialog.as_ref().unwrap();
-    let page = dialog
-        .library
-        .as_ref()
-        .expect("a known playlist")
-        .as_ref()
-        .unwrap();
+    let page = dialog.library.as_ref().expect("a known playlist");
     assert_eq!(page.rows[0].id.0, "PLgarden");
     let revision = s.playlists.revision;
     let asked = std::time::Instant::now();
     let ids = |s: &State| {
         let dialog = s.playlists.dialog.as_ref().unwrap();
-        let page = dialog.library.as_ref().unwrap().as_ref().unwrap();
+        let page = dialog.library.as_ref().unwrap();
         assert!(!dialog.refreshing && !page.complete);
         page.rows
             .iter()
@@ -511,8 +535,6 @@ fn a_saved_queue_is_a_destination_before_the_library_lists_it() {
         .as_ref()
         .unwrap()
         .library
-        .as_ref()
-        .unwrap()
         .as_ref()
         .unwrap();
     assert_eq!(page.rows[0].id.0, "PLone");
@@ -866,9 +888,9 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.update(|s, tx| {
         // Supersede any outstanding library request with a long destination list.
         s.playlists.revision += 1;
-        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(
+        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(
             (0..100).map(|i| summary(&format!("PL{i}"), true)).collect(),
-        )));
+        ));
         tx.focus("picker-back", true);
     });
     rt.frame(0.);
@@ -926,7 +948,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.update(|s, _| {
         let dialog = s.playlists.dialog.as_mut().unwrap();
         dialog.refreshing = false;
-        dialog.library.as_mut().unwrap().as_mut().unwrap().complete = false;
+        dialog.library.as_mut().unwrap().complete = false;
     });
     rt.frame(0.);
     for (key, focus) in [(Key::End, "playlist-retry"), (Key::Up, last.as_str())] {
@@ -941,7 +963,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.update(|s, _| {
         s.playlists.revision += 1;
         let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
-        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
     });
     rt.frame(0.);
     rt.settle_all();
@@ -1390,7 +1412,7 @@ fn adding(ids: &[&str]) -> (rune::Runtime<State>, PlaylistId) {
         add(s, source, songs);
         s.playlists.revision += 1;
         let rows = (0..3).map(|i| summary(&format!("PL{i}"), true)).collect();
-        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(rows)));
+        s.playlists.dialog.as_mut().unwrap().library = Some(LibraryRead::complete(rows));
     });
     // The offline library knows of none.
     probe_wait(&mut rt, |s| s.playlists.marks.seen() > 0);

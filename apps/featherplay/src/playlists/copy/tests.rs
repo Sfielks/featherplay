@@ -197,13 +197,16 @@ fn a_list_that_is_cut_or_did_not_come_is_told_before_the_copy() {
         rt.frame(0.1);
         let note = asked(&rt.state).unwrap().note().1;
         assert!(rt.find_by_role("status", &note).is_ok(), "{note}");
+        if asked(&rt.state).unwrap().ready() == Ready::Again {
+            assert!(rt.find_by_role("button", "Open in browser").is_ok());
+        }
         rt.click("playlist-submit");
         (note, dialog_open(&rt.state))
     };
     let (note, stays) = says(|copy| copy.songs = Songs::Come(1200));
     assert_eq!((note.as_str(), stays), ("Reading the songs… 1,200", true));
     // The button reads it again.
-    let (note, stays) = says(|copy| copy.songs = Songs::Failed);
+    let (note, stays) = says(|copy| copy.songs = Songs::Failed(ApiError::ConsentRequired));
     let failed = "Couldn't read all of the playlist.";
     assert_eq!((note.as_str(), stays), (failed, true));
     until(&mut rt, |s| asked(s).unwrap().ready() == Ready::Yes);

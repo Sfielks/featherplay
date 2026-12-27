@@ -576,9 +576,14 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             .center_y()
             .child(glyph.el(18., look.ink2))
             .child(line);
-        let about =
-            s.tr("Makes a new playlist of your own. It won't follow changes to the original.");
-        let about = parts::words(&about, Type::SecondLine, look.ink2).max_lines(2);
+        let about = copy::asked(s)
+            .and_then(|copy| copy.help(s))
+            .unwrap_or_else(|| {
+                let about = s.tr(
+                    "Makes a new playlist of your own. It won't follow changes to the original.",
+                );
+                parts::words(&about, Type::SecondLine, look.ink2).max_lines(2)
+            });
         let note = col().absolute(PAD, top).w(inside).gap(10.);
         shows(note.child(line).child(about), top + 64.)
     });

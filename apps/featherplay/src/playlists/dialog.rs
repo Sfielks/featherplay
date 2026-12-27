@@ -94,7 +94,7 @@ fn owns(s: &State, d: &Dialog, p: &Playlist) -> bool {
     s.signed_in
         && (p.summary.owned
             || made(s, &p.summary.id.0)
-            || matches!(&d.library, Some(Ok(page)) if page.rows.iter().any(|r| same(&r.id,&p.summary.id))))
+            || matches!(&d.library, Some(page) if page.rows.iter().any(|r| same(&r.id,&p.summary.id))))
 }
 
 fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
@@ -181,13 +181,8 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
             None => list.child(motion::waiting(
                 muted(&s.theme, &s.tr("Loading")).key("playlist-wait"),
             )),
-            Some(
-                Err(_)
-                | Ok(LibraryRead {
-                    complete: false, ..
-                }),
-            ) => list.child(retry(s)),
-            Some(Ok(_)) => list,
+            Some(page) if !page.complete => list.child(retry(s)).children(help(s, d)),
+            Some(_) => list,
         };
     }
     if !owner && (p.saved.is_some() || !s.signed_in) {
@@ -214,6 +209,19 @@ fn retry(s: &State) -> El {
         .on_press(read_destinations)
 }
 
+/// Keep Try again available after consent in the browser.
+fn trouble(d: &Dialog) -> Option<crate::home::Trouble> {
+    let error = d.library.as_ref()?.error.as_ref()?;
+    let why = crate::home::Trouble::of(error);
+    why.help.is_some().then_some(why)
+}
+
+fn help(s: &State, d: &Dialog) -> Option<El> {
+    trouble(d)?
+        .action(s, "playlist-help", false)
+        .map(|act| act.key("playlist-help").h(menus::CHOICE))
+}
+
 // Include the fixed back button and any retry row in the same keyboard
 // order as the virtual list. Offscreen choices have no focus targets yet.
 pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -221,11 +229,11 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         return false;
     };
     let (retry, count) = match &d.library {
-        Some(Ok(page)) => (!page.complete, page.rows.len()),
-        Some(Err(_)) => (true, 0),
+        Some(page) => (!page.complete, page.rows.len()),
         None => (false, 0),
     };
     let retry = retry && !d.refreshing;
+    let advice = trouble(d).is_some();
     let back = menus::picked_track(s).is_some();
     // Arrows move between destinations. Tab also visits Close beside Back.
     if back && event.key == Key::Tab {
@@ -242,10 +250,12 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         }
     }
     let first = 2;
+    let last = first + count + usize::from(retry);
     let at = match tx.focused() {
         Some("picker-back" | "actions-dismiss") => Some(0),
         Some("destination-new") => Some(1),
         Some("playlist-retry") if retry => Some(first + count),
+        Some("playlist-help") if advice => Some(last),
         Some(k) => k
             .strip_prefix("destination-")
             .and_then(|row| row.split_once('-'))
@@ -255,7 +265,7 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             .map(|i| first + i),
         None => None,
     };
-    let Some(next) = menus::menu_step(event, at, first + count + usize::from(retry)) else {
+    let Some(next) = menus::menu_step(event, at, last + usize::from(advice)) else {
         return false;
     };
     s.wheel.stop();
@@ -275,6 +285,10 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         i if retry && i == first + count => {
             tx.scroll_into_view("playlist-retry");
             tx.focus_when_shown("playlist-retry", true);
+        }
+        i if i == last => {
+            tx.scroll_into_view("playlist-help");
+            tx.focus_when_shown("playlist-help", true);
         }
         _ => {
             let i = next - first;
@@ -308,12 +322,13 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         .child(Glyph::Plus.el(18., s.look.ink2));
     let (rows, retries) = match &d.library {
         // The words that there is none, or that it is loading, have a row.
-        Some(Ok(page)) if page.complete => (page.rows.len().max(1), false),
-        Some(Ok(page)) => (page.rows.len(), true),
-        Some(Err(_)) => (0, true),
+        Some(page) if page.complete => (page.rows.len().max(1), false),
+        Some(page) => (page.rows.len(), true),
         None => (1, false),
     };
-    let high = ROW * (1 + rows) as f32 + if retries { menus::CHOICE } else { 0. };
+    let advice = help(s, d);
+    let actions = usize::from(retries) + usize::from(advice.is_some());
+    let high = ROW * (1 + rows) as f32 + actions as f32 * menus::CHOICE;
     let foot = if high + LAST <= MOST { LAST } else { 20. };
     let words = |line: &'static str| {
         let line = muted(&s.theme, &s.tr(line));
@@ -348,10 +363,10 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
             }),
         );
     match &d.library {
-        Some(Ok(page)) if page.rows.is_empty() && page.complete => {
+        Some(page) if page.rows.is_empty() && page.complete => {
             list = list.child(words(/* tr */ "No playlists yet"))
         }
-        Some(Ok(page)) => {
+        Some(page) => {
             let revision = s.playlists.revision;
             let count = page.rows.len();
             list = list.child(
@@ -360,19 +375,10 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                     .key("playlist-choices")
                     .growth(GrowthSpec::default())
                     .virtual_rows(
-                        count + usize::from(!page.complete),
+                        count,
                         ROW,
-                        move |_: &State, i| {
-                            if i == count {
-                                "playlist-retry".into()
-                            } else {
-                                format!("destination-{revision}-{i}").into()
-                            }
-                        },
+                        move |_: &State, i| format!("destination-{revision}-{i}").into(),
                         move |s: &State, i| {
-                            if i == count {
-                                return retry(s);
-                            }
                             menu::virtual_row(
                                 destination_row(s, revision, i),
                                 "playlist-destinations",
@@ -381,21 +387,16 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                         },
                     )
                     // A row that is kept learns of its mark by this.
-                    .virtual_rows_version((
-                        revision,
-                        s.playlists.marks.seen(),
-                        d.refreshing,
-                        count,
-                    )),
+                    .virtual_rows_version((revision, s.playlists.marks.seen(), count)),
             );
         }
-        Some(Err(_)) => list = list.child(retry(s)),
         None => {
             list = list.child(motion::waiting(
                 words(/* tr */ "Loading").key("playlist-wait"),
             ))
         }
     }
+    let list = list.children(retries.then(|| retry(s))).children(advice);
     let list = col().w_full().shrink().min_h(0.).child(menu::guarded(list));
     let list = list.key("playlist-picks");
     let list = motion::fits(list, (high + foot).min(MOST), s.wheel.reduced.get());
@@ -568,7 +569,7 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
         .dialog
         .as_ref()
         .filter(|_| s.playlists.revision == revision)
-        .and_then(|d| d.library.as_ref()?.as_ref().ok())
+        .and_then(|d| d.library.as_ref())
         .and_then(|page| page.rows.get(index))
     else {
         return el();
@@ -805,7 +806,7 @@ fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
     ));
     let now = std::time::Instant::now();
     if let Some(dialog) = &mut s.playlists.dialog
-        && let Some(Ok(page)) = &mut dialog.library
+        && let Some(page) = &mut dialog.library
     {
         let before = page.rows.len();
         page.rows
@@ -827,7 +828,7 @@ fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
     let Some(Dialog {
         source,
         mode: Mode::Add(songs),
-        library: Some(Ok(page)),
+        library: Some(page),
         picks,
         ..
     }) = &s.playlists.dialog

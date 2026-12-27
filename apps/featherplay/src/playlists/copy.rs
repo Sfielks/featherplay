@@ -83,7 +83,7 @@ enum Songs {
     /// So many have come.
     Come(usize),
     Whole(Box<Playlist>),
-    Failed,
+    Failed(ApiError),
 }
 
 /// Whether the form can go, and what a press on its main button does then.
@@ -95,6 +95,13 @@ pub(super) enum Ready {
 }
 
 impl Copy {
+    pub(super) fn help(&self, s: &State) -> Option<El> {
+        let Songs::Failed(error) = &self.songs else {
+            return None;
+        };
+        crate::home::Trouble::of(error).action(s, "copy-sign-in", false)
+    }
+
     fn mismatch(&self) -> Option<(usize, u32)> {
         let Songs::Whole(p) = &self.songs else {
             return None;
@@ -112,7 +119,7 @@ impl Copy {
                 Ready::Again
             }
             Songs::Whole(p) if !p.tracks.is_empty() => Ready::Yes,
-            Songs::Failed => Ready::Again,
+            Songs::Failed(_) => Ready::Again,
             _ => Ready::Waits,
         }
     }
@@ -149,7 +156,7 @@ impl Copy {
         match &self.songs {
             Songs::Come(0) => (Glyph::Note, tr!("Reading the songs…").into()),
             Songs::Come(n) => (Glyph::Note, tr!("Reading the songs… {}", count(*n as u64))),
-            Songs::Failed => failed(),
+            Songs::Failed(_) => failed(),
             Songs::Whole(_) if self.ready() == Ready::Again => failed(),
             Songs::Whole(p) if p.tracks.is_empty() => {
                 (Glyph::Info, tr!("There are no songs to copy.").into())
@@ -318,7 +325,7 @@ pub(super) fn read(s: &mut State) {
             }
             Err(e) => {
                 log::warn!("a playlist wasn't read for a copy: {e}");
-                Songs::Failed
+                Songs::Failed(e)
             }
         };
         to(s, &reads, songs);
@@ -619,7 +626,7 @@ pub(super) fn preview(s: &mut State, source: Arc<Source>, list: PlaylistSummary,
     }
     copy.songs = match what {
         "reads" => Songs::Come(1200),
-        "failed" => Songs::Failed,
+        "failed" => Songs::Failed(ApiError::Network(String::new())),
         _ => Songs::Whole(Box::new(whole)),
     };
     let name = copy.list.title.clone();

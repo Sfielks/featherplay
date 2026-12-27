@@ -154,7 +154,7 @@ struct Dialog {
     /// Only submission from the selection bar or its menu consumes the picks.
     picks: bool,
     refreshing: bool,
-    library: Option<Result<LibraryRead<Vec<PlaylistSummary>>, featherplay_ytm::ApiError>>,
+    library: Option<LibraryRead<Vec<PlaylistSummary>>>,
 }
 
 #[derive(Clone)]
@@ -253,7 +253,7 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
             s.browse
                 .saves
                 .mend_destinations(&mut page.rows, std::time::Instant::now());
-            dialog.library = Some(Ok(page));
+            dialog.library = Some(page);
         }
     }
     if needs_library && s.signed_in && source.signed_in() {
@@ -284,7 +284,7 @@ fn destinations_read(
     s: &mut State,
     revision: u64,
     asked: std::time::Instant,
-    mut result: Result<LibraryRead<Vec<PlaylistSummary>>, featherplay_ytm::ApiError>,
+    result: Result<LibraryRead<Vec<PlaylistSummary>>, featherplay_ytm::ApiError>,
 ) {
     let Some(dialog) = s
         .playlists
@@ -295,57 +295,57 @@ fn destinations_read(
         return;
     };
     dialog.refreshing = false;
-    let known = dialog.library.as_ref().and_then(|r| r.as_ref().ok());
-    if let Ok(page) = &mut result {
-        // An omitted list can come on another page. An explicit loss of
-        // ownership takes effect immediately, even on an incomplete read.
-        if !page.complete
-            && let Some(old) = known
-        {
-            let present: HashSet<_> = page
-                .rows
-                .iter()
-                .map(|p| bare_playlist_id(&p.id.0))
-                .collect();
-            let missing: Vec<_> = old
-                .rows
-                .iter()
-                .filter(|p| !present.contains(bare_playlist_id(&p.id.0)))
-                .cloned()
-                .collect();
-            page.rows.extend(missing);
-        }
-        page.rows.retain(destination);
-        s.browse.saves.mend_destinations(&mut page.rows, asked);
-        if let Some(old) = known {
-            // Leave choices under the pointer. Retire a press if a row went away.
-            let order: std::collections::HashMap<_, _> = old
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (bare_playlist_id(&p.id.0), i))
-                .collect();
-            page.rows.sort_by_key(|p| {
-                order
-                    .get(bare_playlist_id(&p.id.0))
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-            if page.rows.len() < old.rows.len()
-                || old
-                    .rows
-                    .iter()
-                    .zip(&page.rows)
-                    .any(|(a, b)| !same(&a.id, &b.id))
-            {
-                s.playlists.revision = revision.wrapping_add(1);
-            }
-        }
-    } else if let Some(Ok(old)) = &mut dialog.library {
-        old.complete = false;
-        return;
+    let mut page = result.unwrap_or_else(|error| LibraryRead {
+        rows: Vec::new(),
+        complete: false,
+        error: Some(error),
+    });
+    let known = dialog.library.as_ref();
+    // An omitted list can come on another page. An explicit loss of
+    // ownership takes effect immediately, even on an incomplete read.
+    if !page.complete
+        && let Some(old) = known
+    {
+        let present: HashSet<_> = page
+            .rows
+            .iter()
+            .map(|p| bare_playlist_id(&p.id.0))
+            .collect();
+        let missing: Vec<_> = old
+            .rows
+            .iter()
+            .filter(|p| !present.contains(bare_playlist_id(&p.id.0)))
+            .cloned()
+            .collect();
+        page.rows.extend(missing);
     }
-    dialog.library = Some(result);
+    page.rows.retain(destination);
+    s.browse.saves.mend_destinations(&mut page.rows, asked);
+    if let Some(old) = known {
+        // Leave choices under the pointer. Retire a press if a row went away.
+        let order: std::collections::HashMap<_, _> = old
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (bare_playlist_id(&p.id.0), i))
+            .collect();
+        page.rows.sort_by_key(|p| {
+            order
+                .get(bare_playlist_id(&p.id.0))
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        if page.rows.len() < old.rows.len()
+            || old
+                .rows
+                .iter()
+                .zip(&page.rows)
+                .any(|(a, b)| !same(&a.id, &b.id))
+        {
+            s.playlists.revision = revision.wrapping_add(1);
+        }
+    }
+    dialog.library = Some(page);
 }
 
 fn destination(p: &PlaylistSummary) -> bool {
@@ -622,7 +622,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                 let rows = lists.into_iter().cycle().take(n).collect();
                 s.playlists.revision += 1;
                 if let Some(d) = &mut s.playlists.dialog {
-                    d.library = Some(Ok(LibraryRead::complete(rows)));
+                    d.library = Some(LibraryRead::complete(rows));
                 }
             }
             Err(_) => show(s, source, Mode::Add(some), ""),
@@ -631,7 +631,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         // of those can have a long name.
         "marks" => {
             let Some(Dialog {
-                library: Some(Ok(page)),
+                library: Some(page),
                 ..
             }) = &mut s.playlists.dialog
             else {
@@ -726,16 +726,20 @@ pub(crate) fn confirmed(
         }
     }
     // Keep an open picker's existing rows under the same keys and pointer.
+    let listed = s.home.sidebar_playlist(key);
     if let Some(Dialog {
         mode: Mode::Add(_),
-        library: Some(Ok(page)),
+        library,
         ..
     }) = &mut s.playlists.dialog
-        && !page.rows.iter().any(|row| same(&row.id, id))
+        && (makes || !matches!(listed, Some((_, false))))
     {
-        page.rows.push(list.clone());
+        let page = library.get_or_insert_with(|| LibraryRead::partial(Vec::new()));
+        if !page.rows.iter().any(|row| same(&row.id, id)) {
+            page.rows.push(list.clone());
+        }
     }
-    if makes || s.home.sidebar_playlist(key).is_none() {
+    if makes || listed.is_none() {
         let item = featherplay_ytm::HomeItem::Playlist(list.clone());
         if makes {
             crate::home::opened(s, &item);
