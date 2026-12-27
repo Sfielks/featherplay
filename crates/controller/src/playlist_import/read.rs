@@ -827,12 +827,16 @@ impl Found {
     ) -> Result<(), Unreadable> {
         let mut by_name: HashMap<String, usize> = HashMap::new();
         for mut row in rows(text, separator).skip(usize::from(header)) {
-            // Without headings a delimiter may belong to the address itself.
-            // Its other pieces can't be trusted as titles or artists either.
-            if !header && let Some(address) = row.iter().find(|cell| network(cell)) {
-                self.count_row()?;
-                self.leave_out(address);
-                continue;
+            // Without headings a delimiter may belong to the address itself, so what
+            // comes after one can't be trusted as a title or an artist either.
+            if !header && let Some(at) = row.iter().position(|cell| network(cell)) {
+                let after = |column: Option<usize>| column.is_some_and(|c| c >= at);
+                if columns.title.is_none() || after(columns.title) || after(columns.artist) {
+                    self.count_row()?;
+                    self.leave_out(&row[at]);
+                    continue;
+                }
+                row.truncate(at);
             }
             let mut take = |column: Option<usize>| {
                 column

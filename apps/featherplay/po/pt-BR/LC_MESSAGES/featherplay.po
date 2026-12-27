@@ -12060,3 +12060,11 @@ msgstr "Endereço de rede"
 
 msgid "Couldn't remove the import. Close any program using its files and try again."
 msgstr "Não foi possível remover a importação. Feche os programas que estão usando os arquivos e tente de novo."
+
+msgid "{n} import couldn't be read. Its file was put aside."
+msgid_plural "{n} imports couldn't be read. Their files were put aside."
+msgstr[0] ""
+"Não foi possível ler {n} importação. O arquivo dela foi guardado à parte."
+msgstr[1] ""
+"Não foi possível ler {n} importações. Os arquivos delas foram guardados à "
+"parte."

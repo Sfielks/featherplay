@@ -536,6 +536,15 @@ impl Save {
     }
 }
 
+/// The imports that a start couldn't open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Missing {
+    /// Another program had the file. The next start tries again.
+    pub later: usize,
+    /// Damaged, and put aside.
+    pub aside: usize,
+}
+
 impl Job {
     /// Of the playlists of `import`, those at `chosen`.
     pub fn new(id: u64, file: &str, import: Import, chosen: impl Fn(usize) -> bool) -> Self {
@@ -636,10 +645,13 @@ impl Job {
         }
     }
 
-    /// Keep the pair untouched on read errors, unknown versions and bad records.
+    /// Changes nothing on the disk unless every record that should be there is good.
     fn load(id: u64, config: &Path) -> io::Result<Self> {
         let invalid = || io::Error::from(ErrorKind::InvalidData);
         let mut job: Self = serde_json::from_slice(&fs::read(Self::path(id, config))?)?;
+        if job.version > VERSION {
+            return Err(ErrorKind::Unsupported.into());
+        }
         if job.version != VERSION || job.id != id || id == u64::MAX || job.saves == u64::MAX {
             return Err(invalid());
         }
@@ -682,6 +694,8 @@ impl Job {
                 .open(beside)?
                 .write_all(b"\n")?;
         }
+        // What a save that never got through, or one that was replaced, left behind.
+        Self::drop_beside(id, Some(job.saves), config);
         Ok(job)
     }
 
@@ -731,17 +745,20 @@ impl Job {
         fs::remove_dir_all(path)
     }
 
-    /// The newest first, and how many could not be read. Retry those next start.
-    pub fn load_all(config: &Path) -> (Vec<Self>, usize) {
+    /// The newest first, and how many are missing from them.
+    pub fn load_all(config: &Path) -> (Vec<Self>, Missing) {
+        let mut jobs = Vec::new();
+        let mut bad = Missing::default();
         let folder = match fs::read_dir(config.join(FOLDER)) {
             Ok(folder) => folder,
-            Err(e) => return (Vec::new(), usize::from(e.kind() != ErrorKind::NotFound)),
+            Err(e) => {
+                bad.later = usize::from(e.kind() != ErrorKind::NotFound);
+                return (jobs, bad);
+            }
         };
-        let mut jobs = Vec::new();
-        let mut bad = 0;
         for file in folder {
             let Ok(file) = file else {
-                bad += 1;
+                bad.later += 1;
                 continue;
             };
             let name = file.file_name();
@@ -753,7 +770,16 @@ impl Job {
             };
             match Self::load(id, config) {
                 Ok(job) => jobs.push(job),
-                Err(_) => bad += 1,
+                // A newer version made it and will find it as it was.
+                Err(e) if e.kind() == ErrorKind::Unsupported => {}
+                // Its songs stay beside it, so nothing that was in it is lost.
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::InvalidData | ErrorKind::UnexpectedEof)
+                        && featherplay_store::set_aside(&file.path(), "damaged").is_some() =>
+                {
+                    bad.aside += 1;
+                }
+                Err(_) => bad.later += 1,
             }
         }
         jobs.sort_unstable_by_key(|job| std::cmp::Reverse(job.id));

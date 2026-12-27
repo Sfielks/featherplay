@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{Action, Aside, UiEvent};
-use featherplay_controller::playlist_import::{Item, Job, Save, Step, Wish, search};
+use featherplay_controller::playlist_import::{Item, Job, Missing, Save, Step, Wish, search};
 use featherplay_controller::task;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
@@ -353,7 +353,7 @@ pub(crate) fn load(s: &mut State) {
     let (post, clears) = (s.post(), s.imports.clears);
     task::write_in_order(move || {
         let (jobs, bad) = Job::load_all(&folder);
-        if jobs.is_empty() && bad == 0 {
+        if jobs.is_empty() && bad == Missing::default() {
             return;
         }
         post.send(move |s: &mut State| {
@@ -362,10 +362,17 @@ pub(crate) fn load(s: &mut State) {
             }
             s.imports.jobs.extend(jobs);
             learn(s);
-            if bad > 0 {
+            if bad.aside > 0 {
+                s.notice(trn!(
+                    "{n} import couldn't be read. Its file was put aside."
+                        | "{n} imports couldn't be read. Their files were put aside." % bad.aside
+                ));
+            }
+            if bad.later > 0 {
                 s.notice(trn!(
                     "{n} import couldn't be read. Restart featherplay to try again."
-                        | "{n} imports couldn't be read. Restart featherplay to try again." % bad
+                        | "{n} imports couldn't be read. Restart featherplay to try again."
+                            % bad.later
                 ));
             }
         });

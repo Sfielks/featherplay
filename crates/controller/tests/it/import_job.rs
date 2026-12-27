@@ -10,6 +10,8 @@ use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, Track, TrackId,
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
 use tokio::time::Instant;
 
+const ASIDE: Missing = Missing { later: 0, aside: 1 };
+
 fn track(title: &str, seconds: u64) -> Track {
     Track {
         id: TrackId(format!("{title}-{seconds}")),
@@ -413,6 +415,10 @@ fn what_changed_since_is_kept_beside_the_whole_import() {
     job.whole().write(&home).unwrap();
     assert_eq!(Job::load_all(&home).0, [job]);
     assert_eq!(std::fs::metadata(beside().unwrap()).unwrap().len(), 0);
+    // A save that was cut off before its base leaves an empty part, which goes at the start.
+    std::fs::write(folder.join("7.99.more"), b"").unwrap();
+    assert_eq!(Job::load_all(&home).0.len(), 1);
+    assert!(!folder.join("7.99.more").exists());
     Job::remove(7, &home).unwrap();
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
 }
@@ -442,13 +448,16 @@ fn a_held_journal_or_base_keeps_the_last_answer() {
         .unwrap();
         if journal {
             let loaded = Job::load_all(&home);
-            assert!(loaded.0.is_empty() && loaded.1 == 1, "read the older base");
+            assert!(
+                loaded.0.is_empty() && loaded.1.later == 1,
+                "read the older base"
+            );
         } else {
             assert!(Job::remove(7, &home).is_err());
             assert!(Job::remove_all(&home).is_err());
         }
         drop(held);
-        assert_eq!(Job::load_all(&home), (vec![job], 0));
+        assert_eq!(Job::load_all(&home), (vec![job], Missing::default()));
     }
 }
 
@@ -462,14 +471,16 @@ fn a_bad_record_never_hides_or_truncates_a_later_one() {
     job.lists[0].leave_out(1);
     job.list(0).write(&home).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(Job::load_all(&home), (vec![], 1));
+    // The base goes aside once, and what was beside it stays whole.
+    assert_eq!(Job::load_all(&home), (vec![], ASIDE));
+    assert_eq!(Job::load_all(&home), (vec![], Missing::default()));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     let base = home.join("imports/7.json");
     let mut newer = serde_json::to_value(&job).unwrap();
     newer["version"] = 99.into();
     std::fs::write(&base, newer.to_string()).unwrap();
     std::fs::write(&path, b"{").unwrap();
-    assert_eq!(Job::load_all(&home), (vec![], 1));
+    assert_eq!(Job::load_all(&home), (vec![], Missing::default()));
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
     assert!(base.exists());
 }
@@ -486,8 +497,9 @@ async fn impossible_progress_is_withheld_after_replay() {
     let writing = wish.writing.as_mut().unwrap();
     writing.made.as_mut().unwrap().missing = vec![9];
     job.list(0).write(&home).unwrap();
-    assert_eq!(Job::load_all(&home), (vec![], 1));
-    assert!(home.join("imports/7.json").exists());
+    let base = home.join("imports/7.json");
+    let first = std::fs::read(&base).unwrap();
+    assert_eq!(Job::load_all(&home), (vec![], ASIDE));
     let path = home.join("imports/7.1.more");
     let record = std::fs::read(&path).unwrap();
     let mut part: serde_json::Value = serde_json::from_slice(&record).unwrap();
@@ -506,8 +518,9 @@ async fn impossible_progress_is_withheld_after_replay() {
         *damaged
             .pointer_mut(&format!("/List/1/writing/{field}"))
             .unwrap() = bad;
+        std::fs::write(&base, &first).unwrap();
         std::fs::write(&path, format!("{damaged}\n")).unwrap();
-        assert_eq!(Job::load_all(&home), (vec![], 1), "{field}");
+        assert_eq!(Job::load_all(&home), (vec![], ASIDE), "{field}");
     }
 }
 
@@ -525,7 +538,7 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     before.whole().write(&home).unwrap();
 
     let (mut jobs, bad) = Job::load_all(&home);
-    assert_eq!((jobs.len(), bad), (1, 0));
+    assert_eq!((jobs.len(), bad), (1, Missing::default()));
     let after = &mut jobs[0];
     assert_eq!(*after, before);
     let wish = &mut after.lists[0];
@@ -553,10 +566,10 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     assert_eq!(ids, ["one-200", "two-200", "near-100"]);
     assert_eq!((wish.counts().new, after.finished()), (0, false));
 
-    // A file that can't be read is kept for another start, and the others open.
+    // A damaged file is put aside, and the others open.
     std::fs::write(home.join("imports/8.json"), b"{").unwrap();
     let (jobs, bad) = Job::load_all(&home);
-    assert_eq!((jobs.len(), bad), (1, 1));
+    assert_eq!((jobs.len(), bad), (1, ASIDE));
     Job::remove(7, &home).unwrap();
     assert_eq!(Job::load_all(&home).0, []);
 
@@ -566,7 +579,7 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
         before.whole().write(&home).unwrap();
     }
     assert_eq!(Job::load_all(&home).0.len(), 60);
-    // All of them go, with the unreadable one.
+    // All of them go, with the one that was put aside.
     Job::remove_all(&home).unwrap();
     assert!(!home.join("imports").exists());
     Job::remove_all(&home).unwrap();

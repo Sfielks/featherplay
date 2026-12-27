@@ -202,6 +202,16 @@ async fn a_playlist_is_found_by_its_songs() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_empty_playlist_whose_answer_was_lost_is_found_too() {
+    let service = Service {
+        fates: Mutex::new(vec![Fate::Unanswered]),
+        ..Service::default()
+    };
+    let made = create_once(&service, &many(0)).await;
+    assert_eq!(made, Ok(PlaylistId("0".into())));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_sixth_namesake_can_make_recovery_ambiguous() {
     let new = many(2);
     let service = Service::default();

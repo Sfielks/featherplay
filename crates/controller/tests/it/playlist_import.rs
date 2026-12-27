@@ -166,6 +166,10 @@ fn a_file_is_read_as_a_person_would() {
         ("a.m3u", "#EXTINF:200 tvg-logo=\"https://example.invalid/a,PRIVATE\",Ana - Song\nhttps://example.invalid/b", long, 0),
         ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",
             "Song | Ana |  |  |  | ; Song | Ana |  |  |  | ", 0),
+        // Without headings only what stands before an address is sure.
+        ("a.csv", "Tide,Ana,https://example.invalid/a,PRIVATE\nDusk,Bo,https://example.invalid/b,PRIVATE\n",
+            "Tide | Ana |  |  |  | ; Dusk | Bo |  |  |  | ", 0),
+        ("a.csv", "https://example.invalid/a,PRIVATE,Ana\nDusk,Bo,\n", "Dusk | Bo |  |  |  | ", 1),
         // Headings in the languages of the exports, and none at all.
         ("a.csv", "Titel;Interpret;Dauer\nSong;Ana;3:20\n", long, 0),
         ("a.csv", "Nr.;Titel;Interpret\n1;Song;Ana\n", song, 0),

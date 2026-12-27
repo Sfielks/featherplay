@@ -171,7 +171,8 @@ On macOS, see [the folder locations](macos.md#building).
 
 A damaged settings file stays in the settings folder as `settings.toml.broken-<date>-<time>`,
 with what it holds, your pins included, until you delete it. Signing out leaves it there too.
-If an import can't be read, its files stay in place. featherplay tries again at the next start.
+A damaged import stays beside the others in the same way. If another program has its file,
+featherplay tries again at the next start.
 
 Signing out of YouTube Music removes the session, the library pages and the positions of
 podcast episodes you heard while signed in. The queue, the pins, the

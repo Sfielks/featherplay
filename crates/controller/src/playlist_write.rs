@@ -285,7 +285,7 @@ async fn identify(
     let Some(id) = candidates.next() else {
         return Ok(None);
     };
-    if id.0.is_empty() || songs.is_empty() || candidates.next().is_some() {
+    if id.0.is_empty() || candidates.next().is_some() {
         return Ok(None);
     }
     let Listed(rows, privacy) = account.songs(&id).await?;
