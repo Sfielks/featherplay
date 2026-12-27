@@ -29,6 +29,7 @@ fn repeats_are_distinct_starts_and_only_confirmed_ratings_follow_them() {
     q.observe(&start);
     q.previous.refresh(&track(2));
     assert!(q.previous.tracks.is_empty());
+    q.observe(&UiEvent::TrackStarted(Box::new(track(2))));
     q.observe(&start);
     q.observe(&UiEvent::RatingResult(
         song.id.clone(),
@@ -41,11 +42,10 @@ fn repeats_are_distinct_starts_and_only_confirmed_ratings_follow_them() {
     q.observe(&UiEvent::RatingResult(song.id, None));
     q.observe(&UiEvent::TrackStarted(Box::new(track(3))));
     let p = &mut q.previous;
-    assert_eq!(p.tracks.len(), 2);
-    assert_eq!(p.tracks[0].title, song.title);
-    assert_eq!(p.tracks[1].title, "Updated");
+    let titles: Vec<_> = p.tracks.iter().map(|t| &*t.title).collect();
+    assert_eq!(titles, ["Song 1", "Song 2", "Updated"]);
     p.toggle(p.revision);
-    for i in 0..2 {
+    for i in [0, 2] {
         assert_eq!(p.shown(i, p.revision).unwrap().like, LikeStatus::Like);
     }
 }
