@@ -1,6 +1,6 @@
 # What featherplay does
 
-This guide covers the Rune interface in [builds from source](../README.md#build-from-source).
+This guide covers featherplay's Rune interface.
 If you installed 0.11.1, see the [guide for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
 [Coming from Pear Desktop](coming-from-pear.md) compares the controls by plugin.
 
@@ -205,6 +205,8 @@ rest** again to continue with that visibility.
 ## Listen
 
 - With nothing playing, **Find music** in the player bar puts you in the search field.
+  Offline, the bar offers **Try again**. If you're following a host in Listen together,
+  it shows **Room details** so you can get back to the room.
 - Click the cover or the title in the player bar, or press `F`, for **Now playing**. Click an artist's name
   in the bar to visit their page. **More** holds controls that don't fit in the bar.
   The list you started shows which song is loading, playing or paused. If a song appears
@@ -288,6 +290,8 @@ rest** again to continue with that visibility.
 - Turn on the sleep timer in Settings > Playback to add it to **More** in the player
   bar and the tray menu. Fade out and pause in 15, 30, 45 or 60 minutes, or at the end
   of the song, album or playlist. In a room, a guest's timer pauses only their player.
+  The pause time follows your system's 12-hour or 24-hour clock, as do Stats and the
+  times shown when an import or update check has to wait.
 - In Settings > Sound > **Streaming quality**, **High** prefers Opus and **Standard**
   prefers AAC. A video YouTube dubs into other languages plays its original audio.
 - In Settings > Playback, **Prefer song versions** plays the song in place of its music
@@ -391,9 +395,9 @@ All off until you turn them on, except Match song volumes.
 - **Start when you sign in to Windows** in Settings > General is off by default. Turn it
   on to open featherplay paused when you sign in. With **Start in the tray** it shows
   only the tray icon.
-- The window remembers its size and position. It can be as narrow as 480 pixels. As
-  it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
-  the current page until you close it.
+- The window remembers its size and position. At 100% zoom it can be as narrow as
+  480 pixels. As it gets narrower the sidebar folds to icons, then to a menu, and
+  **Up next** opens over the current page until you close it.
 - Turn on **Song notifications** in Settings > General. Set **Global hotkeys**
   in Settings > Keyboard. If another app uses one of your keys, Settings says which
   one. You can record a new shortcut while the others keep working. The recorder
@@ -446,8 +450,9 @@ All off until you turn them on, except Match song volumes.
   code** and read it out. As the host you can remove somebody with the small button on
   their picture, and lock the room. Under Settings > Playback you also choose what your rooms start with: who can pause
   and skip, and whether to skip a song when more than half the guests can't hear it.
-  Guests can pause just for themselves. If their output disappears or their sleep timer
-  runs out, they stay paused until they press Play or **Catch up**.
+  As a guest you can switch between connected outputs and keep following the host.
+  If you pause, or if your sleep timer or a disconnected device pauses playback,
+  you stay in the room. Press **Play** or **Catch up** to follow the host again.
 - Your name in the sidebar opens a menu with your Google account's channels, **Switch Google
   account** and **Sign out**. While you're signed in, what you play goes in your
   account's History, as on the web and the phone. Turn this off

@@ -57,11 +57,10 @@ release every few days since 3 November 2026. Windows is the main platform; the
 [built from source](docs/macos.md) but has no download yet. In English and Português (Brasil).
 Free and open source under the [MIT licence](LICENSE).
 
-The screenshots and measurements here are for released versions. If you
-[build from source](#build-from-source), you'll get the new [Rune](https://github.com/anomalyco/rune)
-interface. The [feature guide](docs/features.md) covers the new layout, shortcuts and
-settings, including [playlist imports](docs/features.md#import-a-playlist) and
-[Up next](docs/features.md#up-next).
+The [feature guide](docs/features.md) covers the new [Rune](https://github.com/anomalyco/rune)
+interface, from [importing a playlist](docs/features.md#import-a-playlist) to
+[replaying an earlier song](docs/features.md#up-next). The screenshots here show the
+previous interface.
 
 > [!NOTE]
 > **Unofficial.** featherplay isn't made, endorsed or supported by Google or YouTube. It uses
@@ -86,8 +85,7 @@ every day and leaves the rest out.
   </tr>
 </table>
 
-Pear does much more. If you rely on picture-in-picture or a full-window visualizer, Pear is
-the better choice, and if you watch the videos, use YouTube Music itself.
+Pear also offers picture-in-picture. If you watch the videos, use YouTube Music itself.
 
 ## How light?
 
@@ -128,7 +126,7 @@ same Windows PC. Lower is better.
     <td valign="top">Runs from any folder and needs nothing installed.</td>
   </tr>
   <tr>
-    <td valign="top">Updates itself in the background; you click <b>Restart to update</b>.</td>
+    <td valign="top">Downloads updates in the background. Click <b>Restart to update</b> to install one.</td>
     <td valign="top">Tells you when a new version is out.</td>
   </tr>
 </table>
@@ -156,8 +154,8 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
 
 ## Features
 
-The controls below are for builds from source. For the released player, see
-[featherplay 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
+If you still use 0.11.1, see the
+[guide to the older interface](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
 
 <table>
   <tr>
@@ -268,7 +266,8 @@ fade when you change songs yourself.
 - [Themes](docs/themes.md) include Catppuccin Mocha and Latte, Dracula, Nord, Gruvbox Dark and Light,
   or your own as a small TOML file.
 - **Lyrics glow and depth** highlights the line being sung.
-- **Player bar visualizer** has **Bars** and **Line**. It's off by default.
+- **Player bar visualizer** has **Bars** and **Line**. It's off by default. Press
+  `F11` in **Now playing** to see it below the cover in full screen.
 - Small, Medium or Large cards, zoom from 80% to 150%, Reduce motion, High contrast,
   Mono and Balance.
 - English or Português (Brasil), following your system's language unless you pick one.
@@ -311,10 +310,9 @@ to weigh before you use your main account.
 
 Most of Pear's plugins are settings in featherplay: the scrobbler, taskbar controls,
 SponsorBlock, Discord Rich Presence, synced lyrics, the equalizer, crossfade, skip silences,
-playback speed, album colours, the API server and Amuse, among others. Not there, or only in
-part: a full-window visualizer (featherplay has one in the player bar), Transparent Player
-beyond Mica, picture-in-picture and Clock. Listen together is featherplay's version of
-Music Together.
+playback speed, album colours, the visualizer, the API server and Amuse, among others.
+Listen together is featherplay's version of Music Together. Transparency is limited to
+Mica and Mica Alt on Windows 11. There's no picture-in-picture or Clock plugin.
 [Coming from Pear](docs/coming-from-pear.md) goes through every plugin, row by row.
 
 ## Linux (experimental)
@@ -435,7 +433,7 @@ macOS: [featherplay on macOS](docs/macos.md#building).
 
 ## Credits
 
-- [Rune](https://github.com/anomalyco/rune) draws the interface in builds from source.
+- [Rune](https://github.com/anomalyco/rune) draws the interface.
 - [ytmapi-rs](https://github.com/nick42d/youtui), a Rust port of
   [ytmusicapi](https://github.com/sigma67/ytmusicapi), talks to YouTube Music.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) and its challenge solver scripts

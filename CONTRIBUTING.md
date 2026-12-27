@@ -373,9 +373,13 @@ configurations write a binary named `featherplay`.
 For UI changes, attach before and after images in both themes. Compare 1100×760,
 1568×980 and 2560×1440. Check the minimum window size (480×600) too, especially
 with Up next open. Take sizes, type and colours from `ui/tokens.rs`, `ui/look.rs` and
-`ui/size.rs` instead of writing new numbers in a view. For colour changes, check light and dark palettes on Home and in
-Settings. For player bar changes, check its visualizer settings. Verify window placement,
-tray interaction, system integration and GPU rendering in the native build.
+`ui/size.rs` instead of writing new numbers in a view. Music pages share
+`stage::Column` and use `Class::lead` or `Class::title_lead` for the first row.
+For colour changes, check light and dark palettes on Home and in Settings, then
+skip a song with Now playing open and watch the page and player bar change together.
+Check the visualizer in the bar and in full screen (`F11` in Now playing). Verify
+window placement, tray interaction, system integration and GPU rendering in the
+native build.
 
 ### The gallery of parts
 

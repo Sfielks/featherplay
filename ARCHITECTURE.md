@@ -62,6 +62,9 @@ Under `apps/featherplay/src/`, start with these modules.
   The pictures in the lyrics menu form a horizontal group inside a vertical one.
   `lyrics/menu.rs` returns the focus to the selected picture from either end of the list.
   Only form answers share a sliding ground in `ui/parts/slots.rs`.
+  `stage::Column` centres the music pages on the same left edge, up to
+  `browse::PAGE_WIDTH`. Shorter lists keep that edge. Settings uses the full width
+  for its sections and form.
   The sidebar and the top row are one frame. `shell/sheet.rs` draws the page's ground on
   it, `Class::lead` says how far below its edge every page begins, and `ui::from_edge`
   puts that on the page's own list and on a cover column beside it, whose content fades
@@ -173,8 +176,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `queue/picks.rs` has the songs that are chosen together, the row with the focus and the keys of a
   row. `queue/room.rs` moves the rows that make room for a song or close over one that went. They
   also give way to a song that is dragged, and stay there after the drop until that edit is
-  answered. `queue/drops.rs` takes what a hand brings from a page (`Carry`), over the list as
-  one target and on the button as another. The place is a `Gap`, the two songs it is between. It is
+  answered. `carry.rs` represents dragged songs, albums and playlists, including covers
+  from Search and the shelves on Home, Explore and artist pages. `queue/drops.rs`
+  handles drops on the button and between songs. A `Gap` identifies the two songs on
+  either side of a drop. It is
   chosen when the hand moves against the list, by the pointer or by a scroll of the user's, and by
   nothing else: when the list changes the place goes with its songs, and there is none once both
   are gone. The window or the controller refuses the drop then (`QueueInfo::refused`), and saying so
@@ -244,8 +249,8 @@ Under `apps/featherplay/src/`, start with these modules.
   off, which is later while someone skips along. `controls/flow.rs` is the one clock of the
   colours: it says whose they are and how far they have come, at `speed::LIGHT` or, in a
   crossfade, as long as the sound takes. The page and the bar only read it, so they change
-  together. They leave the cover by one law, `Change` in `ui/light.rs`: `Change::PAGE` for the
-  ground and `Change::BAR` for the bar.
+  together. In `ui/light.rs`, `Change::between` blends the two colours directly in
+  OKLab. `Change::PAGE` and `Change::BAR` control how the colour spreads from the cover.
 - `lyrics/page/` lays out and moves the words on that page and knows nothing of the app.
   `lyrics/page/back.rs` is the way back to the line that is sung, once someone has read ahead.
   `lyrics/mount.rs` hands it the song, the clock and the inks. `lyrics/menu.rs` holds what can
@@ -1102,12 +1107,17 @@ own music.youtube.com page loads renew it (connect, refresh, and the reload befo
 their Set-Cookie session cookies replace theirs by name, attributes dropped, deletions
 ignored; ytmapi-rs drops the API replies' headers. The controller saves a changed header in
 order after comparing the stored header with its predecessor or the last header this
-session saved. A refused read is sent once more after the
-page reload; a second refusal is checked with another account request. Signed out ends the
-session; signed in fails only account reads (library, history, Liked songs, identities) as
-refused, while catalogue reads get a signed-out reply as before (a 401/403 answer, with no
-catalogue in it, is refused too); an unclear answer keeps the session. A history page that
-only asks to sign in counts as a refusal too. Writes are never replayed.
+session saved.
+
+After an authentication refusal, `read_account` renews the session and retries the read
+once. A History page that only asks for sign-in counts as a refusal. A failed renewal,
+second refusal or refused write prompts an independent check of the account menu or
+switcher (`crates/ytm/src/api/check.rs`). A signed-out response or a complete Google
+sign-in page at a recognised address indicates expiry. A consent page leads to **Open
+in browser**, which opens a fixed YouTube Music address. An inconclusive reply leaves
+the session in place. If the account is still signed in, a refused account read fails
+but a catalogue read can use the signed-out result. A 401 or 403 without catalogue
+data still fails. Writes are never replayed.
 
 Sign-out tries to write `clear` to `{config}/signed-out`, starts deleting the saved
 login, then clears the library. If the clear fails, the controller remembers until

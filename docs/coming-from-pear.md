@@ -1,7 +1,7 @@
 # Coming from Pear Desktop
 
 This compares [Pear Desktop](https://github.com/pear-devs/pear-desktop)'s plugins with
-featherplay's [Rune interface in builds from source](features.md). If you installed 0.11.1,
+featherplay's [Rune interface](features.md). If you installed 0.11.1,
 see the [comparison for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/coming-from-pear.md).
 
 | Pear plugin | featherplay |
@@ -35,6 +35,6 @@ see the [comparison for that version](https://github.com/candygoogy/featherplay/
 | In-App Menu, Navigation, Unobtrusive Player, Performance Improvement | featherplay has its own menus and a Back button. Closing the window can keep it playing in the tray. |
 | Do Not Track, Auth Proxy | Not needed: featherplay has no telemetry. |
 | Video Quality Changer, Captions Selector | Not needed: there is no video. |
-| Visualizer | **Partly.** Choose Bars (spectrum) or Line (waveform) in Settings > Look > Player bar visualizer. It's off by default. There's no full-window visualizer. |
+| Visualizer | **Built in.** Choose Bars (spectrum) or Line (waveform) in Settings > Look > Player bar visualizer. It's off by default. In Now playing, press `F11` to move it below the cover in full screen. |
 | Picture-in-picture, Clock | Unavailable. The mini player has **Keep on top**. |
 | Music Together | **Built in.** Open **Listen together** in the header and share the room link or code. Everyone streams the music separately. The host chooses who controls playback. Guests can always pause for themselves, then **Catch up**. [What the relay shares](privacy.md#listen-together). |

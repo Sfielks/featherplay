@@ -12,7 +12,7 @@ the port of Pear Desktop's API Server. Use **Port** to change it.
 
 Every request needs a token. Choose **Copy token** (**Copy** in 0.11.1) to put it on the
 clipboard. Settings shows its last four characters, so you can tell it from an older one.
-In builds from source, choose **Regenerate…** under **Regenerate access token**, then
+Choose **Regenerate…** under **Regenerate access token**, then
 **Regenerate** to replace it and disconnect apps using the old one. If your system's
 credential store can't save the new token, featherplay says so.
 

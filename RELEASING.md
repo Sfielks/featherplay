@@ -24,6 +24,11 @@ own change, before or after (CONTRIBUTING.md, "Moving to a new Rust").
    [X.Y.Z]: https://github.com/candygoogy/featherplay/compare/vPREVIOUS...vX.Y.Z
    ```
 
+The Linux build fills the AppStream release entry in
+`packaging/linux/dev.candygoogy.featherplay.metainfo.xml` from the crate version and
+the dated changelog heading. Leave the placeholders in the template. Check the
+generated date, as `build-linux.sh` falls back to the commit date if the heading is missing.
+
 The README and the website change later (step 4): they link to the release's files and show
 their sizes, which only exist once the release has built them.
 
@@ -147,9 +152,11 @@ variables > Actions, and re-run the workflow.
 
 ## 4. Check the draft
 
-Write one plain line beginning with `New: ` in the release notes. Keep the rest of that
-line to 80 characters. The update card shows it as written, without Markdown. Leave it
-out when there is no feature to highlight.
+The workflow writes the platform instructions and SHA256 list. Keep the checksums
+and check that the instructions match this release. For Linux packages, **Install
+update** opens the desktop installer. A writable AppImage offers **Restart to update**.
+For a feature release, add one plain line beginning with `New: ` above the file list.
+Keep the rest of that line to 80 characters. The update card shows it without Markdown.
 
 Download the draft's files into an empty folder and check them:
 
@@ -221,9 +228,9 @@ If the draft's files change after signing (a re-run of the workflow), sign again
 
 Make one commit with these changes, and push it after publishing (step 5):
 
-- In `README.md`, update the installer link and file name, the `Get-FileHash` example
-  and the link to the last release's feature guide. Put the installer and portable
-  file sizes in **Download**, in MB of 1,048,576 bytes to two decimals. Repeat the
+- In `README.md`, update the installer link and file name and the `Get-FileHash` example.
+  Keep links for readers on older interfaces pointed at their own guides. Put the
+  installer and portable file sizes in **Download**, in MB of 1,048,576 bytes to two decimals. Repeat the
   installer size in the **Download** row of **How light?**.
 - Keep the measured version separate from the download version. When you measure
   again, update the three figures under the pitch, the table heading, figures and

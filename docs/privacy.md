@@ -3,20 +3,20 @@
 featherplay sends no telemetry. It uses a relay for [Listen together](#listen-together).
 Other connections depend on what you're playing and which features you use.
 
-The settings below are for [builds from source](../README.md#build-from-source).
 See [Privacy in 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/privacy.md)
-for the released interface.
+for the older version.
 
 ## What featherplay connects to
 
 - **YouTube Music, YouTube and Google**, for your music, covers, streams and sign-in.
   When you're signed in, featherplay also uses your session on www.youtube.com to check
   which playlists already contain a song and to find liked videos missing from YouTube Music.
-  Streams are
-  looked up without your account; only a song YouTube restricts by age, or a lookup that hits
-  YouTube's bot check on a VPN or proxy, is looked up again as your signed-in account, as
-  YouTube Music's own player does (a bot-checked route stays on the signed-in lookup for 30
-  minutes, or until you change your proxy or DNS setting). Signed in, a song you play for more
+  If a signed-in request is refused, featherplay can ask for your account menu or
+  channel list to check whether the session has expired.
+  By default featherplay looks up streams without your account. It uses your account
+  for age-restricted songs or if YouTube asks you to sign in to confirm you're human.
+  If that check succeeds, the player keeps using your account on that route for 30
+  minutes or until you change your proxy or DNS setting. Signed in, a song you play for more
   than a few seconds goes in your account's History, as it does from the web player, with
   **Add what I play to my history** on (Settings > Account, on by default). Off or signed
   out, featherplay reports no plays.
@@ -49,12 +49,13 @@ for the released interface.
 - **GitHub, for featherplay's own updates.** With **Check automatically** on in Settings >
   About (the default), featherplay checks daily and when songs keep failing. It looks for a
   newer version or a known playback problem, and sends nothing but its own version.
-  **Check now** asks on demand. With **Install
-  updates automatically** on, the Windows installation, a writable AppImage and the
+  **Check now** asks on demand. With **Download updates automatically** on,
+  the Windows installation, a writable AppImage and the
   `.deb` or `.rpm` copy download the new version from the release
   (the setup, the AppImage, or the package of the same kind) into featherplay's cache, only
   from the project's release files on GitHub, and only after the release's signed checksums
-  match. A package goes to your desktop's installer when you click Install update;
+  match. Choose **Restart to update** on Windows or in the AppImage. For a package,
+  **Install update** opens your desktop's installer.
 - **Lyrictified** (api.lyrictified.xyz, a lyrics service run by an independent developer) and
   **Unison** (Better Lyrics' community lyrics, unison.betterlyrics.org), for lyrics timed by
   the word, only with **Lyrics timed by the word** on (Settings > Lyrics, or **Word by word**

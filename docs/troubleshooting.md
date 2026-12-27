@@ -7,7 +7,6 @@ because most people meet it there; the README also has a short version of
 The questions people ask before installing are answered on
 [the website](https://featherplay.candygoogy.dev/#questions).
 
-The steps below use the settings in [builds from source](../README.md#build-from-source).
 For 0.11.1, see [Troubleshooting for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/troubleshooting.md).
 
 ## Going back to 0.11.1
@@ -52,9 +51,11 @@ names the addresses outside Google's own ranges that YouTube's servers resolve t
   wrapper or a policy may override that. Try Firefox, or **Paste from any browser**.
 - **Nothing happens once you've signed in in a browser:** close the browser window
   featherplay opened. featherplay reads the session only once that browser has closed.
-- **"Your sign-in works for this run only" on Linux.** featherplay couldn't save the session
-  in your keyring. It holds the session in memory until it quits. Check that GNOME Keyring,
-  KWallet or another Secret Service is running, then sign in again.
+- **Google asks for consent.** Choose **Open in browser** and review the choices on
+  YouTube Music. A refused request alone doesn't mean your session expired.
+- **"featherplay couldn't save your sign-in" on Linux.** The session lasts until
+  featherplay quits. Check that GNOME Keyring, KWallet or another Secret Service is
+  running, then sign in again.
 
 ## The window won't draw properly
 

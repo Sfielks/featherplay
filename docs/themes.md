@@ -1,8 +1,7 @@
 # Themes
 
-In [builds from source](../README.md#build-from-source), choose **Settings > Look >
-Theme**. The Default theme follows your choice of Dark, Light or System. Other themes have
-their own light or dark colours. For the released interface, see
+Choose **Settings > Look > Theme**. The Default theme follows your choice of Dark,
+Light or System. Other themes have their own light or dark colours. For the older layout, see
 [Themes in 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/themes.md).
 
 Built in and your own themes are by [babaruh](https://github.com/babaruh)

@@ -67,7 +67,7 @@ opened.
 | Font | Licence | Source |
 |---|---|---|
 | Manrope | SIL Open Font License 1.1 | https://github.com/googlefonts/manrope |
-| Inter 4.1, a Latin subset | SIL Open Font License 1.1 | https://github.com/rsms/inter |
+| Inter 4.1, a Latin subset (Linux builds) | SIL Open Font License 1.1 | https://github.com/rsms/inter |
 
 The [font licences](#font-licences) below come from `apps/featherplay/ui/fonts/`.
 
@@ -166,8 +166,8 @@ SOFTWARE
 ## Opus decoder
 
 Opus streams are decoded by the `opus-decoder` crate (MIT OR Apache-2.0), a Rust port of
-libopus, built from a modified copy in `vendor/opus-decoder/` (a faster FFT, a 32-bit
-collapse mask and more; see its `VENDORED.md`). libopus is under the BSD 3-Clause License:
+libopus. Changes in `vendor/opus-decoder/` include a faster FFT and a 32-bit collapse mask.
+See its `VENDORED.md` for the full list. libopus is under the BSD 3-Clause License:
 
 ```
 Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,

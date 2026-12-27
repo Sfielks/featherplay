@@ -4,9 +4,9 @@ You don't need an account to listen. You can search, browse Home, artists, album
 playlists, start a radio and read lyrics. Sign in for your library, liked songs, history
 and playlists.
 
-In [builds from source](../README.md#build-from-source), choose **Sign in** in the sidebar.
+Choose **Sign in** in the sidebar.
 If you're already signed in, choose your name there, then **Switch Google account**, to see
-the same options. For the released interface, see
+the same options. For the older layout, see
 [Signing in with 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/signing-in.md).
 
 - **Sign in with Google**, on Windows, opens Google's page beside the player. It uses
@@ -49,6 +49,11 @@ access to your account as a signed-in browser, so treat it like a password.
 When YouTube Music renews the session cookies as featherplay loads its page, featherplay
 updates the saved copy. If featherplay can't confirm that it saved your sign-in,
 you can still listen for this run. You'll need to sign in again next time.
+
+If YouTube Music refuses a request, featherplay checks whether you're still signed in.
+An unclear answer leaves your sign-in in place. If Google asks for consent, choose
+**Open in browser** to review your choices on YouTube Music.
+
 To remove it, choose your name in the sidebar, then **Sign out**, and **Sign out** again in
 the question that follows. This also clears the library cache and the positions of
 podcast episodes you heard while signed in. Profiles under the same system account
