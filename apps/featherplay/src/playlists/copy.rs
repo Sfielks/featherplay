@@ -390,11 +390,12 @@ pub(crate) fn success(s: &State, id: &PlaylistId, message: Message, created: boo
     }
     let source = s.source();
     let key = bare_playlist_id(&id.0).to_owned();
-    message.act(s.tr("Delete…"), move |s| {
+    let delete = move |s: &mut State| {
         if menus::current(s, &source) && !crate::account::pending(s) {
             sidebar_edit(s, &key, true);
         }
-    })
+    };
+    message.act(s.tr("Delete…"), delete).plain()
 }
 
 /// A first count can lag behind a successful write. Only a later check

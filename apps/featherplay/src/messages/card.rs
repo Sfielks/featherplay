@@ -106,7 +106,7 @@ impl Lay {
         let from = edge + side + OUT[message.covers.len().saturating_sub(1)] + 12.;
         let names = message.acts.iter();
         let acts: Vec<_> = names
-            .map(|act| wide(&act.name, Type::Button.style()) + if act.aside { 12. } else { 28. })
+            .map(|act| wide(&act.name, Type::Button.style()) + if act.plain { 12. } else { 28. })
             .collect();
         let gaps = BETWEEN * acts.len().saturating_sub(1) as f32;
         let beside = acts.iter().sum::<f32>() + gaps;
@@ -152,7 +152,7 @@ impl Lay {
                 if x < right && x - wide < edge {
                     (x, rows) = (right, rows + BUTTON + BETWEEN);
                 }
-                let left = if act.aside { edge + 4. } else { x - wide };
+                let left = if act.plain { edge + 4. } else { x - wide };
                 places.push([left, head + rows, wide]);
                 x -= wide + BETWEEN;
             }
@@ -393,7 +393,7 @@ impl Face<'_> {
         for (i, (act, [x, y, wide])) in message.acts.iter().zip(&self.lay.acts).enumerate() {
             let last = ["said-act-0", "said-act-1", "said-act-2"][i.min(2)];
             let say = Say::new(if self.last { last } else { act.key }, &act.name);
-            let button = if act.aside {
+            let button = if act.plain {
                 button::words(Inks::plain(look), look, say, false)
             } else {
                 button::pill(look, say, act.strong, None)
@@ -404,7 +404,7 @@ impl Face<'_> {
             } else {
                 button.on_aimed_press(aim, move |s: &mut State, _| press(s, id, i))
             };
-            all.push((button.absolute(*x, *y), !act.aside));
+            all.push((button.absolute(*x, *y), !act.plain));
         }
         if let Some(key) = message.close.filter(|_| message.mark != Mark::Update) {
             let [x, y] = self.lay.close;

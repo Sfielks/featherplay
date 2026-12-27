@@ -39,8 +39,10 @@ pub(crate) struct Act {
     pub name: String,
     /// The answer the app needs.
     pub strong: bool,
-    /// The message stays, and this stands at its left end.
+    /// The message stays when this is pressed.
     pub aside: bool,
+    /// Without a ground, and at the left when the buttons have their own row.
+    pub plain: bool,
     act: Do,
 }
 
@@ -223,9 +225,14 @@ impl Message {
         if self.acts.is_empty() {
             self.act(name, act)
         } else {
+            let first = !self.acts[0].plain;
             let mut message = self.button("notice-open", name, false, act).aside();
             // Secondary actions sit at the left when the buttons have their own row.
-            message.acts.rotate_right(1);
+            if first {
+                message.acts.rotate_right(1);
+            } else if let Some(open) = message.acts.last_mut() {
+                open.plain = false;
+            }
             message
         }
     }
@@ -247,6 +254,7 @@ impl Message {
             name: name.into(),
             strong,
             aside: false,
+            plain: false,
             act: Rc::new(act),
         });
         self
@@ -256,6 +264,15 @@ impl Message {
     pub(crate) fn aside(mut self) -> Self {
         if let Some(act) = self.acts.last_mut() {
             act.aside = true;
+            act.plain = true;
+        }
+        self
+    }
+
+    /// The button it has last gives way to the one that follows.
+    pub(crate) fn plain(mut self) -> Self {
+        if let Some(act) = self.acts.last_mut() {
+            act.plain = true;
         }
         self
     }
