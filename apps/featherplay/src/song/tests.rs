@@ -458,15 +458,26 @@ fn the_song_and_its_controls_stay_clear_of_up_next() {
                 crate::i18n::Language::new(&s.settings);
             });
             for scale in [1., 1.5, 2.] {
-                for w in [480., 420., 360.] {
+                rt.set_viewport((480., 400.), scale);
+                rt.step_headless(0.1);
+                // Leave four points after the room and two before the caption.
+                // Both languages must fit alongside More or move into it together.
+                let [x, _, room, _] = rt.presented("song-room").unwrap().0;
+                let caption = rt.presented("caption").map_or(0., |(r, _)| r[2]);
+                let boundary = x + room + 4. + 3. * BUTTONS + 2. + caption;
+                for w in [480., 420., 360., boundary, boundary - 1.] {
                     rt.set_viewport((w, 400.), scale);
                     rt.step_headless(0.1);
                     check(&rt, (w, 400.), false, &format!("pt-BR {w} at {scale}"));
                     let languages = ["lyrics-translation-toggle", "lyrics-romanization-toggle"];
                     for key in languages {
-                        assert_eq!(rt.find(key).is_some(), w == 480., "{key} in header at {w}");
+                        assert_eq!(
+                            rt.find(key).is_some(),
+                            w >= boundary,
+                            "{key} in header at {w}"
+                        );
                     }
-                    if w < 480. {
+                    if w < boundary {
                         rt.click("lyrics-menu");
                         rt.step_headless(0.1);
                         for key in languages {
