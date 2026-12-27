@@ -195,7 +195,7 @@ impl Drop for Browse {
 #[derive(Clone)]
 struct Left {
     first_seen: [u8; 4],
-    shelves: HashMap<usize, f32>,
+    shelves: HashMap<usize, usize>,
     sort: PlaylistSort,
     direction: SortDirection,
     find: String,
@@ -213,7 +213,8 @@ enum Open {
 struct Order {
     /// In All, kinds first drawn together keep tab order. Later ones follow.
     first_seen: std::cell::Cell<[u8; 4]>,
-    shelves: HashMap<usize, f32>,
+    /// First card of each horizontal shelf, independent of the current stride.
+    shelves: HashMap<usize, usize>,
     find: TextEdit,
     /// The Library's field is out, also while it is empty.
     finding: bool,

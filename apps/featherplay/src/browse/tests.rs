@@ -2275,6 +2275,50 @@ fn the_first_whole_library_card_stays_put_across_column_changes() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn an_artists_albums_keep_the_first_card_beside_up_next() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("artist", true).unwrap();
+    let Rows::Cards(items) = &mut s.browse.content.groups[1].rows else {
+        panic!()
+    };
+    items.resize(27, items[0].clone());
+    let id = card_id(&items[6]).to_owned();
+    let card = |i| format!("browse-card-1-{i}-{id}");
+    let mut rt = still(s, (808., 1400.));
+    let shelf = format!("shelf-{}-1", rt.state.browse.generation);
+    let turn = |rt: &mut rune::Runtime<State>, dir| {
+        rt.click(&format!("{shelf}-{dir}"));
+        rt.frame(0.25);
+        rt.frame(0.25);
+    };
+    let first = |rt: &rune::Runtime<State>, i| {
+        let left = rt.presented(&shelf).unwrap().0[0];
+        let x = rt.presented(&card(i)).unwrap().0[0];
+        assert!((x - left).abs() < 0.1, "card {i} at {x} vs {left}");
+    };
+    turn(&mut rt, 1);
+    turn(&mut rt, 1);
+    first(&rt, 6);
+    for _ in 0..2 {
+        rt.update(|s, _| s.toggle_queue());
+        rt.frame(0.);
+        rt.frame(0.25);
+        first(&rt, 6);
+    }
+    rt.set_viewport((640., 1400.), 1.);
+    rt.frame(0.);
+    first(&rt, 6);
+    // Four cards fit. From the last full page, go back four cards.
+    for _ in 0..5 {
+        turn(&mut rt, 1);
+    }
+    first(&rt, 23);
+    turn(&mut rt, -1);
+    first(&rt, 19);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn small_artist_and_library_shelves_reach_the_page_edge() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (page, width, open) in [

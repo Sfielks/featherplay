@@ -410,6 +410,8 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
                 el()
             },
         )
+        // The arrows need a whole page of snap targets on either side.
+        .virtual_overscan(1.5, 1.25)
         .virtual_rows_version((generation, revision));
     let saved = s
         .browse
@@ -417,7 +419,9 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
         .shelves
         .get(&group)
         .copied()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .min(n.saturating_sub(columns)) as f32
+        * stride;
     let restore = key.clone();
     let strip = row()
         .key(key.clone())
@@ -432,11 +436,24 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
         })
         .on_scroll_offset_state(move |s: &mut State, pos, tx| {
             if s.browse.generation == generation {
-                s.browse.order.shelves.insert(group, pos.offset[0]);
+                // A resting edge may be off by less than half a point.
+                let first = ((pos.offset[0] - 0.5) / stride).ceil() as usize;
+                s.browse.order.shelves.insert(group, first);
             }
             tx.live_only();
         })
         .child(tiles);
+    // On remount the saved card may be beyond the mounted snap targets.
+    let strip = if saved > 0. {
+        strip.child(
+            el().absolute(saved, 0.)
+                .size(side, height)
+                .inert()
+                .scroll_snap_align(rune::ScrollSnapAlign::Start),
+        )
+    } else {
+        strip
+    };
     if n > columns {
         if s.browse.content.groups[group].more.is_none() {
             heading = heading.child(el().grow(1.));
@@ -459,7 +476,11 @@ pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: 
                                 .get(&group)
                                 .copied()
                                 .unwrap_or_default();
-                            tx.scroll_to(key.clone(), (at + dir * step).max(0.), 0.);
+                            tx.scroll_to(
+                                key.clone(),
+                                (at as f32 * stride + dir * step).max(0.),
+                                0.,
+                            );
                         }
                     });
             heading = heading.child(button);
