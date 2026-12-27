@@ -4628,9 +4628,29 @@ msgstr "Adicionando músicas, {} de {}"
 msgid "Adding songs stopped"
 msgstr "A adição de músicas foi interrompida"
 
-#: src/imports/words.rs:178 src/imports/write.rs:769 src/playlists/copy.rs:448
-msgid "Only {} of {} songs are in it"
-msgstr "Só {} de {} músicas estão nela"
+#: src/imports/page.rs:993
+msgid "Some songs couldn't be confirmed. Check the playlist, then choose any that are missing."
+msgstr "Não foi possível confirmar algumas músicas. Confira a playlist e escolha as que faltam."
+
+#: src/imports/page.rs:1187
+msgid "Not confirmed {}"
+msgstr "Não confirmadas ({})"
+
+#: src/imports/row.rs:49
+msgid "Check the playlist. Choose a song here only if you want to add it again."
+msgstr "Confira a playlist. Só escolha uma música aqui se quiser adicioná-la de novo."
+
+#: src/imports/row.rs:190 src/imports/words.rs:216
+msgid "Not confirmed"
+msgstr "Não confirmada"
+
+#: src/playlists/copy.rs:520
+msgid "{}. Check which songs are missing."
+msgstr "{}. Confira quais músicas faltam."
+
+#: src/playlists/dialog.rs:592
+msgid "Choose at least one song."
+msgstr "Escolha pelo menos uma música."
 
 #: src/imports/words.rs:184
 msgid "{} songs from your file, not in your library yet"

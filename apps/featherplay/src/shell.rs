@@ -42,7 +42,8 @@ pub(crate) fn app(state: State) -> App<State> {
             preferences::announcement::input(s, tx);
             false
         })
-        .on_close_request(close);
+        .on_close_request(close)
+        .on_quit(|s, _| s.on_quit());
     #[cfg(target_os = "linux")]
     if integrated {
         return app.titlebar(chrome::title_bar());

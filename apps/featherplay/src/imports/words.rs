@@ -176,8 +176,12 @@ pub(super) fn line(stand: &Stand, wish: &Wish) -> String {
         Stand::Half(..) if wish.pending() => tr!("No answer from the music service").to_owned(),
         Stand::Half(..) if wish.lacks().is_none() => tr!("Adding songs stopped").to_owned(),
         Stand::Half(done, of) => {
-            let (n, of) = (count(*done as u64), count(*of as u64));
-            tr!("Only {} of {} songs are in it", n, of)
+            let has = wish
+                .writing
+                .as_ref()
+                .and_then(|w| w.measured)
+                .unwrap_or(*done);
+            crate::playlists::copy::counted(has, *of)
         }
         Stand::Unseen => tr!("In your library, but not checked yet").to_owned(),
         Stand::Lost => tr!("No answer from the music service").to_owned(),
@@ -207,6 +211,9 @@ pub(super) fn state(item: &Item) -> String {
     use featherplay_controller::playlist_import::State::*;
     if item.added() {
         return tr!("Added").to_owned();
+    }
+    if item.unconfirmed() {
+        return tr!("Not confirmed").to_owned();
     }
     match &item.state {
         Waits => tr!("Not searched yet").to_owned(),

@@ -120,6 +120,10 @@ impl Item {
         self.delivery == Delivery::Sent { confirmed: true }
     }
 
+    pub fn unconfirmed(&self) -> bool {
+        self.delivery == Delivery::Sent { confirmed: false }
+    }
+
     /// The song that goes into the playlist.
     pub fn track(&self) -> Option<&Track> {
         match &self.state {
@@ -170,8 +174,9 @@ pub struct Counts {
     pub missing: usize,
     /// Had no answer from the service.
     pub failed: usize,
-    /// Of those that are ready: not in the playlist that was made.
+    /// Ready for a write, excluding songs whose delivery is uncertain.
     pub new: usize,
+    pub uncertain: usize,
 }
 
 /// A playlist that is being written, or was, in the account of its `Job`.
@@ -181,6 +186,9 @@ pub struct Writing {
     pub id: Option<PlaylistId>,
     pub privacy: PlaylistPrivacy,
     pub status: Status,
+    /// Number of rows at the last successful count, including unnamed songs.
+    #[serde(default)]
+    pub measured: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,7 +224,8 @@ impl Wish {
                 State::Waits => counts.waits += 1,
                 State::Sure(_) | State::Chosen { .. } => {
                     counts.ready += 1;
-                    counts.new += usize::from(!item.added());
+                    counts.new += usize::from(item.delivery == Delivery::Unsent);
+                    counts.uncertain += usize::from(item.unconfirmed());
                 }
                 State::Check(_) => counts.check += 1,
                 State::Missing => counts.missing += 1,
@@ -253,10 +262,9 @@ impl Wish {
     /// The answer for the song at `at`, and for every other one that is the same.
     pub fn found(&mut self, at: usize, found: &Found) {
         for at in self.same(at) {
-            let fixed = self.fixed(at);
             let item = &mut self.songs[at];
             item.named = true;
-            if !fixed
+            if item.delivery == Delivery::Unsent
                 || matches!(found, Found::Sure(t) if item.track().is_some_and(|old| t.id == old.id))
             {
                 item.state.found(&item.song, found);
@@ -285,11 +293,12 @@ impl Wish {
             .collect()
     }
 
-    /// The song at `at` is in the playlist, or may be: it's changed there and not here.
+    /// An uncertain song can be chosen again only after the final count.
     pub fn fixed(&self, at: usize) -> bool {
-        self.songs
-            .get(at)
-            .is_none_or(|item| item.delivery != Delivery::Unsent)
+        self.songs.get(at).is_none_or(|item| {
+            item.delivery != Delivery::Unsent
+                && !(item.unconfirmed() && self.status() == Some(Status::Short))
+        })
     }
 
     /// `offers` are the ones that were shown: the first ones, or those of a person's search.
@@ -297,6 +306,7 @@ impl Wish {
         if !self.fixed(at) && one < offers.len() {
             let item = &mut self.songs[at];
             let offers = offers.into_iter().map(slim).collect();
+            item.delivery = Delivery::Unsent;
             item.state = State::Chosen { at: one, offers };
         }
     }
@@ -304,6 +314,7 @@ impl Wish {
     pub fn leave_out(&mut self, at: usize) {
         if !self.fixed(at) && !matches!(self.songs[at].state, State::LeftOut(_)) {
             let item = &mut self.songs[at];
+            item.delivery = Delivery::Unsent;
             let was = std::mem::replace(&mut item.state, State::Waits);
             item.state = State::LeftOut(Box::new(was));
         }
@@ -345,6 +356,7 @@ impl Wish {
             id: None,
             privacy,
             status: Status::Adding,
+            measured: None,
         });
     }
 
@@ -391,11 +403,14 @@ impl Wish {
         self.writing.as_ref().map(|w| w.status)
     }
 
-    /// Only the final read can say which songs didn't come.
+    /// After the final read, how many songs are still unresolved.
     pub fn lacks(&self) -> Option<usize> {
         match self.status()? {
             Status::Checked => Some(0),
-            Status::Short => Some(self.counts().new.min(self.room())),
+            Status::Short => {
+                let counts = self.counts();
+                Some(counts.new.min(self.room()) + counts.uncertain)
+            }
             _ => None,
         }
     }

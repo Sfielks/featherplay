@@ -26,10 +26,12 @@ for the released interface.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
   Stream addresses are left out of searches and saved imports. A stream needs a song
   title in the file. Keep the title separate from the address. A title containing
-  a stream address is skipped, even if only punctuation separates them.
+  a stream address is skipped, even if only punctuation separates them or the
+  address starts with `//` followed by a host such as `radio.example`.
   A local audio file can supply the title from its filename.
   When the service returns a playlist ID, the import keeps it along with the visibility
-  and which songs were sent. If the reply is lost, featherplay can check a batch of
+  and which songs were sent. It also saves the last count and which songs it
+  couldn't confirm. If the reply is lost, featherplay can check a batch of
   songs only when it already has that ID.
   A pasted link to another service opens the [import instructions](features.md#import-a-playlist)
   without sending the link. If you follow a link in the instructions, your browser opens

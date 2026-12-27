@@ -23,6 +23,7 @@ pub(crate) struct Book {
     pub made: Vec<(String, PlaylistPrivacy, Vec<TrackId>)>,
     /// The songs at these places of a playlist lead nowhere.
     pub dead: Vec<usize>,
+    pub unnamed: Option<usize>,
     /// Whose it is.
     pub whose: String,
     /// It takes no more songs than these, and says so.
@@ -103,7 +104,9 @@ impl Book {
         let songs = songs.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));
         Some(Listed(
-            songs.map(|(_, song)| Some(song.clone())).collect(),
+            songs
+                .map(|(at, song)| (Some(at) != self.unnamed).then(|| song.clone()))
+                .collect(),
             Some(*privacy),
         ))
     }

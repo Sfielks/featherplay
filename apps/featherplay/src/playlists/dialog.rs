@@ -584,6 +584,17 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
     )
 }
 
+pub(super) fn import_wait(s: &State) -> Option<String> {
+    let Mode::Import(of) = &s.playlists.dialog.as_ref()?.mode else {
+        return None;
+    };
+    if of.starts() == 0 {
+        Some(s.tr("Choose at least one song."))
+    } else {
+        crate::imports::writes(s).then(|| s.tr("Wait until the last playlist is made"))
+    }
+}
+
 pub(super) fn submit(s: &mut State) {
     let title = s.playlists.draft.text.trim().to_owned();
     if title.is_empty() {
@@ -607,8 +618,7 @@ pub(super) fn submit(s: &mut State) {
         s.mention(s.tr("Wait until the last copy is done"));
         return;
     }
-    // One that made itself came first. The form stays as it is until that is done.
-    if super::asks_import(s).is_some() && crate::imports::writes(s) {
+    if import_wait(s).is_some() {
         return;
     }
     let Some(d) = s.playlists.dialog.take() else {

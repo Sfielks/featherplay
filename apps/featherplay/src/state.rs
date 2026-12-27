@@ -904,9 +904,25 @@ impl State {
     }
 
     pub fn quit(&mut self) {
-        crate::imports::leave(self);
         self.quit = true;
         (self.post.wake)();
+    }
+
+    /// Rune calls this for every final exit, including a session end.
+    /// A fast exit can skip Drop or destroy the sign-in frame before it.
+    pub(crate) fn on_quit(&mut self) {
+        crate::imports::finish(self);
+        #[cfg(all(windows, not(feature = "probe")))]
+        self.account.cancel();
+        #[cfg(all(target_os = "macos", not(feature = "probe")))]
+        {
+            crate::placement::flush(self);
+            desktop::stop(self);
+            if let Err(e) = self.transport.stop() {
+                featherplay_controller::log!("{e}");
+            }
+            featherplay_controller::diagnostics::flush();
+        }
     }
 
     fn reset_account(&mut self) {
@@ -1502,6 +1518,10 @@ impl State {
 
 impl Drop for State {
     fn drop(&mut self) {
+        // A runtime can also be dropped without a quit event.
+        if !rune::quitting() {
+            crate::imports::finish(self);
+        }
         self.keep_awake.release();
         controls::flush_volume(self);
         #[cfg(not(feature = "probe"))]

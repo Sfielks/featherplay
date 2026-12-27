@@ -3,7 +3,7 @@
 //! before. A short read needs a second look. One copy is made at a time.
 use std::ops::ControlFlow;
 
-use featherplay_controller::playlist_import::{Delivery, Item, Wish};
+use featherplay_controller::playlist_import::{Item, Wish};
 use featherplay_controller::playlist_tools::{PlaylistSort, SortDirection, visible_order};
 use featherplay_controller::playlist_write::{self as write, Halt, New, Unmade};
 use featherplay_ytm::{ApiError, PlaylistPart};
@@ -373,6 +373,19 @@ fn message(s: &State, job: &Job, event: String) -> Message {
     Message::of(job.new.name.as_str(), event).covers(s, [job.art.as_deref()])
 }
 
+/// Count playlist rows even when the service couldn't name some of them.
+pub(crate) fn counted(has: usize, wanted: usize) -> String {
+    let n = count(has as u64);
+    if has < wanted {
+        tr!("In your library, {} of {} songs", n, count(wanted as u64))
+    } else {
+        trn!(
+            "In your library, {} song" | "In your library, {} songs" % has,
+            n
+        )
+    }
+}
+
 /// `done` songs are in. None is the look at what came, for which the last twentieth of the
 /// line is kept: with a song that isn't available it takes a while.
 fn say(s: &mut State, job: &Job, done: Option<usize>) {
@@ -484,15 +497,14 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
         }));
         return;
     }
+    let checked = wish.lacks().is_some();
     let ids = wish
         .songs
         .iter()
-        .filter(|i| matches!(i.delivery, Delivery::Sent { .. }))
+        .filter(|i| i.added() || !checked && i.unconfirmed())
         .filter_map(Item::track)
         .map(|t| t.id.clone());
     s.playlists.marks.came(&id, ids);
-    let all = job.new.songs.len();
-    let part = |n: usize| (count(n as u64), count(all as u64));
     let undo = {
         let (job, id) = (job.clone(), id.clone());
         move |s: &mut State| take_back(s, &job, id.clone())
@@ -500,17 +512,13 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
     match end {
         Ok(there) => {
             let item = created(s, &id, &job.new.name, there);
-            let event = match there {
+            let mut event = match there {
                 None => tr!("In your library").to_owned(),
-                Some(_) if wish.sent() < all => {
-                    let (n, of) = part(wish.sent());
-                    tr!("In your library, {} of {} songs", n, of)
-                }
-                Some(_) => trn!(
-                    "In your library, {} song" | "In your library, {} songs" % all,
-                    count(all as u64)
-                ),
+                Some(has) => counted(has, job.new.songs.len()),
             };
+            if checked && wish.counts().uncertain > 0 {
+                event = tr!("{}. Check which songs are missing.", event);
+            }
             let message = message(s, &job, event).done();
             let message = if job.picks {
                 message

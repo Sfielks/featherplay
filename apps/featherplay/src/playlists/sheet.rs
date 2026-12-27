@@ -335,6 +335,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     };
 
     let mode = s.playlists.dialog.as_ref().map(|d| &d.mode);
+    let import_wait = super::dialog::import_wait(s);
     let name = if sheet.rename {
         s.tr("Rename playlist")
     } else if sheet.copy {
@@ -348,9 +349,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
             let (art, line) = copy.head();
             (art, Some(line))
         }
-        Some(Mode::Import(_)) if crate::imports::writes(s) => {
-            (None, Some(s.tr("Wait until the last playlist is made")))
-        }
+        Some(Mode::Import(_)) if import_wait.is_some() => (None, import_wait.clone()),
         Some(Mode::Import(of)) => {
             let n = of.starts();
             let said = featherplay_core::trn!(
@@ -583,14 +582,13 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let cancel = s.tr("Cancel");
     let empty = draft.text.trim().is_empty();
     let mut submit_label = Say::new("playlist-submit", &action);
-    let behind = super::asks_import(s).is_some() && crate::imports::writes(s);
-    let waits = behind || copy::asked(s).is_some_and(|copy| copy.ready() == Ready::Waits);
+    let waits =
+        import_wait.is_some() || copy::asked(s).is_some_and(|copy| copy.ready() == Ready::Waits);
     let why = match (bad, &said_note) {
         _ if empty => s.tr("Enter a playlist name."),
         (Some(bad), _) => bad,
         (None, Some(note)) => note.clone(),
-        _ if behind => s.tr("Wait until the last playlist is made"),
-        _ => String::new(),
+        _ => import_wait.unwrap_or_default(),
     };
     let stuck = empty || wrong_name || waits;
     if stuck {

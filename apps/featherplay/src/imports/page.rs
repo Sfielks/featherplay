@@ -142,7 +142,7 @@ fn tabs_of(wish: &Wish) -> Vec<Tab> {
         tabs.push(Tab::Missing);
     }
     // While nobody knows which ones came there is nothing to name.
-    if counts.new > 0 && wish.lacks().is_some() {
+    if counts.new + counts.uncertain > 0 && wish.lacks().is_some() {
         tabs.push(Tab::Out);
     }
     tabs
@@ -901,14 +901,18 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             .child(progress(19, 20, s.tr("Checking the playlist…"), String::new()))
             // A look that began by itself can be cut off.
             .children(write::writes(s).then(|| hint(&s.tr("Please keep featherplay open for a moment.")))),
-        Stand::Half(done, of) => base
-            .child(progress(done, of, tr!("{} sent", words::part(done, of)), String::new()))
-            .child(said(&words::line(&stand, wish), &half(s, wish)))
-            .child(acts(vec![
-                act(s, "import-rest", &s.tr("Add the rest"), true, |s, _| write::go_on(s)),
-                act(s, "import-open", &s.tr("Open playlist"), false, |s, _| write::open_made(s)),
-                more_button(s),
-            ])),
+        Stand::Half(done, of) => {
+            let retry = wish.lacks().is_none() || counts.new > 0 && wish.room() > 0;
+            let mut all = Vec::new();
+            if retry {
+                all.push(act(s, "import-rest", &s.tr("Add the rest"), true, |s, _| write::go_on(s)));
+            }
+            all.push(act(s, "import-open", &s.tr("Open playlist"), !retry, |s, _| write::open_made(s)));
+            all.push(more_button(s));
+            base.child(progress(done, of, tr!("{} sent", words::part(done, of)), String::new()))
+                .child(said(&words::line(&stand, wish), &half(s, wish)))
+                .child(acts(all))
+        }
         Stand::Unseen => base
             .child(said(
                 &s.tr("In your library, but not checked yet"),
@@ -944,7 +948,7 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 move |s, _| remove(s, id),
             )])),
         Stand::Written => {
-            let there = counts.ready - counts.new;
+            let there = wish.writing.as_ref().and_then(|w| w.measured).unwrap_or_else(|| wish.sent());
             let mut line = trn!("{} song." | "{} songs." % there, count(there as u64));
             let (rest, room) = (words::open(&counts), wish.room());
             if counts.new > 0 && room == 0 {
@@ -986,6 +990,7 @@ fn half(s: &State, wish: &Wish) -> String {
         return crate::playlists::copy::unanswered(s);
     }
     match wish.lacks() {
+        Some(_) if wish.counts().uncertain > 0 => s.tr("Some songs couldn't be confirmed. Check the playlist, then choose any that are missing."),
         Some(_) => {
             s.tr("You can choose other songs for the ones that are missing, or leave them out.")
         }
@@ -1178,6 +1183,9 @@ fn tabs(s: &State, wish: &Wish, width: f32) -> El {
             Tab::All => tr!("All {}", number(counts.all)),
             Tab::Check => tr!("To check {}", number(counts.check)),
             Tab::Missing => tr!("Not found {}", number(counts.missing + counts.failed)),
+            Tab::Out if counts.uncertain > 0 => {
+                tr!("Not confirmed {}", number(counts.new + counts.uncertain))
+            }
             Tab::Out => tr!("Not added {}", number(counts.new)),
         }
     };

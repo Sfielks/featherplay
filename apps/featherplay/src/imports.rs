@@ -117,6 +117,9 @@ pub(crate) struct Imports {
     /// Those that are written whole the next time: something of them wasn't kept, or what is
     /// beside them grew too long.
     whole: Arc<Mutex<HashMap<u64, Whole>>>,
+    /// The ordered writer holds each edit until it records success or failure.
+    /// Only the latest one per import can still be waiting after all the others.
+    edits: HashMap<u64, std::sync::Weak<()>>,
     /// The playlists that were read in vain since the last chance.
     looked: HashSet<(u64, usize)>,
     loaded: bool,
@@ -416,6 +419,8 @@ fn save(s: &mut State, id: u64, what: Unkept) {
 fn save_edit(s: &mut State, id: u64, what: Unkept) {
     let post = s.post();
     let again = s.imports.whole.clone();
+    let edit = Arc::new(());
+    s.imports.edits.insert(id, Arc::downgrade(&edit));
     save_then(s, id, what, move |ok| {
         if !ok && lock(&again).insert(id, Whole::Warned) != Some(Whole::Warned) {
             post.send(move |s: &mut State| {
@@ -426,6 +431,7 @@ fn save_edit(s: &mut State, id: u64, what: Unkept) {
                 }
             });
         }
+        drop(edit);
     });
 }
 
@@ -476,9 +482,25 @@ fn lock(ids: &Mutex<HashMap<u64, Whole>>) -> std::sync::MutexGuard<'_, HashMap<u
     ids.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Before the app goes, and wherever the search pauses.
-pub(crate) fn leave(s: &mut State) {
-    let marked: Vec<_> = lock(&s.imports.whole).keys().copied().collect();
+/// At quit there may be no more frames for the writer to report an error.
+pub(crate) fn finish(s: &mut State) {
+    // Check the queue first. An edit that finishes in between has already
+    // marked any failure. A whole save goes behind every outstanding edit.
+    let pending = s
+        .imports
+        .edits
+        .drain()
+        .filter_map(|(id, edit)| (edit.strong_count() > 0).then_some(id))
+        .collect();
+    flush(s, pending);
+}
+
+fn leave(s: &mut State) {
+    flush(s, HashSet::new());
+}
+
+fn flush(s: &mut State, mut marked: HashSet<u64>) {
+    marked.extend(lock(&s.imports.whole).keys().copied());
     for &id in &marked {
         save(s, id, Unkept::All);
     }
@@ -686,6 +708,7 @@ fn removed(s: &mut State, job: Job, at: usize, manual: bool, ok: bool) {
         return;
     }
     lock(&s.imports.whole).remove(&id);
+    s.imports.edits.remove(&id);
     if !manual {
         return;
     }

@@ -182,25 +182,10 @@ fn player(launch: Launch) -> Result<(), String> {
     });
     #[cfg(windows)]
     {
-        // Fast exit can destroy the sign-in frame before Account is dropped.
-        app = app.on_quit(|s, _| s.account.cancel());
         app = app.on_window_released(release).on_window(move |w| {
             registration::window_icon(w);
             install(w);
             crate::renderer::opened(w);
-        });
-    }
-    // AppKit may end the process as soon as its termination callback returns.
-    // Save here as well as in State's normal shutdown path.
-    #[cfg(target_os = "macos")]
-    {
-        app = app.on_quit(|s, _| {
-            crate::placement::flush(s);
-            desktop::stop(s);
-            if let Err(e) = s.transport.stop() {
-                log!("{e}");
-            }
-            diagnostics::flush();
         });
     }
     if quiet {

@@ -770,6 +770,151 @@ fn a_failed_edit_warns_once_and_leave_keeps_the_omission() {
 }
 
 #[test]
+fn create_waits_for_a_song_even_on_enter() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(Book::default(), folder.path());
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        let track = songs(s)[0].clone();
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs.truncate(1);
+        wish.songs[0].state = Answer::Check(vec![Offer::from(track)]);
+        changed(s);
+    });
+    rt.frame(0.1);
+    press(&mut rt, "import-create");
+    press(&mut rt, "import-best");
+    let disabled = rt.accessibility_tree().nodes.iter().any(|(_, n)| {
+        n.author_id() == Some("playlist-submit")
+            && n.is_disabled()
+            && n.description()
+                .unwrap_or_default()
+                .contains("Choose at least one song.")
+    });
+    press(&mut rt, "playlist-name");
+    rt.key(rune::Key::Enter.into());
+    rt.key_up(rune::Key::Enter.into());
+    rt.frame(0.1);
+    assert!(crate::playlists::asks_import(&rt.state).is_some());
+    assert!(disabled);
+    press(&mut rt, "playlist-submit");
+    assert!(crate::playlists::asks_import(&rt.state).is_some());
+    assert_eq!(book.lock().unwrap().writes, 0);
+    press(&mut rt, "import-best");
+    press(&mut rt, "playlist-submit");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(book.lock().unwrap().writes, 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn closing_retries_an_edit_even_if_the_writer_has_not_seen_it() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::mpsc;
+    let _scope = HeadlessScopeGuard::enter();
+    for queued in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut rt, _) = library(Book::default(), folder.path());
+        rt.update(|s, tx| {
+            s.imports.whose = Some("mine".into());
+            preview(s, "done", tx).unwrap();
+            s.settings.close_action = featherplay_store::CloseAction::Quit;
+            save(s, 7, Unkept::All);
+        });
+        let drain = || {
+            let (send, done) = mpsc::channel();
+            task::write_in_order(move || send.send(()).unwrap());
+            done.recv_timeout(Duration::from_secs(10)).unwrap();
+        };
+        drain();
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(folder.path().join("imports/7.1.more"))
+            .unwrap();
+        let (release, wait) = mpsc::channel();
+        if queued {
+            task::write_in_order(move || wait.recv_timeout(Duration::from_secs(10)).unwrap());
+        }
+        rt.update(|s, tx| page::choose(s, 0, page::Pick::Out, tx));
+        if queued {
+            rt.update(|s, _| s.quit());
+            assert_eq!(
+                rt.request_quit(rune::QuitReason::SessionEnd),
+                rune::QuitResponse::Quit
+            );
+            release.send(()).unwrap();
+        } else {
+            drain();
+            rt.frame(0.1);
+            assert!(rt.state.said().is_some());
+            assert!(matches!(rt.request_close(), rune::CloseResponse::Close));
+            drop(rt);
+        }
+        drain();
+        drop(held);
+        let loaded = Job::load_all(folder.path()).0;
+        assert!(
+            matches!(loaded[0].lists[0].songs[0].state, Answer::LeftOut(_)),
+            "queued={queued}"
+        );
+    }
+}
+
+#[test]
+fn a_partial_gap_waits_for_a_choice_on_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(
+        Book {
+            dead: vec![2],
+            unnamed: Some(1),
+            ..Default::default()
+        },
+        folder.path(),
+    );
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        let tracks = songs(s);
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs.truncate(4);
+        for (item, track) in wish.songs.iter_mut().zip(tracks) {
+            item.state = Answer::Sure(Offer::from(track));
+        }
+        changed(s);
+    });
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    let line = rt.state.said().unwrap();
+    assert!(line.contains("3 of 4 songs"), "{line}");
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(10)))
+    );
+    let saved = Job::load_all(folder.path()).0;
+    let wish = &saved[0].lists[0];
+    assert_eq!(wish.counts().uncertain, 2);
+    assert_eq!(wish.counts().new, 0);
+    assert!(words::line(&stands(&rt.state).unwrap(), wish).contains("3 of 4 songs"));
+    assert!(rt.presented("import-rest").is_none());
+    press(&mut rt, "import-tab-3");
+    assert_eq!(rt.state.imports.page.rows, [1, 2]);
+    press(&mut rt, "import-song-2");
+    press(&mut rt, "import-pick-2-0");
+    assert_eq!(book.lock().unwrap().writes, 1);
+    press(&mut rt, "import-rest");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    let book = book.lock().unwrap();
+    let sent = &book.made[0].2;
+    assert_eq!(sent.len(), 5);
+    assert_eq!(sent[4], sent[2]);
+}
+
+#[test]
 fn a_stopped_search_offers_to_add_to_the_playlist_it_made() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();

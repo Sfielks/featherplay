@@ -380,6 +380,8 @@ Under `apps/featherplay/src/`, start with these modules.
   songs. Copies and New playlist with selected songs use `playlist_write` in the
   controller. Creation takes at most 1,000 songs and stops before the first duplicate.
   Appends take up to 500 each. Empty playlists need only the create request.
+  An import needs at least one song. `dialog::import_wait` checks this for both
+  the Create button and Enter before the form closes.
   `imports.rs` is the Import page. `playlist_import` in the controller reads the
   file, searches with the signed-out client one song at a time (`search.rs`, `PACE` apart, a
   pause of `REST` when the service asks for fewer, and waits without giving a song up while
@@ -394,9 +396,14 @@ Under `apps/featherplay/src/`, start with these modules.
   one occurrence per sent ID, any remaining match for a pending ID counts the whole
   batch as sent. Otherwise the songs are available to send again in file order.
   Only the last read in a series can authorize a write or settle the count.
-  An explicit failure status releases the batch even on a duplicate refusal.
-  Only the final count allows for video substitutions (`Listed::lacks`). If that read
-  fails, `write::look` can repeat it without writing to the account.
+  An explicit denial releases the batch even if session renewal or the account
+  check fails. A signed-out account still gets sign-in advice.
+  Only the final count allows for video substitutions (`Listed::deliveries`).
+  An empty gap means the songs are missing. A full gap counts as delivered.
+  A partial gap leaves every song in it sent but unconfirmed. Only choosing
+  a song again makes it eligible for **Add the rest**. `Writing::measured`
+  keeps the row count separate from those matches. If the read fails,
+  `write::look` can repeat it without writing to the account.
   An answer that is listened to has a voice of its own (`controller/aside.rs`)
   while the player is paused, so it reaches no history, stats or scrobbler; the bar shows it
   through `controls/bar/aside.rs`. `imports/guide.rs` has the steps for each service and every
@@ -793,7 +800,10 @@ once the window has its device (`renderer::once_drawn`), so both use one. A
 visible secondary view can still need progress updates. `unseen.rs` writes a line of figures
 about the app's memory to the log as the graphics go, and another once the window has been
 out of sight for a minute.
-Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
+Rune's quit hook calls `State::on_quit`. It queues a whole save for imports with
+failed or outstanding edits before shutdown, with the same fallback in `State::drop`
+when the runtime ends without a quit event. Shutdown flushes placement and stops
+desktop services. `Transport::stop` queues Quit
 behind pending changes on the actions channel and waits for the controller to finish.
 
 The queue and browse views use Rune's virtual rows and grids
@@ -957,7 +967,7 @@ that nobody waits for (such as listening stats and session updates) run one afte
 |---|---|---|
 | `{config}/settings.toml` | Settings, written by `SettingsFile` on `featherplay-writes` (only the newest of those waiting; sign-in, account switch and sign-out write at once, and the last one at quit); its `[desktop_lyrics]` table holds the strip's switch, size, lock and place, and `[main_window]` where the main window was left (`apps/featherplay/src/placement.rs` saves it, `crates/controller/src/window_place.rs` decides where it opens) | `crates/store/src/settings.rs`, `crates/store/src/desktop_lyrics.rs`, `crates/store/src/window_place.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/lyrics.json` | The lyrics' timing (an offset, and a speed once synced by tapping: `crates/lyrics/src/tap.rs`) and the lyrics picked, per song (at most 1,000 songs). A pick without `lyricsfile` (0.11.1's) is asked about once, by its LRCLIB id, when its song next plays with word timing on; an empty one says LRCLIB has none | `crates/store/src/lyrics_choices.rs` |
-| `{config}/imports/<id>.json`, `<id>.<n>.more` | One unfinished playlist import: the songs of the file, what was found and chosen, and how far its playlist is written, and a hash of the account it belongs to (`Source::whose`), as nothing of it is searched or written in another one. The first file is written whole when it begins, when its account changes, when the second one grows long and after a failed save. A failed edit warns once until a whole save succeeds. `imports::leave` retries each marked import. The second one gets a JSON line for each song or playlist that changed since writing `n`: after each answer, every 20 s of a search and before each write to the account, on `featherplay-writes` (`playlist_import::Save`). The loader reads the version first, leaves newer files alone and validates each song’s delivery state after replay. Only an incomplete last record is trimmed. If another program has one of the two, both stay for the next start. If one is damaged, the first file is put aside and the other stays beside it. Removal deletes the base first, then its journals. Startup retries journals with no base, counting held and damaged bases too |
+| `{config}/imports/<id>.json`, `<id>.<n>.more` | One unfinished playlist import: the songs of the file, what was found and chosen, and how far its playlist is written, and a hash of the account it belongs to (`Source::whose`), as nothing of it is searched or written in another one. The first file is written whole when it begins, when its account changes, when the second one grows long and after a failed save. A failed edit warns once until a whole save succeeds. `imports::finish` queues a final snapshot behind pending edits on the same writer. The second one gets a JSON line for each song or playlist that changed since writing `n`: after each answer, every 20 s of a search and before each write to the account, on `featherplay-writes` (`playlist_import::Save`). The loader reads the version first, leaves newer files alone and validates each song’s delivery state after replay. Only an incomplete last record is trimmed. If another program has one of the two, both stay for the next start. If one is damaged, the first file is put aside and the other stays beside it. Removal deletes the base first, then its journals. Startup retries journals with no base, counting held and damaged bases too |
 | `{config}/filters.json` | The blocked artists (channel id and name, at most 500), the same for every account on this PC; read leniently, removed when empty, saved on `featherplay-writes`. The rules (`ListenFilters`: main artist only, explicit with Skip explicit songs) are in `crates/core/src/filters.rs`, applied by the player's `passed_over`, with the window's copy updated by `UiEvent::Filters`; a guest in a room gets none in the player (`player_filters`), as the room's songs are the host's pick | `crates/store/src/filters.rs`, `crates/controller/src/controller/filters.rs` |
 | `{config}/episodes.json` | Up to 256 recent podcast resume positions, keyed by identity and episode. Personal playback updates them and completion clears them. Only sign-out clears signed-in positions. The marker `episodes.invalid` protects against interrupted writes. | `crates/core/src/player/episodes.rs`, `crates/store/src/episodes.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/session.json` | The device-wide queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back, and of the songs put there by hand (`picked`) and next (`promised`), and with shuffle on the order they were queued in (`queued`, ignored unless it has each song once), and what "Playing from" says (`playing_from`: the label and the page). A room's songs are saved as songs with their places beside them (`room`), as 0.11.1 and before set the whole file aside for a kind they don't know. Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |

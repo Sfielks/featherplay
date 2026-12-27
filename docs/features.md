@@ -86,8 +86,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more. If the number read differs from the playlist's count,
   choose **Try again**. If the same counts come back, you can copy the songs available.
-  The message shows how many arrived if featherplay could check, and offers **Open**
-  and **Undo**. Changes to the original leave the copy alone.
+  The message offers **Open** and **Undo**. For a copy or a new playlist made
+  from selected songs, the count includes every row featherplay read back, even
+  songs it couldn't identify. Changes to the original leave the copy alone.
 - A video that isn't music, added from its link, is listed and plays like a song. Songs that
   are gone or not available where you are aren't listed. The end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
@@ -128,7 +129,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    a match, press `1` to `5`, try your own search or leave the song out. Previews don't
    count towards History, Stats or scrobbles.
 4. Choose **Create playlist** to add the songs to your account in file order, up to
-   5,000 songs. Check the result for missing songs. If featherplay can't read the new
+   5,000 songs. Choose at least one song to create a playlist from an import.
+   Check the result for missing songs. If featherplay can't read the new
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the songs are checked, the new playlist
    appears in the sidebar. The completion message offers **Open** and **Undo**.
@@ -137,8 +139,14 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 stop the search and create a playlist with the songs found so far, **Continue**
 resumes the search. Choose **Add the rest** to send more matches to that playlist.
 
-If featherplay can't save a change, it warns you and tries again. Changes can be
-lost on restart if the file stays unavailable.
+If some songs are **Not confirmed**, featherplay knows how many songs the playlist
+has but can't tell which ones arrived. **Add the rest** skips those songs.
+Open the playlist to check. In the import, choose each missing song again,
+then use **Add the rest**.
+
+If featherplay can't save an edit, it warns you. When you quit, it tries to save
+any failed or pending edits with the whole import. You can still lose changes if
+the file stays unavailable or the save doesn't finish before the app closes.
 
 If there’s no reply when you create a playlist, check Library. The playlist may be
 there already. You can choose **Remove this import** or **Make a new one**.

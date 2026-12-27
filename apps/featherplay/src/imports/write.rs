@@ -682,22 +682,14 @@ fn ended(s: &mut State, number: u64, progress: Option<Wish>, end: Result<usize, 
                 .map(|t| t.id.clone())
                 .collect();
             let whole = wish.lacks() == Some(0);
+            let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
             let told = if quiet && whole {
                 None
             } else if whole {
-                let line = trn!(
-                    "In your library, {} song" | "In your library, {} songs" % ids.len(),
-                    count(ids.len() as u64)
-                );
                 let list_id = target.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
             } else {
-                let line = tr!(
-                    "Only {} of {} songs are in it",
-                    count(ids.len() as u64),
-                    count(songs.len().min(MOST) as u64)
-                );
                 Some(about(s, line).failed().act(s.tr("Open import"), open))
             };
             let new = whole.then_some((name.as_str(), Some(has)));

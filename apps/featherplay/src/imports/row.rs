@@ -45,6 +45,9 @@ pub(super) fn question(s: &State, at: usize) -> String {
     if let Some(said) = card.and_then(|card| card.said.clone()) {
         return said;
     }
+    if item.unconfirmed() {
+        return s.tr("Check the playlist. Choose a song here only if you want to add it again.");
+    }
     let shown = offers(s, at).len();
     let which = if shown > 1 {
         s.tr("Which one is it?")
@@ -184,6 +187,7 @@ fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
     let end = row().gap(GAP).center_y().justify_end().min_w(0.);
     let end = match &item.state {
         _ if item.added() => end.child(quiet(&s.tr("Added"))).child(time(item)),
+        _ if item.unconfirmed() => end.child(quiet(&s.tr("Not confirmed"))),
         Answer::Waits => end,
         Answer::Sure(_) => end.child(time(item)),
         Answer::Chosen { .. } => end.child(Glyph::Check.el(16., look.ink)).child(time(item)),
@@ -603,8 +607,9 @@ fn answer(s: &State, at: usize, item: &Item, offers: &[Offer], one: usize, gone:
         .page
         .card(at)
         .is_some_and(|card| card.hand.found.is_some());
-    let on = !own && item.one() == Some(one)
-        || own && item.track().is_some_and(|chosen| chosen.id == track.id);
+    let on = !item.unconfirmed()
+        && (!own && item.one() == Some(one)
+            || own && item.track().is_some_and(|chosen| chosen.id == track.id));
     let (wide, long) = columns(s);
     let plays = s.imports.listens.is(&track.id);
     let time = words::length(track).map(words::time).unwrap_or_default();

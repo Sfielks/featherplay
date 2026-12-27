@@ -1301,6 +1301,33 @@ fn probe_wait(rt: &mut rune::Runtime<State>, done: impl Fn(&State) -> bool) {
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_new_playlist_with_picks_counts_unnamed_rows_too() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("album", true).unwrap();
+    s.playlists.pretend = Some(Arc::new(std::sync::Mutex::new(copy::Book {
+        dead: vec![2],
+        unnamed: Some(1),
+        ..Default::default()
+    })));
+    let picks = ["a", "b", "c", "d"]
+        .map(|id| {
+            let mut track = s.browse_visible_song(0).unwrap().clone();
+            track.id.0 = id.into();
+            track
+        })
+        .to_vec();
+    let source = s.source();
+    show(&mut s, source, Mode::Create(picks), "Picks");
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-submit");
+    browse::tests::wait_for(&mut rt, "created", |rt| made(&rt.state, "PLcopy1"));
+    let line = rt.state.said().unwrap();
+    assert!(line.contains("3 of 4 songs"), "{line}");
+    assert!(line.contains("Check which songs are missing."), "{line}");
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_new_playlist_with_picks_keeps_doubles_and_reports_only_checked_counts() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for mute in [false, true] {

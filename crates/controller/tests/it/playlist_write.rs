@@ -196,6 +196,19 @@ async fn songs_that_did_not_come_are_known_by_name() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_partial_gap_does_not_repeat_either_song() {
+    let songs = new(["a", "abroad", "dead", "b"].map(String::from));
+    let (service, mut wish, result) = run(&[], &songs).await;
+    result.unwrap();
+    assert_eq!(check(&service, &mut wish).await, Ok(3));
+    for item in &wish.songs[1..3] {
+        assert_eq!(item.delivery, Delivery::Sent { confirmed: false });
+    }
+    write(&service, &mut wish, |_| ()).await.unwrap();
+    assert_eq!(service.writes.lock().unwrap().as_slice(), ["create 4"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_lost_create_never_adopts_a_namesake() {
     for fate in [Unanswered, Lost, Refused, Full] {
         let (service, mut wish, result) = run(&[fate], &many(1100)).await;

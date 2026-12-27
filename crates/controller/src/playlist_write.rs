@@ -60,9 +60,9 @@ pub struct New {
 pub struct Listed(pub Vec<Option<TrackId>>, pub Option<PlaylistPrivacy>);
 
 impl Listed {
-    /// The places of those `songs` that aren't in it. As many others at the place of some are
-    /// those under another id.
-    fn lacks(&self, songs: &[TrackId]) -> Vec<usize> {
+    /// Count substitutions only in a full gap. In a partial one there is no
+    /// way to tell which songs arrived, so none can be offered for a retry.
+    fn deliveries(&self, songs: &[TrackId]) -> Vec<Delivery> {
         let mut places: HashMap<&TrackId, VecDeque<usize>> = HashMap::new();
         for (at, song) in self.0.iter().enumerate() {
             if let Some(song) = song {
@@ -76,7 +76,7 @@ impl Listed {
             Some(at)
         });
         let found: Vec<Option<usize>> = found.collect();
-        let mut lacks = Vec::new();
+        let mut deliveries = vec![Delivery::Sent { confirmed: true }; songs.len()];
         let (mut at, mut from) = (0, 0);
         while at < songs.len() {
             if let Some(place) = found[at] {
@@ -87,12 +87,14 @@ impl Listed {
             let to = end.and_then(|end| found[end]).unwrap_or(others.len());
             let end = end.unwrap_or(songs.len());
             let here = others.get(from..to).unwrap_or_default();
-            if here.iter().filter(|other| **other).count() < end - at {
-                lacks.extend(at..end);
+            match here.iter().filter(|other| **other).count() {
+                0 => deliveries[at..end].fill(Delivery::Unsent),
+                n if n < end - at => deliveries[at..end].fill(Delivery::Sent { confirmed: false }),
+                _ => {}
             }
             at = end;
         }
-        lacks
+        deliveries
     }
 }
 
@@ -316,21 +318,20 @@ pub async fn check(account: &impl Account, wish: &mut Wish) -> Result<usize, Hal
     let now = settled(account, id, songs.len())
         .await
         .map_err(Halt::Read)?;
-    let missing = now.lacks(&songs);
-    let mut short = false;
     let sent = wish
         .songs
         .iter_mut()
         .filter(|item| matches!(item.delivery, Delivery::Sent { .. }));
-    for (at, item) in sent.enumerate() {
-        if !item.added() && missing.binary_search(&at).is_ok() {
-            item.delivery = Delivery::Unsent;
-            short = true;
-        } else {
-            item.delivery = Delivery::Sent { confirmed: true };
+    let mut short = false;
+    for (item, delivery) in sent.zip(now.deliveries(&songs)) {
+        if !item.added() {
+            item.delivery = delivery;
+            short |= !item.added();
         }
     }
-    wish.writing.as_mut().unwrap().status = if short {
+    let writing = wish.writing.as_mut().unwrap();
+    writing.measured = Some(now.0.len());
+    writing.status = if short {
         Status::Short
     } else {
         Status::Checked

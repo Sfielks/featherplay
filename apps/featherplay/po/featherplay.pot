@@ -4027,8 +4027,28 @@ msgstr ""
 msgid "Adding songs stopped"
 msgstr ""
 
-#: src/imports/words.rs:180 src/imports/write.rs:696
-msgid "Only {} of {} songs are in it"
+#: src/imports/page.rs:993
+msgid "Some songs couldn't be confirmed. Check the playlist, then choose any that are missing."
+msgstr ""
+
+#: src/imports/page.rs:1187
+msgid "Not confirmed {}"
+msgstr ""
+
+#: src/imports/row.rs:49
+msgid "Check the playlist. Choose a song here only if you want to add it again."
+msgstr ""
+
+#: src/imports/row.rs:190 src/imports/words.rs:216
+msgid "Not confirmed"
+msgstr ""
+
+#: src/imports/tests.rs:793 src/playlists/dialog.rs:592
+msgid "Choose at least one song."
+msgstr ""
+
+#: src/playlists/copy.rs:520
+msgid "{}. Check which songs are missing."
 msgstr ""
 
 #: src/imports/words.rs:186
