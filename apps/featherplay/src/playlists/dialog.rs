@@ -178,7 +178,9 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
             );
     } else if !owner && p.editable && s.signed_in {
         list = match &d.library {
-            None => list.child(muted(&s.theme, &s.tr("Loading"))),
+            None => list.child(motion::waiting(
+                muted(&s.theme, &s.tr("Loading")).key("playlist-wait"),
+            )),
             Some(
                 Err(_)
                 | Ok(LibraryRead {
@@ -205,11 +207,11 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
 }
 
 fn retry(s: &State) -> El {
-    choice(s, "playlist-retry", &s.tr("Try again")).on_press(|s: &mut State| {
-        if let Some(d) = s.playlists.dialog.take() {
-            present(s, d.source, d.mode, "", d.picks);
-        }
-    })
+    let busy = s.playlists.dialog.as_ref().is_some_and(|d| d.refreshing);
+    let label = s.tr(if busy { "Trying…" } else { "Try again" });
+    choice(s, "playlist-retry", &label)
+        .disabled(busy)
+        .on_press(read_destinations)
 }
 
 // Include the fixed back button and any retry row in the same keyboard
@@ -223,6 +225,7 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         Some(Err(_)) => (true, 0),
         None => (false, 0),
     };
+    let retry = retry && !d.refreshing;
     let back = menus::picked_track(s).is_some();
     // Arrows move between destinations. Tab also visits Close beside Back.
     if back && event.key == Key::Tab {
@@ -238,11 +241,11 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             _ => {}
         }
     }
-    let first = 2 + usize::from(retry);
+    let first = 2;
     let at = match tx.focused() {
         Some("picker-back" | "actions-dismiss") => Some(0),
         Some("destination-new") => Some(1),
-        Some("playlist-retry") if retry => Some(2),
+        Some("playlist-retry") if retry => Some(first + count),
         Some(k) => k
             .strip_prefix("destination-")
             .and_then(|row| row.split_once('-'))
@@ -252,7 +255,7 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             .map(|i| first + i),
         None => None,
     };
-    let Some(next) = menus::menu_step(event, at, first + count) else {
+    let Some(next) = menus::menu_step(event, at, first + count + usize::from(retry)) else {
         return false;
     };
     s.wheel.stop();
@@ -269,7 +272,10 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             tx.scroll_to_instant("playlist-destinations", 0., 0.);
             tx.focus("destination-new", true);
         }
-        2 if retry => tx.focus("playlist-retry", true),
+        i if retry && i == first + count => {
+            tx.scroll_into_view("playlist-retry");
+            tx.focus_when_shown("playlist-retry", true);
+        }
         _ => {
             let i = next - first;
             let key = format!("destination-{}-{i}", s.playlists.revision);
@@ -347,19 +353,26 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
         }
         Some(Ok(page)) => {
             let revision = s.playlists.revision;
-            if !page.complete {
-                list = list.child(retry(s));
-            }
+            let count = page.rows.len();
             list = list.child(
                 col()
                     .w_full()
                     .key("playlist-choices")
                     .growth(GrowthSpec::default())
                     .virtual_rows(
-                        page.rows.len(),
+                        count + usize::from(!page.complete),
                         ROW,
-                        move |_: &State, i| format!("destination-{revision}-{i}").into(),
+                        move |_: &State, i| {
+                            if i == count {
+                                "playlist-retry".into()
+                            } else {
+                                format!("destination-{revision}-{i}").into()
+                            }
+                        },
                         move |s: &State, i| {
+                            if i == count {
+                                return retry(s);
+                            }
                             menu::virtual_row(
                                 destination_row(s, revision, i),
                                 "playlist-destinations",
@@ -368,11 +381,20 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
                         },
                     )
                     // A row that is kept learns of its mark by this.
-                    .virtual_rows_version((revision << 20) + s.playlists.marks.seen()),
+                    .virtual_rows_version((
+                        revision,
+                        s.playlists.marks.seen(),
+                        d.refreshing,
+                        count,
+                    )),
             );
         }
         Some(Err(_)) => list = list.child(retry(s)),
-        None => list = list.child(words(/* tr */ "Loading")),
+        None => {
+            list = list.child(motion::waiting(
+                words(/* tr */ "Loading").key("playlist-wait"),
+            ))
+        }
     }
     let list = col().w_full().shrink().min_h(0.).child(menu::guarded(list));
     let list = list.key("playlist-picks");
@@ -782,12 +804,18 @@ fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
         s.source(),
     ));
     let now = std::time::Instant::now();
-    if let Some(Ok(page)) = s.playlists.dialog.as_mut().and_then(|d| d.library.as_mut()) {
+    if let Some(dialog) = &mut s.playlists.dialog
+        && let Some(Ok(page)) = &mut dialog.library
+    {
         let before = page.rows.len();
         page.rows
             .retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
         if page.rows.len() != before {
             s.playlists.revision = s.playlists.revision.wrapping_add(1);
+            if dialog.refreshing {
+                dialog.refreshing = false;
+                page.complete = false;
+            }
         }
     }
     menus::destinations_changed(s);
@@ -801,6 +829,7 @@ fn save_to(s: &mut State, tx: &mut Tx, index: usize) {
         mode: Mode::Add(songs),
         library: Some(Ok(page)),
         picks,
+        ..
     }) = &s.playlists.dialog
     else {
         return;

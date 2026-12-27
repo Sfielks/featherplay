@@ -655,6 +655,25 @@ pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
 }
 
 impl Home {
+    /// Only a live answer for this login can say which lists are ours.
+    pub(crate) fn destinations(
+        &self,
+    ) -> Option<featherplay_ytm::api::LibraryRead<Vec<PlaylistSummary>>> {
+        let sc = &self.shortcuts;
+        let slot = Kind::Playlist as usize;
+        let rows: Vec<_> = sc.stored.library[slot]
+            .iter()
+            .filter(|e| sc.playlist_owners.get(&e.id) == Some(&true))
+            .filter_map(|e| match e.item() {
+                HomeItem::Playlist(p) => Some(PlaylistSummary { owned: true, ..p }),
+                _ => None,
+            })
+            .collect();
+        let complete = sc.refreshed[slot];
+        (complete || !rows.is_empty())
+            .then_some(featherplay_ytm::api::LibraryRead { rows, complete })
+    }
+
     /// The account's own playlists, the likeliest for one more song first, at most this many,
     /// and whether all of them are known. `made` says which were made since they were read.
     pub(crate) fn own_playlists(

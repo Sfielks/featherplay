@@ -372,6 +372,68 @@ fn a_late_creation_leaves_the_next_draft_and_offers_open() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn add_keeps_known_destinations_while_asking_again() {
+    let mut s = crate::probe::start("album", true).unwrap();
+    let lists = [featherplay_ytm::HomeItem::Playlist(summary(
+        "PLgarden", true,
+    ))];
+    crate::home::library(
+        &mut s.home,
+        &lists,
+        featherplay_store::LibraryList::Playlists,
+    );
+    let song = s.browse_visible_song(0).unwrap().clone();
+    let source = s.source();
+    add(&mut s, source, vec![song]);
+    let dialog = s.playlists.dialog.as_ref().unwrap();
+    let page = dialog
+        .library
+        .as_ref()
+        .expect("a known playlist")
+        .as_ref()
+        .unwrap();
+    assert_eq!(page.rows[0].id.0, "PLgarden");
+    let revision = s.playlists.revision;
+    let asked = std::time::Instant::now();
+    let ids = |s: &State| {
+        let dialog = s.playlists.dialog.as_ref().unwrap();
+        let page = dialog.library.as_ref().unwrap().as_ref().unwrap();
+        assert!(!dialog.refreshing && !page.complete);
+        page.rows
+            .iter()
+            .map(|p| p.id.0.to_string())
+            .collect::<Vec<_>>()
+    };
+    destinations_read(
+        &mut s,
+        revision,
+        asked,
+        Err(featherplay_ytm::ApiError::Network("offline".into())),
+    );
+    assert_eq!(ids(&s), ["PLgarden"]);
+    for (name, owned) in [("PLriver", true), ("PLgarden", false)] {
+        let rows = vec![summary(name, owned)];
+        destinations_read(
+            &mut s,
+            revision,
+            asked,
+            Ok(LibraryRead {
+                rows,
+                complete: false,
+            }),
+        );
+        if owned {
+            assert_eq!(ids(&s), ["PLgarden", "PLriver"]);
+            assert_eq!(s.playlists.revision, revision);
+        } else {
+            assert_eq!(ids(&s), ["PLriver"]);
+            assert_ne!(s.playlists.revision, revision);
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_saved_queue_is_a_destination_before_the_library_lists_it() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("album", true).unwrap();
@@ -804,6 +866,19 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.settle_all();
     assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
     assert!(rt.presented(&first).unwrap().0[1] >= top);
+
+    // A partial answer leaves the retry after all the known destinations.
+    rt.update(|s, _| {
+        let dialog = s.playlists.dialog.as_mut().unwrap();
+        dialog.refreshing = false;
+        dialog.library.as_mut().unwrap().as_mut().unwrap().complete = false;
+    });
+    rt.frame(0.);
+    for (key, focus) in [(Key::End, "playlist-retry"), (Key::Up, last.as_str())] {
+        crate::probe::press(&mut rt, key);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some(focus));
+    }
 
     // It is as high as its rows, up to its most.
     let panel = |rt: &rune::Runtime<State>| rt.presented("actions-panel").unwrap().0;

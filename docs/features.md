@@ -71,7 +71,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   to six playlists, starting with the one you last added to, and **New playlist…**.
   If you have more than six, you get five and **All playlists…**. Press `Right` to enter
   the menu and `Left` or `Esc` to go back. In a window narrower than 800 pixels, clicking
-  **Add to playlist** opens the full list.
+  **Add to playlist** opens the full list. Playlists already known to be yours appear
+  while the list refreshes. If the rest don't load, choose **Try again** below them.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
   get only the others. YouTube reports about 200 playlists. You won't see ticks beyond
