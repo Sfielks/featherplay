@@ -504,10 +504,25 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
     if portrait && on {
         base = base.child(Glyph::Check.el(20., ink));
     }
-    let end = if of.end.is_empty() { say.hint } else { of.end };
     let end = match of.turn {
         Some(turn) => Some(choice::drawn(look, turn, live)),
-        None => (!end.is_empty()).then(|| super::say(end, Type::SecondLine, look.ink2).max_w(118.)),
+        None if !of.end.is_empty() => {
+            Some(super::say(of.end, Type::SecondLine, look.ink2).max_w(118.))
+        }
+        None if !say.hint.is_empty() => {
+            base = base.a11y_value(say.hint);
+            let front = if mark.is_some() || of.chosen.is_some() {
+                32.
+            } else {
+                0.
+            };
+            let text = slots::wide(say.name, style.style(), 0.);
+            // The narrow menu has 8 points on each side, then the row
+            // insets, the gap before the keys and an optional icon.
+            let room = (WIDTH - 16. - 22. - 12. - front - text).min(118.);
+            keys::end(look, say.hint, room).map(|el| el.a11y_hidden())
+        }
+        None => None,
     };
     base.children(end)
 }

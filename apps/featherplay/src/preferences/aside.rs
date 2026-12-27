@@ -16,7 +16,7 @@ use super::services::{card, has_discord};
 use super::table::{self, Tab, section};
 use crate::ui::light::{Band, cast};
 use crate::ui::motion;
-use crate::ui::parts::{self, cover, say, setting};
+use crate::ui::parts::{self, cover, say};
 use crate::ui::tokens::{Type, radius};
 use crate::{State, art, controls};
 
@@ -160,7 +160,7 @@ pub(super) fn keys(f: &Form<'_>) -> El {
     ];
     let groups = groups.into_iter().map(|(name, keys)| {
         let rows = keys.into_iter().map(|(keys, does, _)| {
-            let caps = setting::caps(look, &keys, look.ink);
+            let caps = parts::keys::caps(look, &keys, Type::Time, look.ink);
             row()
                 .w_full()
                 .min_h(30.)
@@ -172,7 +172,7 @@ pub(super) fn keys(f: &Form<'_>) -> El {
                         .flex_basis(0.)
                         .min_w(0.),
                 )
-                .child(row().shrink_by(0.).gap(4.).center_y().children(caps))
+                .child(caps)
         });
         let name = say(&f.s.tr(name), Type::Button, look.ink2).role("heading");
         col().w_full().pt(14.).child(name.pb(2.)).children(rows)

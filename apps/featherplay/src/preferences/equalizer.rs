@@ -332,7 +332,7 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
     let mark = if let Some(number) = number {
         let figures = text(number)
             .key("gain")
-            .font(Type::Button.style().lh(16.).features("'tnum' 1"))
+            .font(crate::ui::figures::style(Type::Button.style().lh(16.)))
             .color(look.on_ink);
         mark.pb(1.2).child(figures)
     } else {
@@ -370,7 +370,7 @@ fn plot(f: &Form<'_>, compact: bool) -> El {
         } else {
             signed(value)
         };
-        parts::say(&label, Type::Time, f.look.ink2)
+        crate::ui::figures::label(&label, Type::Time, f.look.ink2)
             .absolute(0., y - 8.)
             .w(scale)
             .align(Align::End)

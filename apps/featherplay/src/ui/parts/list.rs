@@ -150,7 +150,7 @@ pub(crate) fn song_with(
     };
     let lead = match (of.number, cover) {
         (Some(n), _) => {
-            let number = super::say(&n.to_string(), Type::SecondLine, ink2);
+            let number = crate::ui::figures::label(&n.to_string(), Type::SecondLine, ink2);
             let number = if live {
                 number.group_opacity(1., 0.)
             } else {
@@ -220,7 +220,7 @@ pub(crate) fn song_with(
     }
     let [add, like, more] = ends;
     let time = text(of.time)
-        .font(Type::SecondLine.style().features("'tnum' 1"))
+        .font(crate::ui::figures::style(Type::SecondLine.style()))
         .color(ink2)
         .a11y_hidden();
     let time = row()
@@ -481,7 +481,7 @@ pub(crate) fn card(
         words = words.child(if of.end.is_empty() {
             line().child(by)
         } else {
-            let end = super::say(of.end, Type::SecondLine, look.ink3).a11y_hidden();
+            let end = crate::ui::figures::label(of.end, Type::SecondLine, look.ink3).a11y_hidden();
             line().child(by.grow(1.).min_w(0.)).child(end)
         });
     }
@@ -519,7 +519,7 @@ pub(crate) fn tool(look: &Look, of: Say<'_>, glyph: Glyph, word: Option<&str>, o
     if of.hint.is_empty() {
         base
     } else {
-        base.help_keys([of.hint])
+        super::keys::help(base, of.hint)
     }
 }
 

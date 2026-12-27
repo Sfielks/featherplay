@@ -231,8 +231,11 @@ fn figures(t: &Theme, v: &View, width: f32) -> El {
                 .role("group")
                 .label(format!("{label}: {value}"))
                 .child(
-                    title(t, value, if size >= 200. { 26. } else { 20. })
-                        .help_when_truncated(value),
+                    crate::ui::figures::in_line(
+                        title(t, value, if size >= 200. { 26. } else { 20. }),
+                        value,
+                    )
+                    .help_when_truncated(value),
                 )
                 .child(muted(t, label).max_lines(0).wrap_anywhere()),
         );

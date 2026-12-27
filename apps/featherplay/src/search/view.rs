@@ -9,8 +9,9 @@ use rune::{
 
 use super::{current, dismiss, edited, pick, query, submit};
 use crate::State;
-use crate::ui::tokens::{radius, space};
-use crate::ui::{Icon, Theme, body, face, hit, line, motion, muted, scroll, target, title};
+use crate::ui::parts::keys;
+use crate::ui::tokens::{Type, radius, space};
+use crate::ui::{Icon, Theme, body, face, hit, motion, muted, scroll, target, title};
 
 const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
 const TELL: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"srchtell"));
@@ -408,10 +409,11 @@ pub(crate) fn search_box(
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
     } else if width >= 380. && !edit.focused {
-        let cap = (crate::controls::measured(keys.shortcut, 12., 600.) + 14.).max(50.);
+        let cap = keys::width(keys.shortcut, Type::Label).max(50.);
         // Keep the text room of the smallest field that shows a hint.
         if width - cap >= 330. {
-            let hint = keycap(t, keys.shortcut, false)
+            let hint = keys::caps(&s.look, keys.shortcut, Type::Label, t.dim)
+                .a11y_hidden()
                 .key("search-shortcut")
                 .absolute(width - cap - 12., 7.)
                 .w(cap);
@@ -427,22 +429,6 @@ pub(crate) fn search_box(
 
 pub(crate) fn visible(s: &State) -> bool {
     s.search.count() > 0 && s.search.edit.focused && current(s)
-}
-
-fn keycap(t: &Theme, text: &str, primary: bool) -> El {
-    row()
-        .h(22.)
-        .px(7.)
-        .center()
-        .radius(5.)
-        .a11y_hidden()
-        .fill(if primary { t.solid } else { t.hover })
-        .child(line(
-            text,
-            12.,
-            600.,
-            if primary { t.on_solid } else { t.dim },
-        ))
 }
 
 fn row_key(s: &State, index: usize) -> String {
@@ -758,7 +744,14 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
                 };
                 item = item.child(muted(t, &action).a11y_hidden());
             }
-            item = item.child(keycap(t, &s.tr("Enter"), true));
+            item = item.child(
+                keys::enter(
+                    &s.look,
+                    crate::ui::parts::say(&s.tr("Enter"), Type::Label, t.on_solid),
+                    true,
+                )
+                .a11y_hidden(),
+            );
         }
         if !reduced {
             let start = height + 8.;

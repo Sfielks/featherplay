@@ -31,23 +31,12 @@ pub(crate) const STAMP: f32 = 28.;
 
 /// Room for the figures and the word, whatever the figures are.
 pub(crate) fn stamp_width(what: &str, more: &str) -> f32 {
-    let long = |s: &str, wide: f32| {
-        s.chars()
-            .map(|c| {
-                if matches!(c, ':' | ' ' | '.' | 'i' | 'l') {
-                    3.
-                } else {
-                    wide
-                }
-            })
-            .sum::<f32>()
-    };
     let more = if more.is_empty() {
         0.
     } else {
-        7. + long(more, 6.3)
+        7. + crate::ui::figures::wide(more, Type::Time)
     };
-    (20. + long(what, 6.7) + more).ceil()
+    20. + crate::ui::figures::wide(what, Type::Label) + more
 }
 
 /// The time under the pointer, over the line.
@@ -61,13 +50,9 @@ pub(crate) fn stamp(look: &Look, what: &str, more: &str) -> El {
         .radius(8.)
         .fill(look.float)
         .a11y_hidden()
-        .child(
-            text(what)
-                .font(Type::Label.style().features("'tnum' 1"))
-                .color(look.ink),
-        );
+        .child(crate::ui::figures::label(what, Type::Label, look.ink));
     if !more.is_empty() {
-        base = base.child(say(more, Type::Time, look.ink2));
+        base = base.child(crate::ui::figures::label(more, Type::Time, look.ink2));
     }
     look.low().paint(base)
 }
@@ -91,11 +76,13 @@ pub(crate) fn tips(look: &Look, room: f32) -> HelpLook {
     tip.gap = [8., 8.];
     tip.side = Side::Top;
     tip.shadows = [shadows[0], shadows[1], None, None];
-    tip.key.fill = Color::TRANSPARENT;
+    tip.key.fill = look.tone;
     tip.key.ink = look.ink2;
     tip.key.font = Type::Time.style();
-    tip.key.height = 16.;
-    tip.key.pad_x = 0.;
+    tip.key.height = keys::HEIGHT;
+    tip.key.pad_x = keys::PAD;
+    tip.key.radius = keys::RADIUS;
+    tip.key.gap = 4.;
     tip.key.lead = 9.;
     tip.key.upper = false;
     tip

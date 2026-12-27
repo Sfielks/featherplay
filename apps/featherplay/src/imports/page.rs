@@ -795,8 +795,16 @@ fn now(s: &State, job: &Job, at: usize) -> El {
                 row()
                     .w_full()
                     .gap(8.)
-                    .child(say(&left, Type::SecondLine, look.ink).grow(1.).min_w(0.))
-                    .child(say(&right, Type::SecondLine, look.ink2)),
+                    .child(
+                        crate::ui::figures::label(&left, Type::SecondLine, look.ink)
+                            .grow(1.)
+                            .min_w(0.),
+                    )
+                    .child(crate::ui::figures::label(
+                        &right,
+                        Type::SecondLine,
+                        look.ink2,
+                    )),
             )
     };
     let said = |title: &str, line: &str| {
@@ -1055,6 +1063,7 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
         let wish = &job.lists[at];
         let counts = wish.counts();
         let on = at == shown;
+        let mut percentage = false;
         let now = match stand(s, job, at) {
             Stand::Written => s.tr("In your library"),
             Stand::Half(..) => s.tr("Not all songs"),
@@ -1067,6 +1076,7 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
             Stand::Done => s.tr("Found"),
             _ if counts.waits == counts.all => s.tr("Waits"),
             _ => {
+                percentage = true;
                 let part = (counts.all - counts.waits) * 100 / counts.all;
                 tr!("{} %", part)
             }
@@ -1091,7 +1101,15 @@ fn others(s: &State, job: &Job, shown: usize) -> Option<El> {
                     .min_w(0.)
                     .help_when_truncated(&wish.name),
             )
-            .child(say(&now, Type::SecondLine, look.ink2))
+            .child(if percentage {
+                let role = Type::SecondLine;
+                let width = crate::ui::figures::wide(&tr!("{} %", 100), role);
+                crate::ui::figures::label(&now, role, look.ink2)
+                    .w(width)
+                    .align(rune::Align::End)
+            } else {
+                say(&now, Type::SecondLine, look.ink2)
+            })
             .on_aimed_press(
                 move |s: &State| s.imports.shown().map(|(job, _)| job.id),
                 move |s: &mut State, tx: &mut Tx| {
@@ -1224,7 +1242,7 @@ fn tabs(s: &State, wish: &Wish, width: f32) -> El {
             "{} song" | "{} songs" % counts.all,
             count(counts.all as u64)
         );
-        return base.child(say(&all, Type::RowTitle, look.ink));
+        return base.child(crate::ui::figures::label(&all, Type::RowTitle, look.ink));
     }
     let name = |tab: &Tab| {
         let number = |n: usize| count(n as u64);

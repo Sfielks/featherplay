@@ -91,7 +91,7 @@ impl Places {
                 .chars()
                 .map(|c| if c.is_ascii_digit() { '0' } else { c })
                 .collect();
-            self.clock = beside::wide(&figures, Type::Time);
+            self.clock = beside::wide(&figures, Type::Clock);
             self.line.0 += self.clock + BESIDE;
             self.line.1 -= 2. * (self.clock + BESIDE);
         }
@@ -972,15 +972,15 @@ fn times(
             .size(p.clock, 16.)
             .inert()
     };
-    let last = || parts::say(end, Type::Time, inks.ink2);
+    let last = || parts::say(end, Type::Clock, inks.ink2);
     let (left, right, now, last) = if let Some(heard) = heard {
-        let now = parts::say(&aside::said(heard.at), Type::Time, inks.ink2);
+        let now = parts::say(&aside::said(heard.at), Type::Clock, inks.ink2);
         ("bar-heard-now", "bar-heard-end", now, last())
     } else {
         let (live, now) = sliders::clock(s)?;
         let now = text(&now)
             .key("bar-time")
-            .font(Type::Time.style())
+            .font(Type::Clock.style())
             .color(inks.ink2)
             .live_text(live);
         ("bar-now", "bar-last", now, last().key("bar-end"))

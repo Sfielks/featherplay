@@ -16,7 +16,7 @@ use crate::browse::{
     rows::{self, Song},
 };
 use crate::ui::tokens::{Type, space};
-use crate::ui::{body, button, hit, muted, parts, section, title};
+use crate::ui::{body, button, figures, hit, muted, parts, section, title};
 use crate::{State, browse};
 
 fn by(top: &Top) -> String {
@@ -160,8 +160,13 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
         name_line = sign.title(name_line);
         second = sign.second(&s.look, &crate::playing::says(s, playing), second);
     }
+    let rank = (i + 1).to_string();
     let mut tile = tile
-        .child(title(t, &(i + 1).to_string(), 14.).color(t.dim).w(28.))
+        .child(
+            figures::in_line(title(t, &rank, 14.), &rank)
+                .color(t.dim)
+                .w(28.),
+        )
         .child(pick.cover(s, &track, &label))
         .child(
             col()
@@ -175,7 +180,7 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     if !narrow {
         tile = tile.child(
             row().pl(16.).pr(16.).child(
-                body(t, &count)
+                figures::in_line(body(t, &count), &count)
                     .color(t.dim)
                     .w(100.)
                     .align(Align::End)
@@ -185,7 +190,7 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     }
     // The trailing number gives way to More on hover.
     let last = if narrow { &count } else { &time };
-    let last = body(t, last)
+    let last = figures::in_line(body(t, last), last)
         .color(t.dim)
         .w(120. - crate::ui::tokens::space::ROW_REACH)
         .align(Align::End);

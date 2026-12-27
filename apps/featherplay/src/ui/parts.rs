@@ -10,6 +10,7 @@ pub(crate) mod dialog;
 pub(crate) mod float;
 pub(crate) mod glide;
 pub(crate) mod glyph;
+pub(crate) mod keys;
 pub(crate) mod list;
 pub(crate) mod menu;
 pub(crate) mod navigation;
@@ -147,12 +148,9 @@ pub(crate) fn target(look: &Look, say: Say<'_>, inside: bool) -> El {
 fn told(base: El, say: Say<'_>) -> El {
     let base = base.help(say.name);
     match say.can {
-        // Under the name, in the second ink. Rune breaks lines only in the
-        // first, so a long reason has to have that one.
-        Can::No(why) if why.chars().count() <= 56 => base.help_row("").help_keys([why]),
         Can::No(why) => base.help_row(why),
         _ if say.hint.is_empty() => base,
-        _ => base.help_keys([say.hint]),
+        _ => keys::help(base, say.hint),
     }
 }
 

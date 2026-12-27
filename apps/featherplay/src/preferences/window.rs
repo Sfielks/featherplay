@@ -679,7 +679,7 @@ pub(super) fn zoom(f: &Form<'_>, e: &Entry) -> Row {
             save(s, Change::Zoom(next));
         }
     };
-    let value = parts::say(&said, Type::Button, f.look.ink)
+    let value = crate::ui::figures::label(&said, Type::Button, f.look.ink)
         .role("status")
         .label(&said)
         .min_w(76.)

@@ -4,11 +4,11 @@ use rune::{El, LiveText, Tx, el, row, text};
 
 use super::moves::Moves;
 use super::{Command, Frame, Target, view::BESIDE, view::tr};
-use crate::ui::font;
 use crate::ui::look::Look;
 use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
 use crate::ui::parts::{Can, Inks, Say, float};
 use crate::ui::times::{length_ms, moment};
+use crate::ui::tokens::Type;
 
 /// Its middle, from the top of the player, and the top of its times.
 const Y: f32 = 116.;
@@ -65,7 +65,7 @@ impl Frame {
         let [left, wide] = BESIDE;
         let time = |value: &str| {
             text(value)
-                .font(font(12., 600.).lh(16.).features("'tnum' 1"))
+                .font(crate::ui::figures::style(Type::Label.style()))
                 .color(look.ink2)
         };
         let half = |x: f32| row().absolute(x, TIMES).size(wide * 0.5, 16.).center_y();

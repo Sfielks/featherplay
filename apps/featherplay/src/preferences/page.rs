@@ -753,6 +753,11 @@ fn setting_row(
         Some(row().w_full().child(needs(f, e.name, first)))
     } else if !said.is_empty() {
         let line = marked(&said, look, look.ink2, mark, false).mt(2.);
+        let line = if said.contains('%') {
+            crate::ui::figures::in_line(line, &said)
+        } else {
+            line
+        };
         let line = place.inks(s, line, LINE_TWO);
         let said = if of.turns {
             let line = crate::ui::motion::answers(line.key(&*said), f.still);

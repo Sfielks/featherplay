@@ -1,5 +1,6 @@
 //! Shared typography, controls and paint for the player windows.
 
+pub(crate) mod figures;
 mod icons;
 pub(crate) mod light;
 pub(crate) mod look;
@@ -67,7 +68,10 @@ pub fn track_duration(t: &Theme, duration: std::time::Duration) -> El {
 }
 
 pub(crate) fn track_duration_at(t: &Theme, duration: std::time::Duration, size: f32) -> El {
-    line(&times::length(duration), size, 400., t.dim)
+    text(times::length(duration))
+        .font(figures::style(font(size, 400.).lh(size * 1.5)))
+        .color(t.dim)
+        .truncate()
 }
 
 pub fn title(t: &Theme, value: &str, size: f32) -> El {

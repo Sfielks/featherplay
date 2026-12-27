@@ -93,8 +93,9 @@ pub(crate) enum Type {
     SecondLine,
     Button,
     Label,
-    /// Figures of equal width.
     Time,
+    /// A time or number with no words.
+    Clock,
 }
 
 impl Type {
@@ -122,7 +123,8 @@ impl Type {
             Self::SecondLine => font(13., 400.).lh(18.),
             Self::Button => font(13., 600.).lh(18.),
             Self::Label => font(12., 600.).lh(16.),
-            Self::Time => font(12., 400.).lh(16.).features("'tnum' 1"),
+            Self::Time => font(12., 400.).lh(16.),
+            Self::Clock => super::figures::style(Self::Time.style()),
         }
     }
 }

@@ -412,7 +412,7 @@ fn field<T: Target>(input: &Input, look: &Look, width: f32) -> El {
     .size(32., 32.)
     .radius(8.)
     .hover_fill(look.hover)
-    .child(text(tr!("Esc")).font(Type::Label.style()).color(look.ink2))
+    .child(crate::ui::parts::keys::caps(look, tr!("Esc"), Type::Label, look.ink2).a11y_hidden())
     .on_press(|s: &mut T| s.issue(Command::Dismiss));
     row()
         .absolute(0., 0.)
@@ -428,19 +428,12 @@ fn field<T: Target>(input: &Input, look: &Look, width: f32) -> El {
 
 /// The bent arrow of the Return key.
 fn enter(look: &Look, solid: bool) -> El {
-    if !solid {
-        return Glyph::Return.el(16., look.ink);
-    }
-    let key = el()
-        .size(28., 22.)
-        .radius(5.)
-        .center()
-        .fill(look.solid)
-        .child(Glyph::Return.el(18., look.on_solid));
-    match look.edge {
-        Some(edge) => key.border(1., edge),
-        None => key,
-    }
+    let (side, ink) = if solid {
+        (18., look.on_solid)
+    } else {
+        (16., look.ink)
+    };
+    crate::ui::parts::keys::enter(look, Glyph::Return.el(side, ink), solid)
 }
 
 /// The name with the letters that were typed in it a little heavier.
@@ -675,7 +668,12 @@ fn foot(input: &Input, look: &Look, shown: &Shown, sleeve: Option<El>, seen: &Li
     let hint = |key: &str, does: &str| {
         let mut hint = row().center_y().gap(3.);
         if !key.is_empty() {
-            hint = hint.child(text(key).font(Type::Label.style()).color(look.ink));
+            hint = hint.child(crate::ui::parts::keys::caps(
+                look,
+                key,
+                Type::Label,
+                look.ink,
+            ));
         }
         hint.child(enter(look, false))
             .child(el().w(3.))

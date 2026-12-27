@@ -159,14 +159,14 @@ pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
                     .w_full()
                     .gap(10.)
                     .center_y()
-                    .child(parts::say(&at, Type::Time, look.ink2))
+                    .child(parts::say(&at, Type::Clock, look.ink2))
                     .child(rail)
-                    .child(parts::say(&times::length(total), Type::Time, look.ink2)),
+                    .child(parts::say(&times::length(total), Type::Clock, look.ink2)),
             )
         }
         (Some(_), None, _) => {
             let time = tr!("{} elapsed", at);
-            Some(row().child(parts::say(&time, Type::Time, look.ink2)))
+            Some(row().child(crate::ui::figures::label(&time, Type::Time, look.ink2)))
         }
         _ => None,
     };

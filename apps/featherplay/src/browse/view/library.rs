@@ -771,8 +771,8 @@ fn tabs(
         target(&s.look, Say::new(key, name), false)
             .on_press(move |s: &mut State, tx: &mut Tx| choose(s, tab, tx))
     });
-    let style = Type::RowTitle.style();
-    let wide = |name: &&str| slots::wide(name, style, space::TAB_REACH) + 4.;
+    let wide =
+        |name: &&str| crate::ui::figures::wide(name, Type::RowTitle) + 2. * space::TAB_REACH + 4.;
     (row, names.iter().map(wide).sum::<f32>() - 4.)
 }
 
@@ -933,7 +933,7 @@ fn find(s: &State) -> El {
         tr!("{} of {}", found, all)
     });
     let count = found.as_deref();
-    let taken = count.map_or(0., |said| slots::wide(said, Type::Time.style(), 4.));
+    let taken = count.map_or(0., |said| crate::ui::figures::wide(said, Type::Time) + 8.);
     let field = choice::field(
         look,
         Say::new("browse-find", &name),
@@ -977,7 +977,7 @@ fn find(s: &State) -> El {
         .center_y();
     end = end.child(el().grow(1.));
     if let Some(said) = count {
-        end = end.child(say(said, Type::Time, look.ink2));
+        end = end.child(crate::ui::figures::label(said, Type::Time, look.ink2));
     }
     let close = s.tr("Close");
     let end = end.child(

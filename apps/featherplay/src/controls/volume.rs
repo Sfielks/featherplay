@@ -204,7 +204,7 @@ pub(super) fn in_more(s: &State, width: f32) -> El {
         .child(line)
         .child(row().w(room).justify_end().a11y_hidden().child(parts::say(
             &figure(s),
-            Type::Time,
+            Type::Clock,
             inks.ink2,
         )));
     match elsewhere(s) {

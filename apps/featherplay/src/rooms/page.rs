@@ -739,7 +739,7 @@ fn coming(s: &State, name: &str, used: f32) -> Option<El> {
                         .radius(radius::cover(40.)),
                 )
                 .child(lines)
-                .children(time.map(|t| say(&t, Type::Time, look.ink2))),
+                .children(time.map(|t| say(&t, Type::Clock, look.ink2))),
         );
     }
     let head = say(name, Type::Section, look.ink)

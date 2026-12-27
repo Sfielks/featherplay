@@ -800,7 +800,7 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
             false,
         ),
         (
-            "Alt+1 … 0 / -",
+            "Alt+1 – 0 / -",
             /* tr */ "Open a section of Settings",
             false,
         ),
@@ -826,8 +826,22 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
 
 pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
     if s.menus.shortcuts {
+        use crate::ui::parts::{dialog, keys, slots};
+        use crate::ui::tokens::Type;
+
         let t = &s.theme;
+        let media_keys = s.tr(/* tr */ "Media keys");
+        // Preserve the full action at narrow widths and in long translations.
+        // Leave the two panel insets and the gap between action and binding.
+        let room = dialog::wide(width) - 2. * 16. - 8.;
         let line = |binding: &str, action: String| {
+            let name = slots::wide(&action, Type::Text.style(), 0.);
+            let keys =
+                if binding == media_keys || name + keys::width(binding, Type::SecondLine) > room {
+                    muted(t, binding).shrink_by(0.)
+                } else {
+                    keys::caps(&s.look, binding, Type::SecondLine, t.dim)
+                };
             row()
                 .w_full()
                 .h(28.)
@@ -839,7 +853,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                         .grow(1.)
                         .help_when_truncated(action),
                 )
-                .child(muted(t, binding).shrink_by(0.))
+                .child(keys)
         };
         let mut list = scroll("shortcut-list").gap(5.);
         list = list.children(shortcuts(s).map(|(binding, action, _)| line(&binding, action)));
@@ -848,7 +862,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         let media = s.tr(/* tr */ "Play, pause or skip");
         list = list
             .child(head.role("heading"))
-            .child(line(&s.tr(/* tr */ "Media keys"), media));
+            .child(line(&media_keys, media));
         let own = crate::preferences::outside(s);
         list = list.children(own.into_iter().map(|(keys, does)| line(&keys, does)));
         if crate::preferences::hotkeys_off(s) {

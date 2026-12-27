@@ -724,7 +724,7 @@ fn numbered(look: &Look, inks: Inks, key: &str, number: &str, knob: &Knob) -> El
         .child(full)
         .child(hollow);
     let figures = text(number)
-        .font(Type::Label.style().features("'tnum' 1"))
+        .font(crate::ui::figures::style(Type::Label.style()))
         .live_text_color(&knob.ink);
     el().size(side, side)
         .child(disc)

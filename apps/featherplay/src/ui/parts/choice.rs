@@ -43,7 +43,7 @@ pub(crate) fn chips(look: &Look, base: El, of: &Chips<'_>, mut one: impl FnMut(u
     let widths = of
         .names
         .iter()
-        .map(|name| slots::wide(name, Type::RowTitle.style(), 12.));
+        .map(|name| crate::ui::figures::wide(name, Type::RowTitle) + 24.);
     let (base, kind) = if of.tab {
         let list = base
             .role("tablist")

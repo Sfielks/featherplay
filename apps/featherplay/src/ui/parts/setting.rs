@@ -107,35 +107,12 @@ pub(crate) fn recorder(look: &Look, say: Say<'_>, keys: &str, listening: Option<
     }
     let base = match listening {
         Some(words) => base.child(super::say(words, Type::SecondLine, ink).px(8.)),
-        None => base.children(caps(look, keys, ink)),
+        None => base.child(keys::caps(look, keys, Type::Time, ink).a11y_hidden()),
     };
     match say.can {
         Can::No(why) => base.help(why),
         _ => base,
     }
-}
-
-/// The keys of a shortcut, each on a cap. A stroke parts two that do the same
-/// in two directions.
-pub(crate) fn caps(look: &Look, keys: &str, ink: Color) -> Vec<El> {
-    let mut all = Vec::new();
-    for (i, keys) in keys.split(" / ").enumerate() {
-        if i > 0 {
-            all.push(super::say("/", Type::Time, look.ink3));
-        }
-        all.extend(keys.split('+').map(|key| {
-            row()
-                .center()
-                .h(22.)
-                .min_w(22.)
-                .px(6.)
-                .radius(6.)
-                .fill(look.tone)
-                .border(1., look.edge.unwrap_or(look.hair))
-                .child(super::say(key, Type::Time, ink))
-        }));
-    }
-    all
 }
 
 /// How far something is, 0 to 1.

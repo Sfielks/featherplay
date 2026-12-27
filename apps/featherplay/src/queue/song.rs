@@ -328,7 +328,7 @@ pub(super) fn song(s: &State, entry: Song, track: &Track, source: &Arc<Source>) 
     }
     let ends = travel::ends(s);
     if let Some(duration) = track.duration {
-        let clock = parts::say(&length(duration), Type::Time, second(s, current || picked))
+        let clock = parts::say(&length(duration), Type::Clock, second(s, current || picked))
             .min_w(TIME)
             .align(Align::End)
             .live_offset(&ends);

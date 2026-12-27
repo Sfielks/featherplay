@@ -429,7 +429,7 @@ pub(super) fn tools(s: &State, m: &Measure) -> El {
         .gap(6.)
         .center_y()
         .child(acts(close, "picked-clear", clear))
-        .child(say(&count, Type::RowTitle, look.ink));
+        .child(crate::ui::figures::label(&count, Type::RowTitle, look.ink));
     let mut tools = Vec::new();
     if !s.following() {
         tools.extend([
@@ -468,7 +468,7 @@ pub(super) fn tools(s: &State, m: &Measure) -> El {
     }
     let wait = removal::busy(s);
     let names: Vec<_> = tools.iter().map(|tool| s.tr(tool.1)).collect();
-    let taken = 32. + slots::wide(&count, Type::RowTitle.style(), 0.) + 16.;
+    let taken = 32. + crate::ui::figures::wide(&count, Type::RowTitle) + 16.;
     let words = words(m.grid - taken, &names);
     let mut right = row().gap(8.).center_y();
     for (i, (&(key, _, glyph, what), name)) in tools.iter().zip(&names).enumerate() {

@@ -990,7 +990,7 @@ fn lyrics_button(s: &State, small: bool, available: f32) -> (El, f32) {
     };
     let base = if say.live() {
         base.help(&*lyrics::toggle_label(s))
-            .help_keys(["Ctrl L"])
+            .help_keys(["Ctrl", "L"])
             .on_press(lyrics::toggle)
     } else {
         base

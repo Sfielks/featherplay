@@ -467,7 +467,8 @@ fn origin(
 ) -> El {
     let look = &s.look;
     let light = &look.light;
-    let amount = amount.map(|text| say(&text, Type::SecondLine, light.ink2).shrink_by(0.));
+    let amount = amount
+        .map(|text| crate::ui::figures::label(&text, Type::SecondLine, light.ink2).shrink_by(0.));
     let Some(from) = from else {
         return row().grow(1.).min_w(0.).px(8.).children(amount);
     };
@@ -533,7 +534,7 @@ fn previous(s: &State, source: &Arc<Source>) -> El {
         .child(motion::Arrow::new(14.).el(look.light.ink2, !p.expanded, s.wheel.reduced.get()))
         .child(
             parts(s).name(
-                say(&label, Type::Label, look.light.ink2)
+                crate::ui::figures::label(&label, Type::Label, look.light.ink2)
                     .min_w(0.)
                     .shrink()
                     .help_when_truncated(&label)

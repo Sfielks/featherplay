@@ -17,7 +17,7 @@ use super::song::Song;
 use crate::State;
 use crate::messages::{self, Message};
 use crate::ui::parts::button::{On, Spot, round};
-use crate::ui::parts::{self, Glyph, Inks, Say};
+use crate::ui::parts::{Glyph, Inks, Say};
 use crate::ui::tokens::Type;
 
 /// The key of a row, by its place.
@@ -477,7 +477,7 @@ pub(super) fn head(s: &State, source: &Arc<Source>) -> Option<El> {
             .label(name)
             .on_key_preview(move |s: &mut State, event, tx| key(s, None, &source, event, tx))
             .child(
-                parts::say(&count, Type::RowTitle, look.light.ink)
+                crate::ui::figures::label(&count, Type::RowTitle, look.light.ink)
                     .role("status")
                     .label(&count),
             )

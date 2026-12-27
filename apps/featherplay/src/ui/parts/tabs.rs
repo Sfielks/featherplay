@@ -2,7 +2,7 @@
 //! follow a count arriving, but it never travels from one tab to another.
 use rune::{Anim, El, Spring, el, row};
 
-use super::{Look, Type, motion, navigation, say, slots};
+use super::{Look, Type, motion, navigation};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -40,7 +40,7 @@ pub(crate) fn item(
     } else {
         navigation::ink(look, selected)
     };
-    let words = say(name, kind.style(), ink)
+    let words = crate::ui::figures::label(name, kind.style(), ink)
         .group_color(if selected { ink } else { look.ink })
         .shrink()
         .min_w(0.)
@@ -95,7 +95,7 @@ pub(crate) fn surface(
     }
     if selected && !reverse {
         let pad = if kind == Kind::Compact { 4. } else { 8. };
-        let width = slots::wide(name, kind.style().style(), pad);
+        let width = crate::ui::figures::wide(name, kind.style()) + 2. * pad;
         let line = el()
             .key("tab-line")
             .size(width, 2.)

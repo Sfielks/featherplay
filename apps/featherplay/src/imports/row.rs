@@ -189,7 +189,7 @@ fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
     let time = |item: &Item| {
         let track = item.track().and_then(words::length);
         let time = track.map(words::time).unwrap_or_default();
-        say(&time, Type::SecondLine, look.ink2)
+        crate::ui::figures::label(&time, Type::SecondLine, look.ink2)
     };
     let narrow = s.class() == Class::Narrow;
     let shut = page::fixed(s, at);
@@ -252,11 +252,17 @@ fn asked(s: &State, at: usize, item: &Item) -> El {
         .gap(GAP)
         .child(el().pt(8.).child(blank(s, Some(Glyph::File))))
         .child(lines(title, say(&from, Type::SecondLine, look.ink2)).py(9.))
-        .child(row().size(long, ROW).center_y().justify_end().child(say(
-            &length,
-            Type::SecondLine,
-            look.ink2,
-        )))
+        .child(
+            row()
+                .size(long, ROW)
+                .center_y()
+                .justify_end()
+                .child(crate::ui::figures::label(
+                    &length,
+                    Type::SecondLine,
+                    look.ink2,
+                )),
+        )
         .child(
             row()
                 .size(wide, ROW)
@@ -660,14 +666,18 @@ fn answer(s: &State, at: usize, item: &Item, offers: &[Offer], one: usize, gone:
         } else {
             (Type::Label, look_of.ink)
         };
-        say(&apart, style, ink)
+        crate::ui::figures::label(&apart, style, ink)
     });
     let time = col()
         .min_w(long)
         .self_center()
         .gap(1.)
         .items_end()
-        .child(say(&time, Type::SecondLine, look_of.ink2))
+        .child(crate::ui::figures::label(
+            &time,
+            Type::SecondLine,
+            look_of.ink2,
+        ))
         .children(apart);
     let side = wide - OUT;
     let chosen = row()

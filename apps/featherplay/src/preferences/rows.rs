@@ -16,7 +16,6 @@ use super::table::{
 };
 use super::{Open, State, about, equalizer, playback, save, services, startup_apps, window};
 use crate::Page;
-use crate::ui::parts::setting;
 
 const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
 
@@ -340,8 +339,12 @@ fn plain(f: &Form<'_>, e: &Entry) -> Row {
                 /* tr */ "Show shortcuts",
                 show,
             );
-            let caps = setting::caps(f.look, "Ctrl+/", f.look.ink);
-            let caps = rune::row().shrink_by(0.).gap(4.).center_y().children(caps);
+            let caps = crate::ui::parts::keys::caps(
+                f.look,
+                "Ctrl+/",
+                crate::ui::tokens::Type::Time,
+                f.look.ink,
+            );
             row.controls.insert(0, caps.a11y_hidden());
             if f.side == Side::Keys {
                 row.text = Some(String::new());

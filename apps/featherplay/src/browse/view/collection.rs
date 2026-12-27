@@ -428,7 +428,11 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                 .hover_fill(t.hover)
                 .child(Icon::Search.element(16., t.dim))
                 .child(name_label)
-                .child(muted(t, &count.to_string()))
+                .child(crate::ui::figures::label(
+                    &count.to_string(),
+                    Type::SecondLine,
+                    t.dim,
+                ))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     if s.browse.generation != generation {
                         return;
@@ -472,7 +476,7 @@ fn lists(s: &State, of: &super::liked::Choice) -> (El, f32) {
         crate::ui::parts::target(&s.look, say, false)
             .on_press(move |s: &mut State| super::liked::choose(s, i == 1))
     });
-    let wide = |name: &str| slots::wide(name, Type::RowTitle.style(), space::TAB_REACH);
+    let wide = |name: &str| crate::ui::figures::wide(name, Type::RowTitle) + 2. * space::TAB_REACH;
     let wide = names.map(wide).iter().sum::<f32>() + 4.;
     (row, wide - space::TAB_REACH)
 }
@@ -499,15 +503,15 @@ pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>
         bar = bar.child(lists);
         // The length is the first to go, and never cut.
         let time = duration(data.length);
-        let words = slots::wide(&time, crate::ui::font(13., 400.), 0.);
+        let words = crate::ui::figures::wide(&time, Type::SecondLine);
         let tools = 36. + super::sort::wide(s, width);
         if n > 0 && !time.is_empty() && wide + words + tools + 4. * 8. <= width {
-            let time = muted(&s.theme, &time);
+            let time = crate::ui::figures::in_line(muted(&s.theme, &time), &time);
             bar = bar.child(b.shelf.coming.fresh(time));
         }
     } else {
         bar = bar.child(
-            line(&count, 14., 650., s.theme.text)
+            crate::ui::figures::in_line(line(&count, 14., 650., s.theme.text), &count)
                 .shrink()
                 .min_w(0.)
                 .help_when_truncated(&count),
@@ -516,7 +520,7 @@ pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>
     if choice.is_none() && !data.length.is_zero() && width > 340. {
         let time = duration(data.length);
         bar = bar.child(
-            muted(&s.theme, &time)
+            crate::ui::figures::in_line(muted(&s.theme, &time), &time)
                 .min_w(0.)
                 .shrink()
                 .help_when_truncated(&time),
