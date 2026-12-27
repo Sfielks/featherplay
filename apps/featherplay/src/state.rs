@@ -1276,6 +1276,8 @@ impl State {
         dirty |= desktop::poll(self, tx);
         crate::keep_awake::sync(self);
         if self.quit {
+            #[cfg(not(feature = "probe"))]
+            crate::placement::flush(self);
             tx.quit();
             return false;
         }

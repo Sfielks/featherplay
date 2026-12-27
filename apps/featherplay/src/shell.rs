@@ -97,6 +97,9 @@ fn close(s: &mut State, tx: &mut Tx) -> CloseResponse {
             _ => {}
         }
     }
+    // The last move may not have been told yet, and a closed window has no place.
+    #[cfg(not(feature = "probe"))]
+    crate::placement::flush(s);
     CloseResponse::Close
 }
 

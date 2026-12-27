@@ -513,6 +513,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             Request::Quit | Request::Tray(TrayEvent::Chose(TrayChoice::Quit), _) => {
                 #[cfg(windows)]
                 tray_hide::stop(s, tx);
+                crate::placement::flush(s);
                 tx.quit();
                 return true;
             }
