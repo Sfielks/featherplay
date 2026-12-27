@@ -62,6 +62,8 @@ Notable changes to featherplay, newest first. The format follows
 - Home offers music before you sign in and shows your saved albums, artists and
   playlists offline. If only part of a list loads, you can see the count and
   retry on the same page. Home no longer offers **Try again** after the last shelf.
+- On Home, long song titles and the remaining time stay clear of **Pause**.
+  The song controls stay in view when you zoom in.
 - Page through **Shortcuts** with the arrows, a touchpad or `Shift` and the wheel.
   Drag cards to pin or rearrange them. **Show only pins and recent** shortens the sidebar.
 - Type the start of a name to jump to it in Library. Select cards or songs with

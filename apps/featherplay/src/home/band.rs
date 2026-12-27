@@ -8,7 +8,7 @@ use featherplay_core::{
     text::plain,
 };
 use featherplay_ytm::HomeItem;
-use rune::{Color, El, Family, TextStyle, col, el, row};
+use rune::{Color, El, col, el, row};
 
 use super::{origin, shelves, shortcuts};
 use crate::ui::light::Band;
@@ -16,7 +16,8 @@ use crate::ui::look::laid;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::tokens::{radius, space};
 use crate::ui::{
-    Icon, Theme, contrast, face, heading, hit, line, motion, target, times, track_duration,
+    Icon, Theme, contrast, face, heading, heading_style, hit, line, motion, target, times,
+    track_duration,
 };
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
@@ -24,6 +25,8 @@ mod edge;
 pub(super) use edge::Edge;
 
 const GAP: f32 = 24.;
+const CREDIT: f32 = 22.;
+const CAPTION: f32 = 20.;
 
 /// Keep shortcuts in their final column or row while there is no pick yet.
 pub(super) fn holds_place(s: &State) -> bool {
@@ -147,13 +150,45 @@ fn the_small_type_on_the_playing_card_can_be_read() {
 
 fn measured(name: &str, size: f32) -> f32 {
     let style = if size >= 24. {
-        TextStyle::new(size, 700.)
-            .family(Family::Named("Manrope"))
-            .tracking(-0.015 * size)
+        heading_style(size, size * 1.25)
     } else {
         crate::ui::font(size, 600.)
     };
     rune::text::measure(name, &[], style, None).0.ceil()
+}
+
+/// Reserve the full height of every line we allow Rune to wrap onto.
+fn playing_title(
+    t: &Theme,
+    name: &str,
+    mut font: f32,
+    room: f32,
+    available: f32,
+    gap: f32,
+) -> (El, f32) {
+    let style = |font| heading_style(font, font * 1.25);
+    // A single unbreakable word is as wide as the whole title. Japanese
+    // can still wrap at natural breaks even when there are no spaces.
+    let (word, full) = rune::text::content_widths(name, &[], style(font));
+    if word == full && full > room {
+        let smaller = (font - 4.).max(18.);
+        if rune::text::measure(name, &[], style(smaller), None).0 <= room {
+            font = smaller;
+        }
+    }
+    let leading = font * 1.25;
+    let title = heading(t, name, font, leading).help_when_truncated(name);
+    let line = leading.ceil();
+    if word == full || full <= room || available < 2. * line {
+        return (title, line);
+    }
+    // Keep a third line on tall cards only where it already fits with the count.
+    let lines = if available >= 3. * line + CAPTION + gap {
+        3
+    } else {
+        2
+    };
+    (title.max_lines(lines).wrap_anywhere(), lines as f32 * line)
 }
 
 fn featured(s: &State) -> Option<(usize, &HomeItem)> {
@@ -365,7 +400,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         } else {
             s.tr("Playing from {}").replace("{}", &plain(&from.label))
         };
-        let font = if slim {
+        let font: f32 = if slim {
             20.
         } else if size >= 250. && room >= 240. {
             32.
@@ -374,7 +409,6 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         } else {
             22.
         };
-        let leading = font * 1.25;
         let gap = if slim {
             1.
         } else if size < 250. {
@@ -382,27 +416,15 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         } else {
             4.
         };
-        // Two caption lines, the credits and room before the buttons.
-        let available = action_y - y - 66. - 3. * gap;
-        let lines = if available >= 3. * leading {
-            3
-        } else if available >= 2. * leading {
-            2
-        } else {
-            1
-        };
         let count = queue::own(player).count();
-        // Keep the title's lines. The second credit line can use only space
-        // left by a short title or a queue without a remaining count.
-        let spare = available + if count == 0 { 20. + gap } else { 0. } - 22.;
-        let can_split = spare >= leading * lines as f32
-            || (spare >= leading && {
-                let style = TextStyle::new(font, 700.)
-                    .family(Family::Named("Manrope"))
-                    .lh(leading)
-                    .tracking(if font >= 24. { -0.015 * font } else { 0. });
-                rune::text::measure(&name, &[], style, Some(room)).1 <= spare
-            });
+        // Reserve the source, both gaps and four points above the controls.
+        // Keep credits together if even a one-line title needs the space.
+        let available = action_y - y - CAPTION - 2. * gap - 4.;
+        let remaining = if count > 0 { CAPTION + gap } else { 0. };
+        let can_split = available >= (font * 1.25).ceil() + 2. * CREDIT + remaining;
+        let (credits, high) = details(s, track, room, secondary, can_split);
+        let available = available - high;
+        let (title, title_h) = playing_title(t, &name, font, room, available, gap);
         let source = s.source();
         let revision = s.queue.revision;
         let head = line(&label, 13., 500., secondary)
@@ -426,16 +448,9 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             .w(room)
             .gap(gap)
             .child(head)
-            .child(
-                heading(t, &name, font, leading)
-                    .key("home-title")
-                    .max_lines(lines)
-                    .wrap_anywhere()
-                    .help_when_truncated(&name)
-                    .w_full(),
-            )
-            .child(details(s, track, room, secondary, can_split));
-        if count > 0 {
+            .child(title.key("home-title").w_full())
+            .child(credits);
+        if count > 0 && title_h + remaining <= available {
             let time = match s.home.remaining.get() {
                 Some((rev, n)) if rev == revision => n,
                 _ => {
@@ -452,6 +467,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             }
             info = info.child(
                 line(&rest, 13., 400., secondary)
+                    .key("home-remaining")
                     .help_when_truncated(&rest)
                     .w_full(),
             );
@@ -623,9 +639,9 @@ fn byline(s: &State, track: &Track, room: f32, size: f32) -> El {
 }
 
 /// Keep a place for the year while the release and the portrait arrive.
-fn details(s: &State, track: &Track, room: f32, ink: Color, can_split: bool) -> El {
+fn details(s: &State, track: &Track, room: f32, ink: Color, can_split: bool) -> (El, f32) {
     let t = &s.theme;
-    let strip = || row().size(room, 22.).center_y().gap(6.);
+    let strip = || row().size(room, CREDIT).center_y().gap(6.);
     let dot = || line("·", 13., 400., ink).a11y_hidden().shrink_by(0.);
     let width = |label: &str| {
         rune::text::measure(label, &[], crate::ui::font(13., 400.), None)
@@ -732,12 +748,12 @@ fn details(s: &State, track: &Track, room: f32, ink: Color, can_split: bool) -> 
                 .shrink_by(0.),
         );
     }
-    if let Some(top) = top {
-        col().w(room).child(top).child(last)
+    let (credits, height) = if let Some(top) = top {
+        (col().w(room).child(top).child(last), 2. * CREDIT)
     } else {
-        last
-    }
-    .key("home-details")
+        (last, CREDIT)
+    };
+    (credits.key("home-details"), height)
 }
 
 fn credit(s: &State, key: &str, name: &str, place: Option<Place>, size: f32, ink: Color) -> El {
@@ -1360,6 +1376,80 @@ fn starting_and_stopping_keep_the_home_cover_and_shortcuts_in_place() {
             assert!(
                 std::iter::from_fn(|| sent.try_recv().ok()).any(|a| matches!(a, Action::Toggle))
             );
+        }
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_playing_song_stays_clear_of_the_buttons() {
+    use featherplay_controller::controller::UiEvent;
+
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::probe::reduced(s, (851., 800.));
+    rt.set_system_text_scale(2.25);
+    let mut playing = rt.state.player.clone().unwrap();
+    playing.queue.playing_from.label = "History".into();
+    let track = playing.current.as_mut().unwrap();
+    track.album.as_mut().unwrap().title = "A long album title for this song".into();
+    track.artists = vec![track.artists[0].clone(); 8];
+    let word = "S0N6F0RMYD34TH";
+    let long = "One song with a much longer name";
+    let japanese = "星が降る夜に君と二人で歩いた道";
+    for (width, zoom, name, next, remaining) in [
+        (851., 100, word, true, true),
+        (480., 100, long, true, false),
+        (480., 150, word, false, false),
+        (480., 200, "Music", true, true),
+        (851., 100, japanese, true, false),
+        (1100., 100, long, false, false),
+        (1568., 100, long, true, true),
+        (2560., 80, "Music", true, true),
+    ] {
+        let mut player = playing.clone();
+        let track = player.current.as_mut().unwrap();
+        track.title = name.into();
+        if name == "Music" {
+            track.album = None;
+        }
+        if !next {
+            player.upcoming = Default::default();
+        }
+        rt.set_viewport((width, 800.), 1.);
+        rt.update(|s, _| {
+            s.settings.zoom = zoom;
+            s.event(UiEvent::Player(player));
+        });
+        rt.frame(0.);
+        let rect = |k| rt.presented(k).unwrap().0;
+        let [x, y, w, h] = rect("home-song");
+        let [_, top, _, high] = rect("home-title");
+        let [_, details, _, credits] = rect("home-details");
+        let [_, button, ..] = rect("home-toggle");
+        assert!(
+            y + h + 4. <= button,
+            "{width} at {zoom}%: text under controls"
+        );
+        assert!(high > 0. && top + high <= details && details + credits + 4. <= button);
+        assert!(rt.find("home-artist").is_some());
+        assert_eq!(
+            rt.presented("home-remaining").is_some(),
+            remaining,
+            "{width} at {zoom}%"
+        );
+        assert_eq!(
+            high > 40.,
+            name == long || name == japanese,
+            "{width}: {name}"
+        );
+        if name == word {
+            let all = rt.elements();
+            let title = all.iter().find(|e| e.path.contains("home-title")).unwrap();
+            assert_eq!(title.text_cut, zoom == 150);
+        }
+        if let Some(([rail, ..], _)) = rt.presented("home-upcoming") {
+            assert!(x + w <= rail);
         }
     }
 }

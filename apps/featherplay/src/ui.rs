@@ -84,13 +84,16 @@ pub fn title(t: &Theme, value: &str, size: f32) -> El {
     heading(t, value, size, size * 1.25)
 }
 
-pub(crate) fn heading(t: &Theme, value: &str, size: f32, leading: f32) -> El {
-    let style = TextStyle::new(size, 700.)
+pub(crate) fn heading_style(size: f32, leading: f32) -> TextStyle {
+    TextStyle::new(size, 700.)
         .family(Family::Named("Manrope"))
         .lh(leading)
-        .tracking(if size >= 24. { -0.015 * size } else { 0. });
+        .tracking(if size >= 24. { -0.015 * size } else { 0. })
+}
+
+pub(crate) fn heading(t: &Theme, value: &str, size: f32, leading: f32) -> El {
     text(value)
-        .font(style)
+        .font(heading_style(size, leading))
         .color(t.text)
         .truncate()
         .role("heading")
