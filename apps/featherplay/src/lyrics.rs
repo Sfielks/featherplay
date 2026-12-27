@@ -1009,12 +1009,17 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     assert!(rt.find("lyrics-side").is_none());
     rt.click("bar-lyrics");
     assert_eq!(rt.state.page, Page::NowPlaying);
+    // The second press hides the words. Only reopening the panel
+    // brings its selected tab back.
+    assert!(!rt.state.queue_visible());
+    rt.frame(0.02);
+    rt.frame(0.5);
+    assert!(rt.find("lyrics-side").is_none());
+    rt.click("queue");
+    rt.frame(0.02);
+    rt.frame(0.5);
     assert!(rt.find("lyrics-side").is_some());
     assert_eq!(rt.state.lyrics.generation, generation);
-    // Up next opens out of its button again.
-    for _ in 0..12 {
-        rt.frame(1. / 60.);
-    }
     rt.click("queue-tab-up-next");
     assert!(!crate::queue::side_lyrics(&rt.state));
     // The cover shows the line that is sung, so only without the song's page

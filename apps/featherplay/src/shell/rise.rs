@@ -235,7 +235,10 @@ fn settings_and_its_sections_come_in_and_can_be_turned_round() {
     let state = crate::probe::start("home", true).unwrap();
     let mut rt = crate::browse::tests::window(state, (1280., 800.));
     let y = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[1];
-    let (top, player) = (y(&rt, "page-content"), rt.presented("play").unwrap().0);
+    let (top, player) = (
+        y(&rt, "page-content"),
+        rt.presented("player-bar").unwrap().0,
+    );
     // By hand, since a click plays its movement to the end.
     let press = |rt: &mut Runtime<State>, key: &str| {
         let (x, y) = rt.find(key).unwrap();
@@ -248,7 +251,11 @@ fn settings_and_its_sections_come_in_and_can_be_turned_round() {
     press(&mut rt, "settings");
     assert_eq!(rt.state.page, Page::Settings);
     let moved = y(&rt, "page-content");
-    assert_eq!(rt.presented("play").unwrap().0, player, "the player stays");
+    assert_eq!(
+        rt.presented("player-bar").unwrap().0,
+        player,
+        "the player stays"
+    );
     rt.frame(0.6);
     let there = y(&rt, "page-content");
     assert!(

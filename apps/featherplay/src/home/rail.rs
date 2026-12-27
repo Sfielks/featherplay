@@ -687,7 +687,8 @@ fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
         // At the end of the shelf the other arrow has it.
         let focus = rt.presented_focus_key().unwrap();
         assert_eq!(focus.split('-').next(), key.split('-').next());
-        rt.update(|_, tx| tx.focus("play", false));
+        rt.update(|_, tx| tx.focus("settings", false));
         assert_eq!(shown(&mut rt), 0., "{key} without it");
+        assert_eq!(rt.presented_focus_key(), Some("settings"));
     }
 }
