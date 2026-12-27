@@ -360,6 +360,13 @@ fn shelf(s: &State, row: usize, width: f32, full: f32, sheet: bool) -> El {
         layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
             .floor()
             .max(1.) as usize;
+        if shape == Shape::Songs && layout.per_page == 1 {
+            let fitted = shape.fitted(width, feed);
+            if fitted.per_page > 1 {
+                layout.cell = fitted.cell;
+                layout.per_page = fitted.per_page;
+            }
+        }
     }
     let rail = Rail {
         index: i,
@@ -708,6 +715,23 @@ mod tests {
                     let [x, _, w, _] = rt.presented(&last).unwrap().0;
                     assert!((x + w - right).abs() < 0.1, "{last} at {width}");
                 }
+            }
+            if page == "still-home-returning" {
+                // Up next is still open, now with the wide sidebar beside Home.
+                rt.set_viewport((1333., 1400.), 1.);
+                rt.step_headless(0.);
+                rt.step_headless(0.25);
+                let [x, _, w, _] = rt.presented("page-content").unwrap().0;
+                let right = x + w - rt.state.class().inset();
+                let [arrow, _, button, _] = rt.presented("shelf-next-1").unwrap().0;
+                assert!(
+                    (arrow + button - 4. - right).abs() < 0.1,
+                    "{arrow} + {button} vs {right}"
+                );
+                let [_, first, _, _] = rt.presented("home-card-1-0").unwrap().0;
+                let [left, second, width, _] = rt.presented("home-card-1-4").unwrap().0;
+                assert_eq!(first, second);
+                assert!((left + width - super::space::ROW_REACH - right).abs() < 0.1);
             }
         }
     }
