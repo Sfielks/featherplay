@@ -88,11 +88,20 @@ mod native {
         rt.frame(0.5);
         rt.click("preferences-tab-7");
         rt.frame(0.5);
-        assert!(
-            rt.elements()
+        // The key caps share one text run, including the modifier.
+        let all = rt.elements();
+        for (button, binding) in [("pref-Next", "Ctrl+Numpad1"), ("pref-Previous", "Ctrl+1")] {
+            let key = all
                 .iter()
-                .any(|e| e.text.as_deref() == Some("Numpad1") && !e.text_cut)
-        );
+                .find(|e| {
+                    !e.exiting
+                        && e.path.split('/').any(|p| p == button)
+                        && e.text.as_deref() == Some(binding)
+                })
+                .unwrap_or_else(|| panic!("no {binding} on {button}"));
+            assert!(!key.text_cut && key.opacity > 0., "{binding}");
+            assert_eq!(key.visible, key.rect, "{binding}");
+        }
     }
 
     #[test]
