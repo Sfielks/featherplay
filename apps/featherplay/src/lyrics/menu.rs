@@ -48,7 +48,7 @@ pub(crate) struct Stand {
 pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> [Vec<El>; 2] {
     let button = |key: &str, name: &str, hint: &str, glyph, on| {
         let say = Say::new(key, name).hint(hint);
-        round(&s.look, inks, Spot::Song, say, glyph, on)
+        round(&s.look, inks, Spot::Song, say, glyph, on).help_side(Side::Bottom)
     };
     let l = &s.lyrics;
     let switch = |on| if on { On::Tone } else { On::Off };

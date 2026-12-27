@@ -1726,6 +1726,27 @@ fn the_cover_keeps_the_last_line_without_announcing_it_as_sung() {
 }
 
 #[test]
+fn the_full_screen_tip_stays_below_the_lyrics_tools() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    let mut rt = with_lines(s, (1280., 800.));
+    motion::long_lines(&mut rt.state);
+    rt.update(|s, _| s.position_ms = 19_200);
+    arrive(&mut rt);
+    assert!(rt.find("now-line").is_some());
+    let key = "lyrics-immersive";
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.);
+    rt.frame(rt.core().help_delay + 0.5);
+    rt.frame(0.5);
+    let (_, [_, top, _, _]) = rt.help_tooltip().unwrap();
+    let [_, y, _, h] = rt.presented(key).unwrap().0;
+    assert!(top >= y + h, "{top} vs {}", y + h);
+}
+
+#[test]
 fn a_long_break_takes_the_light_from_a_line_without_an_end() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = full_screen();
