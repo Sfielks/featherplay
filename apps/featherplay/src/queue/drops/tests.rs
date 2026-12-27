@@ -167,6 +167,58 @@ fn a_song_goes_between_the_two_it_was_let_go_between() {
     assert_eq!(d.coming(), (ids, songs));
 }
 
+#[test]
+fn headings_stay_with_their_songs_while_a_gap_is_open() {
+    let mut d = Desk::with("playlist", true, 3);
+    let song = d.rt.state.player.as_ref().unwrap().upcoming[0].clone();
+    d.edit(QueueAction::PlayNextAll(vec![song.clone(); 4]));
+    let ids = d.edit(QueueAction::Enqueue(vec![song]));
+    let headings = |d: &Desk| {
+        let mut ys: Vec<_> =
+            d.rt.elements()
+                .into_iter()
+                .filter(|e| !e.exiting && e.role == "heading" && e.path.contains("queue-slot-"))
+                .map(|e| e.rect[1])
+                .collect();
+        ys.sort_by(f32::total_cmp);
+        <[f32; 3]>::try_from(ys).unwrap()
+    };
+    let [first, list, last] = headings(&d);
+    let rest = [0, 1, 2, 3, 4, 5, 6].map(|i| d.top(i));
+    let at = |i: usize| (d.middle("upcoming-2").0, rest[i] + ROW / 2.);
+    let [start, middle, boundary, across, near_end] = [0, 2, 4, 5, 6].map(at);
+    let cancel = |d: &mut Desk, to| {
+        d.rt.key(rune::Key::Escape.into());
+        d.rt.key_up(rune::Key::Escape.into());
+        d.let_go(to);
+        d.settle();
+        assert_eq!(headings(d), [first, list, last]);
+        assert_eq!(d.coming().0, ids);
+    };
+    d.drag(start, across);
+    assert_eq!(headings(&d), [first, list - ROW, last]);
+    assert_eq!(d.top(4), rest[4] - ROW);
+    cancel(&mut d, across);
+
+    d.drag(d.song(), middle);
+    assert_eq!(headings(&d), [first, list + ROW, last + ROW]);
+    assert_eq!(d.top(3), rest[3] + ROW);
+    d.over(start);
+    assert_eq!(headings(&d), [first, list + ROW, last + ROW]);
+    d.over(boundary);
+    assert_eq!(headings(&d), [first, list + ROW, last + ROW]);
+    d.over(near_end);
+    assert_eq!(headings(&d), [first, list, last]);
+    assert_eq!(d.top(6), rest[6] + ROW);
+    cancel(&mut d, near_end);
+
+    d.drag(d.song(), middle);
+    let held = headings(&d);
+    d.let_go(middle);
+    assert_eq!(d.new_one(&ids), 2);
+    assert_eq!(headings(&d), held);
+}
+
 /// The songs of an album, and of any other list, are taken there too.
 #[test]
 fn a_song_of_an_album_goes_where_it_is_let_go() {

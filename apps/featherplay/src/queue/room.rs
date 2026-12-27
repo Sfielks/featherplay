@@ -43,9 +43,10 @@ pub(super) struct Making {
     gone: Vec<Gone>,
     ink: Swell,
     out: Swell,
-    /// A song is dragged, or was. Only the rows go then, and not the names of
-    /// the parts or what takes the drop.
+    /// During a drag the drop targets stay put. A heading can move separately
+    /// from its first song, which may itself be in the hand.
     hand: bool,
+    headings: Vec<(usize, [f32; 2])>,
     /// The rows that are dragged. They are in the pointer's hand.
     lifted: Vec<usize>,
     /// Keep the drag preview's backing while these rows cross their neighbours.
@@ -125,6 +126,20 @@ impl Making {
         from + (to - from) * self.way.value()
     }
 
+    fn hold(&mut self, heads: &[usize]) {
+        if !self.hand {
+            self.rest();
+            self.hand = true;
+            self.headings = heads.iter().map(|&i| (i, [0.; 2])).collect();
+        }
+    }
+
+    fn start_headings(&mut self) {
+        for (_, [from, to]) in &mut self.headings {
+            *from += (*to - *from) * self.way.value();
+        }
+    }
+
     /// Go to other places from where they are: these rows, and any others back.
     fn go(&mut self, rows: Range<usize>, to: impl Fn(usize) -> f32) {
         let moved = self.first..self.first + self.ways.len();
@@ -136,6 +151,10 @@ impl Making {
         let first = all.start;
         let ways = all.map(|i| [self.off(i), if rows.contains(&i) { to(i) } else { 0. }]);
         self.ways = ways.collect();
+        self.start_headings();
+        for (_, [_, to]) in &mut self.headings {
+            *to = 0.;
+        }
         self.adding_earlier = false;
         self.first = first;
         self.on = true;
@@ -276,7 +295,10 @@ impl Making {
     }
 
     fn moves(&self, i: usize, el: El) -> El {
-        let [from, to] = self.way(i);
+        self.slide(self.way(i), el)
+    }
+
+    fn slide(&self, [from, to]: [f32; 2], el: El) -> El {
         if from == 0. && to == 0. {
             return el;
         }
@@ -306,6 +328,9 @@ impl Making {
     /// The name over a row. A new one stands in its place at once, and shows when
     /// the rows that lay there have gone.
     pub(super) fn name(&self, i: usize, el: El) -> El {
+        if let Ok(at) = self.headings.binary_search_by_key(&i, |&(row, _)| row) {
+            return self.slide(self.headings[at].1, el);
+        }
         if self.named(i) { self.inked(el) } else { el }
     }
 
@@ -386,23 +411,31 @@ pub(super) fn aim(s: &mut State, over: Option<usize>) {
     }
     let moved = over.map(|at| Moved::over(drag.rows.clone(), drag.from, at));
     let heads = heads(player);
-    if !making.hand {
-        making.rest();
-        making.hand = true;
-    }
+    making.hold(&heads);
     making.lifted.clone_from(&drag.rows);
     making.landing.clear();
     making.over = over;
-    match moved {
-        Some(moved) => making.go(moved.rows(), |i| {
-            top(&heads, moved.place(i)) - top(&heads, i)
-        }),
-        None => making.go(0..0, |_| 0.),
+    if let (Some(moved), Some(at)) = (moved, over) {
+        making.go(moved.rows(), |i| {
+            if drag.rows.binary_search(&i).is_ok() {
+                top(&heads, moved.place(i)) - top(&heads, i)
+            } else {
+                (moved.place(i) as f32 - i as f32) * ROW
+            }
+        });
+        // Count only songs crossing this heading. The other songs stay on
+        // their own side of it, even when the selection spans several parts.
+        for (i, [_, to]) in &mut making.headings {
+            let taken = drag.rows.partition_point(|row| row < i);
+            let put = if at < *i { drag.rows.len() } else { 0 };
+            *to = (put as f32 - taken as f32) * ROW;
+        }
+    } else {
+        making.go(0..0, |_| 0.);
     }
 }
 
-/// Something from a page is over this row, or over none, and gets room there. The
-/// names of the parts stay, so a row steps over them.
+/// Something from a page makes room for one row, including below the last song.
 pub(super) fn open(s: &mut State, over: Option<usize>) {
     let Some(player) = &s.player else { return };
     // Where there are no rows, none can make room.
@@ -412,16 +445,18 @@ pub(super) fn open(s: &mut State, over: Option<usize>) {
         return;
     }
     let (heads, rows) = (heads(player), player.upcoming.len());
-    making.hand = true;
+    making.hold(&heads);
     making.over = over;
     let moved = over.map_or(0..0, |over| over..rows + 1);
-    making.go(moved, |i| {
-        if i < rows {
-            top(&heads, i + 1) - top(&heads, i)
-        } else {
-            ROW
+    making.go(moved, |_| ROW);
+    if let Some(at) = over {
+        for (i, [_, to]) in &mut making.headings {
+            // A new song belongs below Added by you, above the next part.
+            if at < *i || at == *i && why(&player.queue, at) != Why::Added {
+                *to = ROW;
+            }
         }
-    });
+    }
 }
 
 /// Start the return or the drop at the top of the preview in the window.
@@ -433,6 +468,7 @@ fn from_hand(s: &mut State, y: f32) {
     for i in 0..making.ways.len() {
         making.ways[i][0] = making.off(making.first + i);
     }
+    making.start_headings();
     making.way = Swell::default();
     for &i in &making.lifted {
         let row = i.checked_sub(making.first);
