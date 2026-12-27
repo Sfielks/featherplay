@@ -271,7 +271,7 @@ proptest! {
         token in "[a-zA-Z0-9]{1,32}",
         suffix in prop::sample::select(vec!["", ".mp3", ".mp3?ticket=abc", "#fragment"]),
         punct in r"[[:punct:]\p{P}]",
-        host in prop::sample::select(vec!["radio.invalid", "radio:8080", "LOCALHOST", "[::1]"]),
+        host in prop::sample::select(vec!["radio.invalid", "radio:8080", "LOCALHOST", "localhost.", "LOCALHOST.", "[::1]"]),
         name in prop::sample::select(vec!["AC//DC", "Face//Off", "one // two", "Dear//Mr. Moon"]),
     ) {
         let plain = read(format!("Ana - {name}").as_bytes(), "a.txt").unwrap();
