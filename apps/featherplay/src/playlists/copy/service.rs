@@ -109,26 +109,8 @@ impl Account for Service {
         self.catalog.accepts_write(&self.source)
     }
 
-    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
-        #[cfg(feature = "probe")]
-        if let Some(book) = &self.book {
-            let book = book.lock().unwrap();
-            let mine = book
-                .made
-                .iter()
-                .enumerate()
-                .filter(|(_, (title, ..))| name.is_none_or(|name| title == name))
-                .map(|(i, _)| PlaylistId(format!("PLcopy{}", i + 1)));
-            return Ok((!book.mute).then(|| mine.collect()));
-        }
-        let LibraryRead { rows, complete, .. } = self.source.library_playlists().await?;
-        let mine = rows
-            .into_iter()
-            .filter(|p| name.is_none_or(|name| p.owned && p.title == name));
-        Ok(complete.then(|| mine.map(|p| p.id).collect()))
-    }
-
-    async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
+    async fn create(&self, new: &New) -> Result<PlaylistId, ApiError> {
+        let songs = &new.songs;
         #[cfg(feature = "probe")]
         if let Some(answer) = self
             .pretend(|book| {
@@ -170,7 +152,10 @@ impl Account for Service {
                 .summary
                 .count
                 .is_none_or(|n| n as usize == list.tracks.len() + list.gone);
-        let privacy = list.privacy.filter(|_| complete);
+        if !complete {
+            return Err(ApiError::Parse("incomplete playlist".into()));
+        }
+        let privacy = list.privacy;
         let songs = list.tracks.into_iter().map(|track| Some(track.id));
         let mut songs: Vec<_> = songs.collect();
         for at in &list.gone_at {

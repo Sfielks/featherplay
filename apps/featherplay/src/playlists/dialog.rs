@@ -671,8 +671,16 @@ fn new_playlist(
         }
         Ok(None) => {
             let line = s.tr("The music service didn't answer. Look in your library.");
+            let new_title = title.clone();
             let message = Message::of(title, line).failed();
-            s.tell(message.act(s.tr("Library"), browse::library));
+            let again = move |s: &mut State| {
+                new_playlist(s, origin.clone(), new_title.clone(), songs.clone(), privacy);
+            };
+            s.tell(
+                message
+                    .act(s.tr("Make a new one"), again)
+                    .open(s.tr("Library"), browse::library),
+            );
         }
         Err(e) => {
             let message = menus::failed(s, &title, tr!("Couldn't create the playlist."), &e);

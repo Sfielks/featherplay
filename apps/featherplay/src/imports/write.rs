@@ -1,7 +1,7 @@
 //! Makes the playlist of an import, asks how before that, and says what came of it. How far
-//! it is stands on the disk before each write, so that nothing is made twice.
+//! it got is saved before each request. Only a person can resume an interrupted write.
 use featherplay_controller::playlist_write::{
-    self as write, Account, Halt, Listed, MOST, Made, New, Unmade, fitting_name,
+    self as write, Account, Halt, Listed, MOST, New, Unmade, fitting_name,
 };
 use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_ytm::PlaylistPrivacy;
@@ -20,8 +20,6 @@ use crate::ui::tokens::{Type, radius};
 pub(super) enum Does {
     /// Whatever isn't in it yet goes in. If there is none, it's made first.
     Adds,
-    /// A person says that it's there, though no answer came. It's looked for, then the same.
-    Finds,
     /// It's only read which songs came.
     Looks {
         /// By a person, who is told what came of it.
@@ -364,57 +362,28 @@ pub(super) fn follow(s: &mut State) {
     }
 }
 
-/// Whatever isn't in the playlist yet goes in, or it is looked again what is.
 pub(super) fn go_on(s: &mut State) {
-    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
-    if let Some((id, list)) = shown {
-        rest(s, id, list);
-    }
+    on_shown(s, Does::Adds);
 }
 
-fn rest(s: &mut State, id: u64, list: usize) {
+pub(super) fn check_now(s: &mut State) {
+    on_shown(s, Does::Looks { asked: true });
+}
+
+fn on_shown(s: &mut State, does: Does) {
     if busy(s) {
         s.mention(s.tr("Wait until the last playlist is made"));
-        return;
+    } else if let Some((job, list)) = s.imports.shown()
+        && job.lists[list].playlist().is_some()
+    {
+        start(s, job.id, list, does);
     }
-    let job = s.imports.job_mut(id);
-    let Some(wish) = job.and_then(|job| job.lists.get_mut(list)) else {
-        return;
-    };
-    if wish.go_on() {
-        start(s, id, list, Does::Adds);
-    } else {
-        save(s, id, Unkept::List(list));
+}
+
+pub(super) fn remake(s: &mut State, tx: &mut Tx) {
+    if !busy(s) && page::change_shown(s, Wish::unmade).is_some() {
         changed(s);
-    }
-}
-
-/// A person wants to know now which songs came.
-pub(super) fn check_now(s: &mut State) {
-    looks(s, Does::Looks { asked: true });
-}
-
-/// A person says that the playlist without an answer is there. It is looked for, and whatever
-/// it lacks goes in.
-pub(super) fn is_there(s: &mut State) {
-    looks(s, Does::Finds);
-}
-
-fn looks(s: &mut State, does: Does) {
-    let shown = s.imports.shown().map(|(job, list)| (job.id, list));
-    if let Some((id, list)) = shown {
-        if busy(s) {
-            s.mention(s.tr("Wait until the last playlist is made"));
-        } else {
-            start(s, id, list, does);
-        }
-    }
-}
-
-/// A person looked, and there is no such playlist.
-pub(super) fn not_there(s: &mut State) {
-    if page::change_shown(s, Wish::unmade).is_some() {
-        changed(s);
+        ask(s, tx);
     }
 }
 
@@ -450,13 +419,11 @@ struct Kept {
 impl Kept {
     /// Whose sign-in this is. Unless that account may go on with the import, and that is on
     /// the disk, nothing is written.
-    async fn claim(&self, makes: bool) -> Result<Option<Vec<PlaylistId>>, Stop> {
+    async fn claim(&self) -> Result<Wish, Stop> {
         let whose = self.service.whose().await.map_err(Stop::Failed)?;
-        let before = if makes {
-            self.playlists(None).await.map_err(Stop::Failed)?
-        } else {
-            None
-        };
+        if !self.may() {
+            return Err(Stop::Another);
+        }
         let (tell, told) = oneshot::channel();
         let number = self.number;
         self.post.send(move |s: &mut State| {
@@ -464,7 +431,6 @@ impl Kept {
                 return;
             };
             let (id, list, follows) = (writes.job, writes.list, writes.follows.take());
-            let looks = matches!(writes.does, Does::Looks { .. });
             // Only now: a late answer is about the account of before.
             s.imports.whose = Some(whose.clone());
             let Some(job) = s.imports.job_mut(id) else {
@@ -474,12 +440,6 @@ impl Kept {
                 _ = tell.send(Err(Stop::Another));
                 return;
             }
-            if makes {
-                let Some(writing) = job.lists[list].writing.as_mut() else {
-                    return;
-                };
-                writing.before.clone_from(&before);
-            }
             let new = job.owner.replace(whose).is_none() || follows.is_some();
             if follows.is_some() {
                 for (at, other) in job.lists.iter_mut().enumerate() {
@@ -488,17 +448,18 @@ impl Kept {
                     }
                 }
             }
-            if let Some(writes) = &mut s.imports.writes {
-                writes.unsent = false;
+            let wish = job.lists[list].clone();
+            if new {
+                save_then(s, id, Unkept::All, move |ok| {
+                    _ = tell.send(if ok {
+                        Ok(wish)
+                    } else {
+                        Err(Stop::Write(Halt::Unkept))
+                    });
+                });
+            } else {
+                _ = tell.send(Ok(wish));
             }
-            if looks && !new {
-                _ = tell.send(Ok(None));
-                return;
-            }
-            let what = if new { Unkept::All } else { Unkept::List(list) };
-            save_then(s, id, what, move |kept| {
-                _ = tell.send(if kept { Ok(before) } else { Err(Stop::Unkept) });
-            });
         });
         // Nobody answers once another account is there.
         told.await.unwrap_or(Err(Stop::Another))
@@ -509,11 +470,8 @@ impl Account for Kept {
     fn may(&self) -> bool {
         self.live.upgrade().is_some() && self.service.may()
     }
-    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
-        self.service.playlists(name).await
-    }
-    async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
-        self.service.create(new, songs).await
+    async fn create(&self, new: &New) -> Result<PlaylistId, ApiError> {
+        self.service.create(new).await
     }
     async fn append(&self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
         self.service.append(list, songs).await
@@ -521,11 +479,19 @@ impl Account for Kept {
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         self.service.songs(list).await
     }
-    async fn keep(&self, made: &Made) -> bool {
+    async fn keep(&self, progress: &Wish) -> bool {
         let (tell, kept) = oneshot::channel();
-        let (number, made) = (self.number, made.clone());
+        let (number, progress) = (self.number, progress.clone());
         self.post.send(move |s: &mut State| {
-            if let Some((id, list)) = written(s, number, made) {
+            let Some(writes) = s.imports.writes.as_mut().filter(|w| w.number == number) else {
+                return;
+            };
+            let (id, list) = (writes.job, writes.list);
+            writes.unsent = false;
+            let Some(job) = s.imports.job_mut(id) else {
+                return;
+            };
+            if update(&mut job.lists[list], progress) {
                 save_then(s, id, Unkept::List(list), move |ok| _ = tell.send(ok));
             }
         });
@@ -536,37 +502,36 @@ impl Account for Kept {
     }
 }
 
-fn written(s: &mut State, number: u64, made: Made) -> Option<(u64, usize)> {
-    let writes = s.imports.writes.as_ref().filter(|w| w.number == number)?;
-    let (id, list) = (writes.job, writes.list);
-    s.imports.job_mut(id)?.lists.get_mut(list)?.came(made);
-    Some((id, list))
+/// A search can still return titles while the page is busy. Keep its answers,
+/// and refuse a checkpoint if the selection for this part has changed.
+fn update(wish: &mut Wish, progress: Wish) -> bool {
+    if wish.songs.iter().zip(&progress.songs).any(|(item, next)| {
+        next.delivery == Delivery::Pending
+            && item.track().map(|t| &t.id) != next.track().map(|t| &t.id)
+    }) {
+        return false;
+    }
+    wish.writing = progress.writing;
+    for (item, next) in wish.songs.iter_mut().zip(progress.songs) {
+        item.delivery = next.delivery;
+    }
+    true
 }
 
-/// Why nothing was written.
 enum Stop {
-    /// No answer to whose sign-in this is, or to where the playlist is.
     Failed(ApiError),
-    Unmade(Unmade),
-    /// The import is another account's.
     Another,
-    /// It isn't on the disk.
-    Unkept,
-    /// The playlist that a person says is there wasn't found.
-    Nowhere,
+    Write(Halt),
 }
-
-/// How far it came, and why it stopped before the end.
-type End = Result<(Made, Option<Halt>), Stop>;
 
 fn start(s: &mut State, id: u64, list: usize, does: Does) {
     let source = s.source();
-    let writing = s
-        .imports
-        .job(id)
-        .and_then(|job| job.lists[list].writing.clone());
-    let Some(writing) = writing else { return };
-    let makes = writing.made.is_none() && does == Does::Adds;
+    let Some(wish) = s.imports.job(id).and_then(|job| job.lists.get(list)) else {
+        return;
+    };
+    let makes = wish.playlist().is_none() && does == Does::Adds;
+    let done = wish.sent();
+    let of = wish.counts().ready.min(MOST);
     let quiet = does == Does::Looks { asked: false };
     if quiet && !source.signed_in() {
         return;
@@ -585,9 +550,9 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
         job: id,
         list,
         number,
-        done: writing.made.as_ref().map_or(0, |made| made.sent),
-        of: writing.new.songs.len(),
-        checks: does != Does::Adds || writing.made.as_ref().is_some_and(|made| made.unseen),
+        done,
+        of,
+        checks: does != Does::Adds,
         follows: None,
         does,
         itself: None,
@@ -619,190 +584,120 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
                 }
             });
         };
-        let before = match account.claim(makes).await {
-            Ok(before) => before,
-            Err(stop) => return Ok(Err(stop)),
+        let mut wish = match account.claim().await {
+            Ok(wish) => wish,
+            Err(stop) => return Ok((None, Err(stop))),
         };
-        let songs = &writing.new.songs;
-        let made = match writing.made {
-            Some(mut made) if matches!(does, Does::Looks { .. }) => {
-                let read = write::check(&account, &mut made, songs).await;
-                return Ok(Ok((made, read.err().map(Halt::Failed))));
+        let result = async {
+            if does == Does::Adds {
+                write::write(&account, &mut wish, |n| say(n, false)).await?;
+                say(wish.sent(), true);
             }
-            Some(made) => Ok(made),
-            None if does == Does::Finds => {
-                match write::find(&account, &writing.new, writing.before.as_deref()).await {
-                    Ok(made) => made.ok_or(Stop::Nowhere),
-                    Err(e) => Err(Stop::Failed(e)),
-                }
-            }
-            None => write::create_after(&account, &writing.new, before.as_deref())
-                .await
-                .map_err(Stop::Unmade),
-        };
-        let mut made = match made {
-            Ok(made) => made,
-            Err(stop) => return Ok(Err(stop)),
-        };
-        if !account.keep(&made).await {
-            return Ok(Ok((made, Some(Halt::Unkept))));
+            write::check(&account, &mut wish).await
         }
-        say(made.sent, false);
-        let rest = write::write_rest(&account, &mut made, songs, |n| say(n, false)).await;
-        let halt = rest.err();
-        if halt
-            .as_ref()
-            .is_none_or(|halt| made.unseen && refusal(halt))
-        {
-            say(made.sent, true);
-            // Without an answer it stays unseen, and is read again at the next chance.
-            if let Err(e) = write::check(&account, &mut made, songs).await {
-                log::warn!("a new playlist wasn't read: {e}");
-            }
-        }
-        Ok(Ok((made, halt)))
+        .await;
+        Ok((Some(wish), result.map_err(Stop::Write)))
     };
-    menus::request(s, source, work, move |s, end: Result<End, ApiError>| {
-        if let Ok(end) = end {
-            ended(s, number, end);
+    menus::request(s, source, work, move |s, end| {
+        if let Ok((progress, end)) = end {
+            ended(s, number, progress, end);
         }
     });
 }
 
-/// The service said no to the songs, and not to the account.
-fn refusal(halt: &Halt) -> bool {
-    matches!(halt, Halt::Failed(e) if e.refused() && !menus::signed_out(e))
-}
-
-fn ended(s: &mut State, number: u64, end: End) {
+fn ended(s: &mut State, number: u64, progress: Option<Wish>, end: Result<usize, Stop>) {
     let Some(writes) = s.imports.writes.take_if(|w| w.number == number) else {
         return;
     };
     let (id, list, does) = (writes.job, writes.list, writes.does);
     let quiet = does == Does::Looks { asked: false };
-    let here = s.library() == Page::Import
-        && !s.page.is_stage()
-        && s.imports
-            .shown()
-            .is_some_and(|(job, at)| (job.id, at) == (id, list));
     let Some(job) = s.imports.job_mut(id) else {
         return;
     };
     let wish = &mut job.lists[list];
-    let makes = does == Does::Adds && wish.playlist().is_none();
+    if let Some(progress) = progress {
+        update(wish, progress);
+    }
     let name = wish.name.clone();
     let songs: Vec<_> = wish.songs.iter().filter_map(Item::track).cloned().collect();
     let about = |s: &State, line: String| Message::of(name.as_str(), line).songs(s, &songs);
-    // Whatever stopped it before the create, there is no playlist.
-    if makes
-        && end
-            .as_ref()
-            .is_err_and(|stop| !matches!(stop, Stop::Unmade(Unmade::Unsure)))
-    {
+    let open = move |s: &mut State| show(s, id, list);
+    let unknown = matches!(end, Err(Stop::Write(Halt::Unmade(Unmade::Unsure))));
+    if wish.playlist().is_none() && !unknown {
         wish.unmade();
     }
+    let unseen = wish.unseen();
     match end {
         Err(_) if quiet => {}
-        Err(Stop::Failed(e) | Stop::Unmade(Unmade::Failed(e))) => {
-            let what = if makes {
-                /* tr */
-                "Couldn't create the playlist."
-            } else {
-                /* tr */
-                "Couldn't add the songs."
-            };
-            s.tell(menus::failed(s, &name, &s.tr(what), &e));
-        }
-        Err(Stop::Unmade(Unmade::Unsure)) => {
-            // The page says it at length.
-            if !here {
-                let line = s.tr("The music service didn't answer. Look in your library.");
-                let message = about(s, line).failed();
-                s.tell(message.act(s.tr("Open import"), move |s: &mut State| show(s, id, list)));
-            }
-        }
         Err(Stop::Another) => s.mention(s.tr("This import belongs to another account")),
-        Err(Stop::Unkept) => {
-            let line = s.tr("The import can't be saved on this PC, so nothing was written.");
+        Err(Stop::Failed(e) | Stop::Write(Halt::Unmade(Unmade::Failed(e)))) => {
+            let what = if wish.playlist().is_none() {
+                tr!("Couldn't create the playlist.")
+            } else {
+                tr!("Couldn't add the songs.")
+            };
+            s.tell(menus::failed(s, &name, what, &e));
+        }
+        Err(Stop::Write(halt)) => {
+            let line = match &halt {
+                Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound)
+                    if matches!(does, Does::Looks { .. }) || !unseen =>
+                {
+                    wish.unmade();
+                    s.tr("This playlist isn't in your library any more")
+                }
+                Halt::Unmade(_) => s.tr("The music service didn't answer. Look in your library."),
+                Halt::Unanswered => crate::playlists::copy::unanswered(s),
+                Halt::Visibility(p) => crate::playlists::copy::visibility(s, *p),
+                Halt::Unkept => s.tr("Couldn't save the import. Writing stopped."),
+                Halt::Read(_) => s.tr("Couldn't check the playlist."),
+                Halt::Failed(_) => s.tr("Couldn't add the songs."),
+            };
             let message = about(s, line).failed();
+            let message = match &halt {
+                Halt::Failed(e) | Halt::Read(e) if menus::signed_out(e) => {
+                    menus::sign_in(s, message)
+                }
+                _ => message.act(s.tr("Open import"), open),
+            };
             s.tell(message);
         }
-        Err(Stop::Nowhere) => {
-            let line = s.tr("Couldn't confirm which playlist was created. Check your library or make a new playlist.");
-            let message = about(s, line).failed();
-            s.tell(message);
-        }
-        // A new one can take a while to show, so only a person's look says that it's gone.
-        Ok((_, Some(Halt::Failed(ApiError::NotFound)))) if !quiet => {
-            wish.unmade();
-            let line = s.tr("This playlist isn't in your library any more");
-            let message = about(s, line).failed();
-            s.tell(message);
-        }
-        Ok((made, halt)) => {
-            wish.came(made.clone());
-            if let Some(writing) = &mut wish.writing
-                && !matches!(does, Does::Looks { .. })
-            {
-                writing.refused = halt.as_ref().is_some_and(refusal);
-            }
-            let there = wish.songs.iter().filter(|item| item.added);
-            let ids: Vec<_> = there
+        Ok(has) => {
+            let Some(target) = wish.playlist().cloned() else {
+                return;
+            };
+            let ids: Vec<_> = wish
+                .songs
+                .iter()
+                .filter(|i| i.added())
                 .filter_map(Item::track)
                 .map(|t| t.id.clone())
                 .collect();
-            let (whole, unseen) = (wish.lacks() == Some(0), wish.unseen());
-            if unseen {
-                // This was a chance too.
-                s.imports.looked.insert((id, list));
-            }
-            let told = if quiet && (whole || unseen) {
+            let whole = wish.lacks() == Some(0);
+            let told = if quiet && whole {
                 None
             } else if whole {
                 let line = trn!(
                     "In your library, {} song" | "In your library, {} songs" % ids.len(),
                     count(ids.len() as u64)
                 );
-                let list_id = made.id.clone();
+                let list_id = target.clone();
                 let undo = move |s: &mut State| take_back(s, id, list, &list_id);
                 Some(about(s, line).done().act(s.tr("Undo"), undo))
-            } else if let (Does::Looks { .. }, true, Some(Halt::Failed(e))) = (does, unseen, &halt)
-            {
-                s.tell(menus::failed(
-                    s,
-                    &name,
-                    tr!("Couldn't check the playlist."),
-                    e,
-                ));
-                None
             } else {
-                let line = match &halt {
-                    Some(Halt::Unkept) => {
-                        s.tr("The import can't be saved on this PC, so the rest wasn't added.")
-                    }
-                    _ => match s.imports.job(id).map(|job| stand(s, job, list)) {
-                        Some(Stand::Unseen) => s.tr("In your library, but not checked yet"),
-                        now => {
-                            let (n, of) = match now {
-                                Some(Stand::Half(n, of)) => (n, of),
-                                _ => (ids.len(), songs.len()),
-                            };
-                            let (n, of) = (count(n as u64), count(of as u64));
-                            tr!("Only {} of {} songs are in it", n, of)
-                        }
-                    },
-                };
-                let message = about(s, line).failed();
-                Some(match &halt {
-                    Some(Halt::Failed(e)) if menus::signed_out(e) => menus::sign_in(s, message),
-                    _ => message.act(s.tr("Open import"), move |s: &mut State| show(s, id, list)),
-                })
+                let line = tr!(
+                    "Only {} of {} songs are in it",
+                    count(ids.len() as u64),
+                    count(songs.len().min(MOST) as u64)
+                );
+                Some(about(s, line).failed().act(s.tr("Open import"), open))
             };
-            // Until the last batch is checked the import page is the place to
-            // see progress or resume it, even across a restart.
-            let new = whole.then_some((name.as_str(), made.has));
-            crate::playlists::imported(s, made.id, ids.into_iter(), new, told);
+            let new = whole.then_some((name.as_str(), Some(has)));
+            crate::playlists::imported(s, target, ids.into_iter(), new, told);
         }
+    }
+    if unseen {
+        s.imports.looked.insert((id, list));
     }
     save(s, id, Unkept::List(list));
     changed(s);
@@ -824,11 +719,7 @@ fn take_back(s: &mut State, id: u64, list: usize, made: &PlaylistId) {
             .imports
             .job_mut(id)
             .and_then(|job| job.lists.get_mut(list));
-        let whose = |w: &&mut Wish| {
-            let writing = w.writing.as_ref().and_then(|w| w.made.as_ref());
-            writing.is_some_and(|there| there.id == made)
-        };
-        if let Some(wish) = wish.filter(whose) {
+        if let Some(wish) = wish.filter(|w| w.playlist() == Some(&made)) {
             wish.unmade();
             save(s, id, Unkept::List(list));
             changed(s);

@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use featherplay_controller::playlist_import::{Delivery, Job, Wish, read};
 use featherplay_controller::playlist_write::*;
 use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
@@ -26,8 +27,12 @@ struct Service {
     /// What happens to the writes, one after another. All work after these.
     fates: Mutex<Vec<Fate>>,
     writes: Mutex<Vec<String>>,
-    kept: Mutex<Option<Made>>,
+    kept: Mutex<Vec<Wish>>,
     revoke_on_save: bool,
+    fail_rollback: bool,
+    unreadable: bool,
+    empty_id: bool,
+    public: bool,
 }
 
 impl Service {
@@ -53,17 +58,16 @@ impl Service {
 
 impl Account for Service {
     fn may(&self) -> bool {
-        !self.revoke_on_save || self.kept.lock().unwrap().is_none()
+        !self.revoke_on_save
+            || !self
+                .kept
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|w| w.playlist().is_some() && w.pending())
     }
-    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
-        let lists = self.lists.lock().unwrap();
-        let here = lists
-            .iter()
-            .enumerate()
-            .filter(|(_, list)| name.is_none_or(|name| list.0 == name));
-        Ok(Some(here.map(|(i, _)| PlaylistId(i.to_string())).collect()))
-    }
-    async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
+    async fn create(&self, new: &New) -> Result<PlaylistId, ApiError> {
+        let songs = &new.songs;
         let mut lists = self.lists.lock().unwrap();
         let id = PlaylistId(lists.len().to_string());
         self.write(format!("create {}", songs.len()), || {
@@ -75,7 +79,11 @@ impl Account for Service {
             }
             lists.push((new.name.clone(), kept));
         })?;
-        Ok(id)
+        Ok(if self.empty_id {
+            PlaylistId(String::new())
+        } else {
+            id
+        })
     }
     async fn append(&self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
         let mut lists = self.lists.lock().unwrap();
@@ -87,16 +95,33 @@ impl Account for Service {
         })?;
         Ok(there.len() - before)
     }
-    async fn keep(&self, made: &Made) -> bool {
-        *self.kept.lock().unwrap() = Some(made.clone());
+    async fn keep(&self, wish: &Wish) -> bool {
+        if self.fail_rollback && !self.may() {
+            return false;
+        }
+        self.kept.lock().unwrap().push(wish.clone());
         true
     }
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
+        if self.unreadable {
+            return Err(ApiError::Network("offline".into()));
+        }
         let lists = self.lists.lock().unwrap();
-        let songs = lists[list.0.parse::<usize>().unwrap()].1.iter();
+        let songs = lists
+            .get(list.0.parse::<usize>().unwrap())
+            .ok_or(ApiError::NotFound)?
+            .1
+            .iter();
         // One that doesn't play in this country is there, without its name.
         let named = songs.map(|song| Some(song.clone()).filter(|song| song.0 != "abroad"));
-        Ok(Listed(named.collect(), Some(PlaylistPrivacy::Private)))
+        Ok(Listed(
+            named.collect(),
+            Some(if self.public {
+                PlaylistPrivacy::Public
+            } else {
+                PlaylistPrivacy::Private
+            }),
+        ))
     }
 }
 
@@ -109,19 +134,14 @@ fn new(songs: impl IntoIterator<Item = String>) -> New {
 }
 
 /// All of it, as the app does it. An older playlist has the same name.
-async fn run(fates: &[Fate], new: &New) -> (Service, Result<(Made, Result<(), Halt>), Unmade>) {
+async fn run(fates: &[Fate], new: &New) -> (Service, Wish, Result<(), Halt>) {
     let service = Service::default();
     let older = (new.name.clone(), Vec::new());
     service.lists.lock().unwrap().push(older);
     *service.fates.lock().unwrap() = fates.to_vec();
-    let made = match create(&service, new).await {
-        Err(e) => Err(e),
-        Ok(mut made) => {
-            let rest = write_rest(&service, &mut made, &new.songs, |_| ()).await;
-            Ok((made, rest))
-        }
-    };
-    (service, made)
+    let mut wish = Wish::copy(new);
+    let result = write(&service, &mut wish, |_| ()).await;
+    (service, wish, result)
 }
 
 fn many(n: usize) -> New {
@@ -137,19 +157,15 @@ async fn every_song_lands_at_its_place_doubles_too() {
         (doubles, "create 2, add 3"),
         (long, "create 1000, add 500, add 500, add 300"),
     ] {
-        let (service, made) = run(&[], &new).await;
-        let (mut made, rest) = made.unwrap();
+        let (service, mut wish, rest) = run(&[], &new).await;
         assert_eq!(rest, Ok(()));
         assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
         assert_eq!(service.writes.lock().unwrap().join(", "), writes);
-        let has = check(&service, &mut made, &new.songs).await;
-        assert_eq!((has, made.missing), (Ok(new.songs.len()), Vec::new()));
+        assert_eq!(check(&service, &mut wish).await, Ok(new.songs.len()));
+        assert_eq!(wish.lacks(), Some(0));
     }
 }
 
-/// Only what is in the playlist counts, whatever the service answered and wherever the
-/// answer was lost, and the others are known by their places. One that is there and doesn't
-/// play is none of them.
 #[tokio::test(start_paused = true)]
 async fn songs_that_did_not_come_are_known_by_name() {
     let mut new = many(1300);
@@ -157,166 +173,160 @@ async fn songs_that_did_not_come_are_known_by_name() {
         new.songs[at] = TrackId("dead".into());
     }
     new.songs[500] = TrackId("abroad".into());
-    for fates in [vec![], vec![Works, Unanswered]] {
-        let (service, made) = run(&fates, &new).await;
-        let (mut made, rest) = made.unwrap();
-        assert_eq!((rest, made.sent), (Ok(()), 1300));
-        assert_eq!(
-            service.writes.lock().unwrap().len(),
-            2,
-            "none is sent twice"
-        );
-        let has = check(&service, &mut made, &new.songs).await;
-        assert_eq!((has, &made.missing[..]), (Ok(1298), &[7, 1005][..]));
-        // Once more, after the others.
-        let mut songs = new.songs.clone();
-        for at in made.drop_missing().into_iter().rev() {
-            songs.remove(at);
-        }
-        songs.push(TrackId("another".into()));
-        made.again();
-        let rest = write_rest(&service, &mut made, &songs, |_| ()).await;
-        assert_eq!((rest, made.sent), (Ok(()), 1299));
-        assert_eq!(service.lists.lock().unwrap()[1].1, songs);
-    }
-}
-
-/// A person says that the playlist without an answer is there.
-#[tokio::test(start_paused = true)]
-async fn a_playlist_is_found_by_its_songs() {
-    let new = many(40);
-    let (service, _) = run(&[], &new).await;
-    let before = [PlaylistId("0".into())];
-    let found = find(&service, &new, Some(&before)).await.unwrap().unwrap();
-    assert_eq!((found.id.0.as_str(), found.sent), ("1", 40));
-    let old = [PlaylistId("0".into()), PlaylistId("1".into())];
-    assert_eq!(find(&service, &new, Some(&old)).await, Ok(None));
-    assert_eq!(find(&service, &new, None).await, Ok(None));
-    let mut public = new.clone();
-    public.privacy = PlaylistPrivacy::Public;
-    assert_eq!(find(&service, &public, Some(&before)).await, Ok(None));
-    service.lists.lock().unwrap()[1].1.clear();
-    assert_eq!(find(&service, &new, Some(&before)).await, Ok(None));
-    service.lists.lock().unwrap()[1].1 = vec![TrackId("other".into()); 40];
-    assert_eq!(find(&service, &new, Some(&before)).await, Ok(None));
+    let (service, mut wish, result) = run(&[], &new).await;
+    result.unwrap();
+    assert_eq!(check(&service, &mut wish).await, Ok(1298));
+    let missing: Vec<_> = wish
+        .songs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.added())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(missing, [7, 1005]);
+    assert_eq!(service.writes.lock().unwrap().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_empty_playlist_whose_answer_was_lost_is_found_too() {
-    let service = Service {
-        fates: Mutex::new(vec![Fate::Unanswered]),
-        ..Service::default()
-    };
-    let made = create_once(&service, &many(0)).await;
-    assert_eq!(made, Ok(PlaylistId("0".into())));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_sixth_namesake_can_make_recovery_ambiguous() {
-    let new = many(2);
-    let service = Service::default();
-    for i in 0..6 {
-        let songs = if i == 0 || i == 5 {
-            new.songs.clone()
+async fn a_lost_create_never_adopts_a_namesake() {
+    for fate in [Unanswered, Lost, Refused, Full] {
+        let (service, mut wish, result) = run(&[fate], &many(1100)).await;
+        if matches!(fate, Unanswered | Lost) {
+            assert_eq!(result, Err(Halt::Unmade(Unmade::Unsure)));
+            assert_eq!(write(&service, &mut wish, |_| ()).await, result);
         } else {
-            vec![]
-        };
-        service
-            .lists
-            .lock()
-            .unwrap()
-            .push((new.name.clone(), songs));
+            assert!(matches!(result, Err(Halt::Unmade(Unmade::Failed(_)))));
+        }
+        assert!(wish.playlist().is_none());
+        assert_eq!(service.writes.lock().unwrap().len(), 1);
+        assert!(service.lists.lock().unwrap()[0].1.is_empty());
     }
-    assert_eq!(find(&service, &new, Some(&[])).await, Ok(None));
+    for empty_id in [true, false] {
+        let service = Service {
+            empty_id,
+            ..Default::default()
+        };
+        if !empty_id {
+            service.fates.lock().unwrap().push(Unanswered);
+        }
+        assert_eq!(create_once(&service, &many(0)).await, Err(Unmade::Unsure));
+        assert_eq!(service.writes.lock().unwrap().len(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_switch_during_the_checkpoint_stops_the_next_write() {
     let new = new("a b a c".split(' ').map(String::from));
-    let mut service = Service {
-        revoke_on_save: true,
-        ..Service::default()
-    };
-    let mut made = create(&service, &new).await.unwrap();
-    let rest = write_rest(&service, &mut made, &new.songs, |_| ()).await;
-    assert_eq!(rest, Err(Halt::Failed(ApiError::SignInRequired)));
-    assert_eq!(service.writes.lock().unwrap().len(), 1);
-    assert_eq!(made.settled(4), 4);
-    service.revoke_on_save = false;
-    write_rest(&service, &mut made, &new.songs, |_| ())
-        .await
-        .unwrap();
-    assert_eq!(service.lists.lock().unwrap()[0].1, new.songs);
-}
-
-/// Whatever gets lost, there is no second playlist and no song too many.
-#[tokio::test(start_paused = true)]
-async fn a_lost_answer_is_looked_for_before_anything_is_written_again() {
-    let new = many(1600);
-    for (fates, writes, whole) in [
-        (vec![Unanswered], "create 1000, add 500, add 100", true),
-        (
-            vec![Works, Unanswered],
-            "create 1000, add 500, add 100",
-            true,
-        ),
-        (
-            vec![Works, Lost],
-            "create 1000, add 500, add 500, add 100",
-            true,
-        ),
-        (
-            vec![Works, Lost, Lost],
-            "create 1000, add 500, add 500",
-            false,
-        ),
-        (
-            vec![Works, Works, Refused],
-            "create 1000, add 500, add 100",
-            false,
-        ),
-        (vec![Works, Full], "create 1000, add 500", false),
-    ] {
-        let (service, made) = run(&fates, &new).await;
-        let (mut made, rest) = made.unwrap();
-        assert_eq!(service.writes.lock().unwrap().join(", "), writes);
-        assert_eq!(rest.is_ok(), whole, "{writes}");
-        let all = |service: &Service| {
-            let lists = service.lists.lock().unwrap();
-            assert_eq!(lists.len(), 2);
-            lists[1].1 == new.songs
+    for fail_rollback in [false, true] {
+        let mut service = Service {
+            revoke_on_save: true,
+            fail_rollback,
+            ..Default::default()
         };
-        assert_eq!(all(&service), whole);
-        // It can go on later.
-        let again = write_rest(&service, &mut made, &new.songs, |_| ()).await;
-        assert_eq!(again, Ok(()));
-        assert!(all(&service));
-    }
-    for (fate, why) in [
-        (Lost, Unmade::Unsure),
-        (Refused, Unmade::Failed(ApiError::AuthExpired)),
-        (
-            Full,
-            Unmade::Failed(ApiError::Network("API error code 400".into())),
-        ),
-    ] {
-        let (service, made) = run(&[fate], &new).await;
-        assert_eq!(made.unwrap_err(), why);
+        let mut wish = Wish::copy(&new);
+        assert!(write(&service, &mut wish, |_| ()).await.is_err());
         assert_eq!(service.writes.lock().unwrap().len(), 1);
+        assert_eq!(wish.pending(), fail_rollback);
+        assert_eq!(service.kept.lock().unwrap().last(), Some(&wish));
+        service.revoke_on_save = false;
+        write(&service, &mut wish, |_| ()).await.unwrap();
+        assert_eq!(service.lists.lock().unwrap()[0].1, new.songs);
     }
 }
 
-/// The app went away after a part was sent. What it had kept is from before that.
 #[tokio::test(start_paused = true)]
-async fn a_part_that_was_on_its_way_at_the_end_is_not_sent_again() {
-    let new = many(1300);
-    let (service, _) = run(&[], &new).await;
-    let mut kept = service.kept.lock().unwrap().take().unwrap();
-    assert_eq!(kept.sent, 1000);
-    kept.again();
-    let rest = write_rest(&service, &mut kept, &new.songs, |_| ()).await;
-    assert_eq!((rest, kept.sent), (Ok(()), 1300));
+async fn an_unanswered_part_waits_for_a_press_and_counts_ids() {
+    let new = new("a b a c".split(' ').map(String::from));
+    for fate in [Unanswered, Lost] {
+        let (mut service, mut wish, result) = run(&[Works, fate], &new).await;
+        assert_eq!(result, Err(Halt::Unanswered));
+        assert_eq!(service.writes.lock().unwrap().len(), 2);
+        let saved = wish.clone();
+        assert!(saved.pending() && !saved.unseen());
+        service.unreadable = true;
+        assert!(matches!(
+            write(&service, &mut wish, |_| ()).await,
+            Err(Halt::Read(_))
+        ));
+        assert_eq!(wish, saved);
+        service.unreadable = false;
+        service.lists.lock().unwrap()[1]
+            .1
+            .extend([TrackId("X".into()), TrackId("Y".into())]);
+        write(&service, &mut wish, |_| ()).await.unwrap();
+        assert_eq!(
+            service.writes.lock().unwrap().len(),
+            if fate == Lost { 3 } else { 2 }
+        );
+        assert_eq!(service.lists.lock().unwrap()[1].1.len(), 6);
+        assert_eq!(wish.sent(), 4);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_visibility_change_stops_the_first_press() {
+    let new = many(1200);
+    let (mut service, mut wish, first) = run(&[Works, Full], &new).await;
+    assert!(matches!(first, Err(Halt::Failed(_))));
+    assert!(!wish.pending());
+    service.public = true;
+    assert_eq!(
+        write(&service, &mut wish, |_| ()).await,
+        Err(Halt::Visibility(PlaylistPrivacy::Public))
+    );
+    assert_eq!(service.writes.lock().unwrap().len(), 2);
+    let mut wish = service.kept.lock().unwrap().last().unwrap().clone();
+    write(&service, &mut wish, |_| ()).await.unwrap();
     assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
+    service.lists.lock().unwrap().clear();
+    assert_eq!(
+        write(&service, &mut wish, |_| ()).await,
+        Err(Halt::Read(ApiError::NotFound))
+    );
+    assert_eq!(service.writes.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn restarting_at_each_save_never_repeats_a_write() {
+    let new = many(1600);
+    let (service, _, result) = run(&[], &new).await;
+    result.unwrap();
+    let steps = service.kept.into_inner().unwrap();
+    assert_eq!(steps.len(), 7);
+    let home = crate::test_home("restart-import");
+    let mut job = Job::new(1, "a.txt", read(b"Ana - Song", "a.txt").unwrap(), |_| true);
+    for step in steps {
+        job.lists[0] = step.clone();
+        job.list(0).write(&home).unwrap();
+        let mut restored = Job::load_all(&home).0.remove(0).lists.remove(0);
+        assert_eq!(restored, step);
+        if restored.playlist().is_none() {
+            assert_eq!(
+                write(&Service::default(), &mut restored, |_| ()).await,
+                Err(Halt::Unmade(Unmade::Unsure))
+            );
+            continue;
+        }
+        let pending = restored
+            .songs
+            .iter()
+            .filter(|s| s.delivery == Delivery::Pending)
+            .count();
+        for landed in [0, pending] {
+            let service = Service::default();
+            let has = new.songs[..restored.sent() + landed].to_vec();
+            service
+                .lists
+                .lock()
+                .unwrap()
+                .extend([("old".into(), vec![]), (new.name.clone(), has)]);
+            let mut wish = restored.clone();
+            write(&service, &mut wish, |_| ()).await.unwrap();
+            check(&service, &mut wish).await.unwrap();
+            assert_eq!(service.lists.lock().unwrap()[1].1, new.songs);
+            assert_eq!(wish.lacks(), Some(0));
+        }
+    }
 }
 
 #[test]

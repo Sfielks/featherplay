@@ -3,9 +3,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use featherplay_controller::playlist_import::*;
-use featherplay_controller::playlist_write::{
-    Account, Halt, Listed, New, check, create, write_rest,
-};
+use featherplay_controller::playlist_write::{Account, Halt, Listed, New, check, write};
 use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, Track, TrackId, VideoType};
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
 use tokio::time::Instant;
@@ -282,16 +280,10 @@ impl Library {
 
     /// Makes the playlist of `wish`, or goes on with it, as the app does.
     async fn write(&self, wish: &mut Wish) -> Result<(), Halt> {
-        let writing = wish.writing.clone().unwrap();
-        let mut made = match writing.made {
-            Some(made) => made,
-            None => create(self, &writing.new).await.unwrap(),
-        };
-        let rest = write_rest(self, &mut made, &writing.new.songs, |_| ()).await;
+        let rest = write(self, wish, |_| ()).await;
         if rest.is_ok() {
-            _ = check(self, &mut made, &writing.new.songs).await;
+            _ = check(self, wish).await;
         }
-        wish.came(made);
         rest
     }
 }
@@ -300,11 +292,8 @@ impl Account for Library {
     fn may(&self) -> bool {
         true
     }
-    async fn playlists(&self, _: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
-        Ok(Some(Vec::new()))
-    }
-    async fn create(&self, _: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
-        self.put(songs);
+    async fn create(&self, new: &New) -> Result<PlaylistId, ApiError> {
+        self.put(&new.songs);
         Ok(PlaylistId("PL1".into()))
     }
     async fn append(&self, _: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
@@ -313,7 +302,10 @@ impl Account for Library {
     }
     async fn songs(&self, _: &PlaylistId) -> Result<Listed, ApiError> {
         let songs = self.has.lock().unwrap().clone();
-        self.answer(Listed(songs.into_iter().map(Some).collect(), None))
+        self.answer(Listed(
+            songs.into_iter().map(Some).collect(),
+            Some(PlaylistPrivacy::Private),
+        ))
     }
 }
 
@@ -335,13 +327,10 @@ async fn a_new_playlist_has_no_song_until_it_was_read() {
 
     let mut job = Job::load_all(&home).0.remove(0);
     let wish = &mut job.lists[0];
-    assert!(wish.unseen() && wish.songs.iter().all(|song| !song.added));
+    assert!(wish.unseen() && wish.songs.iter().all(|song| !song.added()));
     *library.mute.lock().unwrap() = false;
-    let mut made = wish.writing.clone().unwrap().made.unwrap();
-    let songs = wish.writing.clone().unwrap().new.songs;
-    assert_eq!(check(&library, &mut made, &songs).await, Ok(2));
-    wish.came(made);
-    let added: Vec<_> = wish.songs.iter().map(|song| song.added).collect();
+    assert_eq!(check(&library, wish).await, Ok(2));
+    let added: Vec<_> = wish.songs.iter().map(Item::added).collect();
     assert_eq!((added, wish.lacks()), (vec![true, false, true], Some(1)));
     assert!(!job.finished());
 }
@@ -356,24 +345,15 @@ async fn a_song_answered_after_a_lost_part_was_not_sent() {
     assert!(searched(&shop, wish).await);
     wish.begin("Mixed".into(), PlaylistPrivacy::Private);
     let library = Library::default();
-    let mut made = create(&library, &wish.writing.clone().unwrap().new)
-        .await
-        .unwrap();
-    // It is read before the add, and not after it.
-    let songs = wish.writing.clone().unwrap().new.songs;
-    check(&library, &mut made, &songs).await.unwrap();
     *library.mute.lock().unwrap() = true;
-    assert!(
-        write_rest(&library, &mut made, &songs, |_| ())
-            .await
-            .is_err()
-    );
-    wish.came(made);
-    assert!(wish.unseen());
+    assert_eq!(library.write(wish).await, Err(Halt::Unanswered));
+    assert!(wish.pending());
+    // A late answer may fill in a title but cannot change a saved request.
+    wish.found(2, &Found::Sure(track("other", 200)));
+    assert_eq!(wish.songs[2].track().unwrap().id.0, "one-200");
     let offers = wish.songs[3].offers().to_vec();
     wish.choose(3, offers, 1);
     *library.mute.lock().unwrap() = false;
-    assert!(wish.go_on());
     library.write(wish).await.unwrap();
     assert_eq!((wish.lacks(), job.finished()), (Some(0), true));
     let has = library.has.lock().unwrap().clone();
@@ -532,34 +512,34 @@ async fn impossible_progress_is_withheld_after_replay() {
     assert!(searched(&Shop::default(), wish).await);
     wish.begin("Mixed".into(), PlaylistPrivacy::Private);
     Library::default().write(wish).await.unwrap();
-    let writing = wish.writing.as_mut().unwrap();
-    writing.made.as_mut().unwrap().missing = vec![9];
+    wish.songs[0].state = State::LeftOut(Box::new(State::Missing));
     job.list(0).write(&home).unwrap();
-    let base = home.join("imports/7.json");
-    let first = std::fs::read(&base).unwrap();
     assert_eq!(Job::load_all(&home), (vec![], ASIDE));
-    let path = home.join("imports/7.1.more");
-    let record = std::fs::read(&path).unwrap();
-    let mut part: serde_json::Value = serde_json::from_slice(&record).unwrap();
-    let writing = &mut part["List"][1]["writing"];
-    writing["made"]["missing"] = serde_json::json!([]);
-    for (field, bad) in [
-        ("made/sent", serde_json::json!(3)),
-        ("made/open", serde_json::json!(1)),
-        ("made/missing", serde_json::json!([1, 1])),
-        ("made/missing", serde_json::json!([1, 0])),
-        ("places", serde_json::json!([0])),
-        ("places", serde_json::json!([1, 1])),
-        ("places", serde_json::json!([0, 2])),
-    ] {
-        let mut damaged = part.clone();
-        *damaged
-            .pointer_mut(&format!("/List/1/writing/{field}"))
-            .unwrap() = bad;
-        std::fs::write(&base, &first).unwrap();
-        std::fs::write(&path, format!("{damaged}\n")).unwrap();
-        assert_eq!(Job::load_all(&home), (vec![], ASIDE), "{field}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_an_interruption_only_current_choices_go_in() {
+    let mut job = job("one two one three four");
+    let wish = &mut job.lists[0];
+    assert!(searched(&Shop::default(), wish).await);
+    wish.begin("Mixed".into(), PlaylistPrivacy::Private);
+    let library = Library::default();
+    // Interrupted after the ID and the first two songs were saved.
+    wish.writing.as_mut().unwrap().id = Some(PlaylistId("PL1".into()));
+    for item in &mut wish.songs[..2] {
+        library.put(std::slice::from_ref(&item.track().unwrap().id));
+        item.delivery = Delivery::Sent { confirmed: false };
     }
+    wish.leave_out(3);
+    wish.choose(4, vec![track("other", 200).into()], 0);
+    library.write(wish).await.unwrap();
+    let has = library.has.lock().unwrap();
+    assert_eq!(
+        has.iter().map(|id| id.0.as_str()).collect::<Vec<_>>(),
+        ["one-200", "two-200", "one-200", "other-200"]
+    );
+    assert!(matches!(wish.songs[3].state, State::LeftOut(_)));
+    assert!(job.finished());
 }
 
 /// Made with what was sure, closed, opened again, and the rest added after it.
@@ -580,7 +560,7 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     let after = &mut jobs[0];
     assert_eq!(*after, before);
     let wish = &mut after.lists[0];
-    assert!(!wish.go_on());
+    assert_eq!(wish.counts().new, 0);
     // What is in the playlist is changed there.
     wish.choose(0, vec![track("other", 200).into()], 0);
     wish.leave_out(2);
@@ -590,7 +570,6 @@ async fn what_was_answered_later_goes_in_once_after_a_restart_too() {
     for (one, lacks) in [(0, 1), (1, 0)] {
         wish.choose(1, offers.clone(), one);
         assert_eq!(wish.counts().new, 1);
-        assert!(wish.go_on());
         library.write(wish).await.unwrap();
         assert_eq!((wish.lacks(), wish.counts().new), (Some(lacks), lacks));
     }

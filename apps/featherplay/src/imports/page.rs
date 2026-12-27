@@ -123,7 +123,7 @@ pub(super) fn settle(s: &mut State) {
             Tab::All => true,
             Tab::Check => matches!(item.state, Answer::Check(_)),
             Tab::Missing => matches!(item.state, Answer::Missing | Answer::Failed),
-            Tab::Out => !item.added && item.track().is_some(),
+            Tab::Out => !item.added() && item.track().is_some(),
         };
         (here || look.seen.contains(&at)).then_some(at)
     };
@@ -898,8 +898,8 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             // A look that began by itself can be cut off.
             .children(write::writes(s).then(|| hint(&s.tr("Please keep featherplay open for a moment.")))),
         Stand::Half(done, of) => base
-            .child(progress(done, of, tr!("{} added", words::part(done, of)), String::new()))
-            .child(said(&s.tr("Not all songs are in yet"), &half(s, wish)))
+            .child(progress(done, of, tr!("{} sent", words::part(done, of)), String::new()))
+            .child(said(&words::line(&stand, wish), &half(s, wish)))
             .child(acts(vec![
                 act(s, "import-rest", &s.tr("Add the rest"), true, |s, _| write::go_on(s)),
                 act(s, "import-open", &s.tr("Open playlist"), false, |s, _| write::open_made(s)),
@@ -918,17 +918,14 @@ fn now(s: &State, job: &Job, at: usize) -> El {
         Stand::Lost => base
             .child(said(
                 &s.tr("No answer from the music service"),
-                &tr!("Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist.", wish.name),
+                &s.tr("The playlist may be in your library. Check before making another one."),
             ))
             .child(acts(vec![
                 act(s, "import-look", &s.tr("Look in the library"), true, |s, _| {
                     s.navigate(Page::Library);
                 }),
-                act(s, "import-there", &s.tr("Check and add"), false, |s, _| write::is_there(s)),
-                act(s, "import-not-there", &s.tr("Make a new one"), false, |s, _| {
-                    write::not_there(s);
-                }),
-                more_button(s),
+                act(s, "import-remake", &s.tr("Make a new one"), false, write::remake),
+                act(s, "import-away", &s.tr("Remove this import"), false, move |s, _| remove(s, id)),
             ])),
         Stand::Other => base
             .child(said(
@@ -972,23 +969,23 @@ fn now(s: &State, job: &Job, at: usize) -> El {
 
 /// Why some of the songs aren't in the playlist.
 fn half(s: &State, wish: &Wish) -> String {
-    let writing = wish.writing.as_ref();
-    let made = writing.and_then(|w| w.made.as_ref());
-    let sent = made
-        .is_some_and(|made| made.sent == wish.writing.as_ref().map_or(0, |w| w.new.songs.len()));
+    if let Some(writing) = &wish.writing {
+        match writing.status {
+            Status::VisibilityChanged => {
+                return crate::playlists::copy::visibility(s, writing.privacy);
+            }
+            Status::Refused => return s.tr("The music service didn't take the rest."),
+            _ => {}
+        }
+    }
+    if wish.pending() {
+        return crate::playlists::copy::unanswered(s);
+    }
     match wish.lacks() {
-        _ if writing.is_some_and(|w| w.refused) => {
-            s.tr("The music service didn't take the rest. The playlist is in your library with the first part.")
+        Some(_) => {
+            s.tr("You can choose other songs for the ones that are missing, or leave them out.")
         }
         None => s.tr("It isn't clear yet which songs were added. “Add the rest” looks first."),
-        Some(n) if sent => trn!(
-            "{} song was sent but isn't in the playlist. You can choose another one for it, or leave it out."
-                | "{} songs were sent but aren't in the playlist. You can choose others for them, or leave them out." % n,
-            count(n as u64)
-        ),
-        Some(_) => {
-            s.tr("The connection was lost. The playlist is in your library with the first part.")
-        }
     }
 }
 

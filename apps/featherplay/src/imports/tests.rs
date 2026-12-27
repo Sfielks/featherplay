@@ -193,7 +193,7 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
     let loses = Book {
-        loses: Some(1),
+        lost_create: true,
         made: vec![("Night drives".into(), PlaylistPrivacy::Private, Vec::new())],
         ..Book::default()
     };
@@ -212,26 +212,44 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     press(&mut rt, "library-import-7");
     assert_eq!(stands(&rt.state), Some(Stand::Lost));
     assert!(rt.presented("import-create").is_none());
-    // Even an exact match is ineligible if the ID was there before the restart.
-    let writing = rt.state.imports.wish().unwrap().writing.as_ref().unwrap();
-    let mut seen = HashSet::new();
-    let first = writing
-        .new
-        .songs
-        .iter()
-        .take_while(|song| seen.insert(*song))
-        .cloned()
-        .collect();
-    let old = (writing.new.name.clone(), writing.new.privacy, first);
-    book.lock().unwrap().made.push(old.clone());
-    press(&mut rt, "import-there");
-    until(&mut rt, |s| s.imports.writes.is_none());
-    assert_eq!(stands(&rt.state), Some(Stand::Lost));
-    assert_eq!(book.lock().unwrap().made, [old]);
-    // Only a person can say that it isn't there.
-    press(&mut rt, "import-not-there");
-    assert_eq!(stands(&rt.state), Some(Stand::Done));
+    assert!(rt.presented("import-there").is_none());
+    assert!(rt.presented("import-away").is_some());
+    press(&mut rt, "import-remake");
+    assert!(crate::playlists::asks_import(&rt.state).is_some());
     assert_eq!(book.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn an_unanswered_append_and_a_visibility_change_each_wait_for_a_press() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(
+        Book {
+            loses: Some(2),
+            ..Book::default()
+        },
+        folder.path(),
+    );
+    rt.update(|s, tx| preview(s, "done", tx).unwrap());
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    let wish = rt.state.imports.wish().unwrap();
+    assert!(wish.pending());
+    assert_eq!(book.lock().unwrap().writes, 2);
+    assert_eq!(
+        words::line(&stands(&rt.state).unwrap(), wish),
+        "No answer from the music service"
+    );
+
+    book.lock().unwrap().made[0].1 = PlaylistPrivacy::Public;
+    press(&mut rt, "import-rest");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(rt.state.said().unwrap().contains("public"));
+    assert_eq!(book.lock().unwrap().writes, 2);
+    press(&mut rt, "import-rest");
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    assert_eq!(book.lock().unwrap().writes, 3);
 }
 
 /// Another account can sign in between any two steps, also without the app being told. What

@@ -183,7 +183,7 @@ fn closed(s: &State, at: usize, item: &Item) -> (El, El, El) {
     let shut = page::fixed(s, at);
     let end = row().gap(GAP).center_y().justify_end().min_w(0.);
     let end = match &item.state {
-        _ if item.added => end.child(quiet(&s.tr("Added"))).child(time(item)),
+        _ if item.added() => end.child(quiet(&s.tr("Added"))).child(time(item)),
         Answer::Waits => end,
         Answer::Sure(_) => end.child(time(item)),
         Answer::Chosen { .. } => end.child(Glyph::Check.el(16., look.ink)).child(time(item)),

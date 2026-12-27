@@ -3406,10 +3406,6 @@ msgstr "{} músicas encontradas"
 msgid "Wait until the playlist is made"
 msgstr "Aguarde a criação da playlist"
 
-#: src/imports.rs:611
-msgid "Import removed"
-msgstr "Importação removida"
-
 #: src/imports.rs:646
 msgid "Some imports couldn't be cleared. Another program may be using them."
 msgstr ""
@@ -3993,13 +3989,9 @@ msgstr "Mantenha o featherplay aberto por um momento."
 msgid "Checking the playlist…"
 msgstr "Verificando a playlist…"
 
-#: src/imports/page.rs:899
-msgid "{} added"
-msgstr "{} adicionadas"
-
-#: src/imports/page.rs:900
-msgid "Not all songs are in yet"
-msgstr "Ainda faltam músicas"
+#: src/imports/page.rs:901
+msgid "{} sent"
+msgstr "{} enviadas"
 
 #: src/imports/page.rs:902 src/playlists/copy.rs:453
 msgid "Add the rest"
@@ -4028,17 +4020,13 @@ msgstr "Verificar agora"
 msgid "No answer from the music service"
 msgstr "O serviço de música não respondeu"
 
-#: src/imports/page.rs:919
-msgid "Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist."
-msgstr "Confira “{}” na sua biblioteca antes de criar outra playlist. Só é possível adicionar músicas se o featherplay identificar a nova playlist."
+#: src/imports/page.rs:921
+msgid "The playlist may be in your library. Check before making another one."
+msgstr "A playlist pode estar na sua biblioteca. Confira antes de criar outra."
 
 #: src/imports/page.rs:922
 msgid "Look in the library"
 msgstr "Ver na biblioteca"
-
-#: src/imports/page.rs:925
-msgid "Check and add"
-msgstr "Verificar e adicionar"
 
 #: src/imports/page.rs:926
 msgid "Make a new one"
@@ -4078,39 +4066,19 @@ msgid_plural "Add {} songs"
 msgstr[0] "Adicionar {} música"
 msgstr[1] "Adicionar {} músicas"
 
-#: src/imports/page.rs:979
-msgid ""
-"The music service didn't take the rest. The playlist is in your library with "
-"the first part."
-msgstr ""
-"O serviço de música não aceitou o resto. A playlist está na sua biblioteca "
-"com a primeira parte."
+#: src/imports/page.rs:977
+msgid "The music service didn't take the rest."
+msgstr "O serviço de música não aceitou o resto."
+
+#: src/imports/page.rs:986
+msgid "You can choose other songs for the ones that are missing, or leave them out."
+msgstr "Você pode escolher outras músicas no lugar das que faltam ou deixá-las de fora."
 
 #: src/imports/page.rs:981
 msgid "It isn't clear yet which songs were added. “Add the rest” looks first."
 msgstr ""
 "Ainda não dá para saber quais músicas foram adicionadas. “Adicionar o resto” "
 "verifica antes."
-
-#: src/imports/page.rs:982
-msgid ""
-"{} song was sent but isn't in the playlist. You can choose another one for "
-"it, or leave it out."
-msgid_plural ""
-"{} songs were sent but aren't in the playlist. You can choose others for "
-"them, or leave them out."
-msgstr[0] ""
-"{} música foi enviada, mas não está na playlist. Você pode escolher outra no "
-"lugar ou deixá-la de fora."
-msgstr[1] ""
-"{} músicas foram enviadas, mas não estão na playlist. Você pode escolher "
-"outras no lugar ou deixá-las de fora."
-
-#: src/imports/page.rs:988
-msgid ""
-"The connection was lost. The playlist is in your library with the first part."
-msgstr ""
-"A conexão caiu. A playlist está na sua biblioteca com a primeira parte."
 
 #: src/imports/page.rs:1008
 msgid "Not all songs"
@@ -4652,6 +4620,10 @@ msgstr "Importação não concluída, {} de {} músicas"
 msgid "Adding songs, {} of {}"
 msgstr "Adicionando músicas, {} de {}"
 
+#: src/imports/words.rs:177
+msgid "Adding songs stopped"
+msgstr "A adição de músicas foi interrompida"
+
 #: src/imports/words.rs:178 src/imports/write.rs:769 src/playlists/copy.rs:448
 msgid "Only {} of {} songs are in it"
 msgstr "Só {} de {} músicas estão nela"
@@ -4742,17 +4714,13 @@ msgstr "Não foi possível adicionar as músicas."
 msgid "The music service didn't answer. Look in your library."
 msgstr "O serviço de música não respondeu. Confira na sua biblioteca."
 
+#: src/imports/write.rs:652
+msgid "Couldn't save the import. Writing stopped."
+msgstr "Não foi possível salvar a importação. O envio foi interrompido."
+
 #: src/imports/write.rs:699 src/imports/write.rs:776
 msgid "Open import"
 msgstr "Abrir importação"
-
-#: src/imports/write.rs:704
-msgid "The import can't be saved on this PC, so nothing was written."
-msgstr "Não foi possível salvar a importação neste PC, então nada foi gravado."
-
-#: src/imports/write.rs:709
-msgid "Couldn't confirm which playlist was created. Check your library or make a new playlist."
-msgstr "Não foi possível confirmar qual playlist foi criada. Confira sua biblioteca ou crie outra playlist."
 
 #: src/imports/write.rs:716
 msgid "This playlist isn't in your library any more"
@@ -4767,12 +4735,6 @@ msgstr[1] "Na sua biblioteca, {} músicas"
 #: src/imports/write.rs:752
 msgid "Couldn't check the playlist."
 msgstr "Não foi possível verificar a playlist."
-
-#: src/imports/write.rs:759
-msgid "The import can't be saved on this PC, so the rest wasn't added."
-msgstr ""
-"Não foi possível salvar a importação neste PC, então o resto não foi "
-"adicionado."
 
 #: src/launch.rs:89
 msgid ""
@@ -5593,6 +5555,22 @@ msgstr "{} (cópia)"
 #: src/playlists/copy.rs:332
 msgid "Copying… {} of {}"
 msgstr "Copiando… {} de {}"
+
+#: src/playlists/copy.rs:343
+msgid "This playlist is now public. Anyone can see the songs you add."
+msgstr "Agora esta playlist é pública. Qualquer pessoa pode ver as músicas que você adicionar."
+
+#: src/playlists/copy.rs:346
+msgid "This playlist is now unlisted. Anyone with the link can see the songs you add."
+msgstr "Agora esta playlist não está listada. Quem tiver o link pode ver as músicas que você adicionar."
+
+#: src/playlists/copy.rs:349
+msgid "This playlist is now private. Only you can see the songs you add."
+msgstr "Agora esta playlist é privada. Só você pode ver as músicas que adicionar."
+
+#: src/playlists/copy.rs:355
+msgid "No reply for the last songs. They may already be in the playlist."
+msgstr "Não houve resposta para as últimas músicas. Elas já podem estar na playlist."
 
 #: src/playlists/copy.rs:411
 msgid ""
@@ -12437,6 +12415,10 @@ msgstr "Endereço de rede"
 
 msgid "Couldn't remove the import. Close any program using its files and try again."
 msgstr "Não foi possível remover a importação. Feche os programas que estão usando os arquivos e tente de novo."
+
+#: src/imports.rs:659
+msgid "Removed from imports"
+msgstr "Removida das importações"
 
 msgid "{n} import couldn't be read. Its file was put aside."
 msgid_plural "{n} imports couldn't be read. Their files were put aside."

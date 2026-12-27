@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{Action, Aside, UiEvent};
-use featherplay_controller::playlist_import::{Item, Job, Missing, Save, Step, Wish, search};
+use featherplay_controller::playlist_import::{
+    Delivery, Item, Job, Missing, Save, Status, Step, Wish, search,
+};
 use featherplay_controller::task;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
@@ -270,19 +272,20 @@ fn stand(s: &State, job: &Job, at: usize) -> Stand {
     }
     let counts = wish.counts();
     if let Some(writing) = &wish.writing {
-        let of = writing.new.songs.len();
-        match (&writing.made, wish.lacks()) {
-            (None, _) => return Stand::Lost,
-            (Some(made), None) if !writing.refused && made.settled(of) == of => {
-                return Stand::Unseen;
-            }
-            (Some(made), None) => return Stand::Half(made.has.unwrap_or(made.sent).min(of), of),
-            (_, Some(0)) if counts.waits == 0 => return Stand::Written,
-            (_, Some(0)) => {}
-            (_, Some(lacks)) => {
-                let there = counts.ready - counts.new;
-                return Stand::Half(there, there + lacks);
-            }
+        let of = counts
+            .ready
+            .min(featherplay_controller::playlist_write::MOST);
+        if writing.id.is_none() {
+            return Stand::Lost;
+        }
+        if wish.unseen() {
+            return Stand::Unseen;
+        }
+        if wish.lacks() != Some(0) {
+            return Stand::Half(wish.sent(), of);
+        }
+        if counts.waits == 0 {
+            return Stand::Written;
         }
     }
     if counts.waits == 0 {
@@ -653,7 +656,7 @@ fn removed(s: &mut State, job: Job, at: usize, manual: bool, ok: bool) {
         .cloned()
         .collect();
     let name = job.lists[0].name.clone();
-    let message = Message::of(name, tr!("Import removed"))
+    let message = Message::of(name, tr!("Removed from imports"))
         .songs(s, &covers)
         .gone();
     let (job, clears) = (Arc::new(job), s.imports.clears);

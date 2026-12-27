@@ -1,20 +1,20 @@
 //! Makes a playlist with any number of songs, in their order, the same song more than once
 //! too. The service makes one with up to `CREATE` songs and drops a double there without a
 //! word; what is added after that keeps its doubles. A song that leads nowhere is dropped
-//! without a word in both, so in the end the playlist is counted. Its songs are never
-//! compared by id alone: a video can come back as another one, at its place.
+//! without a word in both, so in the end the playlist is counted. Only the final count
+//! allows for a video that came back under another ID in its place.
 //!
-//! No write is repeated unless the playlist shows that it did nothing.
+//! Only a person can resume an interrupted write. An unanswered create has no known ID.
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use crate::playlist_import::{Delivery, Item, Status, Wish};
 use featherplay_core::model::{PlaylistId, TrackId};
 use featherplay_ytm::{ApiError, PlaylistPrivacy};
-use serde::{Deserialize, Serialize};
 
 /// The most songs of a create, and of an add.
-const CREATE: usize = 1000;
-const ADD: usize = 500;
+pub(crate) const CREATE: usize = 1000;
+pub(crate) const ADD: usize = 500;
 /// The most songs of a playlist.
 pub const MOST: usize = 5000;
 /// The waits before the reads that look for what was written.
@@ -23,8 +23,6 @@ const SETTLES: [Duration; 3] = [
     Duration::from_secs(3),
     Duration::from_secs(5),
 ];
-/// How often a part is sent, when each time its answer was lost and it did nothing.
-const TRIES: usize = 2;
 /// The most letters of a name.
 pub const NAME: usize = 150;
 
@@ -32,17 +30,7 @@ pub const NAME: usize = 150;
 pub trait Account: Sync {
     /// Still the account it was begun for. Asked before every write.
     fn may(&self) -> bool;
-    /// Before creation, all IDs. During recovery, only owned lists with this
-    /// exact name. None if the library could not be read to the end.
-    fn playlists(
-        &self,
-        name: Option<&str>,
-    ) -> impl Future<Output = Result<Option<Vec<PlaylistId>>, ApiError>> + Send;
-    fn create(
-        &self,
-        new: &New,
-        songs: &[TrackId],
-    ) -> impl Future<Output = Result<PlaylistId, ApiError>> + Send;
+    fn create(&self, new: &New) -> impl Future<Output = Result<PlaylistId, ApiError>> + Send;
     /// Returns how many came.
     fn append(
         &self,
@@ -50,9 +38,8 @@ pub trait Account: Sync {
         songs: &[TrackId],
     ) -> impl Future<Output = Result<usize, ApiError>> + Send;
     fn songs(&self, list: &PlaylistId) -> impl Future<Output = Result<Listed, ApiError>> + Send;
-    /// How far it is, before each part is sent, so that nothing is sent twice if the app
-    /// goes meanwhile. For whoever keeps it. Nothing is sent when it says no.
-    fn keep(&self, _: &Made) -> impl Future<Output = bool> + Send {
+    /// Save delivery state before each request and after its answer. A failed save stops the write.
+    fn keep(&self, _: &Wish) -> impl Future<Output = bool> + Send {
         async { true }
     }
     /// What was written takes a while to show.
@@ -61,7 +48,7 @@ pub trait Account: Sync {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct New {
     pub name: String,
     pub privacy: PlaylistPrivacy,
@@ -109,188 +96,31 @@ impl Listed {
     }
 }
 
-/// A playlist that is there, with the first `sent` songs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Made {
-    pub id: PlaylistId,
-    pub sent: usize,
-    /// The places of those that were sent and aren't in it, in order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing: Vec<usize>,
-    /// Nobody has seen yet which ones came: a create says only that there is a playlist.
-    #[serde(default)]
-    pub unseen: bool,
-    /// The first ones that were in it once. Whatever a person takes out is not missing.
-    #[serde(default)]
-    known: usize,
-    /// How many songs it has, once that was read.
-    pub has: Option<usize>,
-    /// So many more were sent, and their answer never came.
-    open: usize,
-}
-
-impl Made {
-    /// Bounds used by check, write_rest and the import's two parallel vectors.
-    pub(crate) fn valid(&self, songs: usize) -> bool {
-        !self.id.0.is_empty()
-            && self.known <= self.sent
-            && self.sent <= songs
-            && self.open <= ADD.min(songs - self.sent)
-            && (self.open == 0 || self.has.is_some())
-            && self.has.is_none_or(|n| n <= usize::MAX - MOST)
-            && self.missing.windows(2).all(|pair| pair[0] < pair[1])
-            && self
-                .missing
-                .iter()
-                .all(|i| (self.known..self.sent).contains(i))
-    }
-
-    fn new(id: PlaylistId, sent: usize) -> Self {
-        Self {
-            id,
-            sent,
-            missing: Vec::new(),
-            unseen: true,
-            known: 0,
-            has: None,
-            open: 0,
-        }
-    }
-
-    /// It goes on after a while, in which a person can have changed the playlist.
-    pub fn again(&mut self) {
-        if self.open == 0 {
-            self.has = None;
-        }
-    }
-
-    /// How many of `songs` are settled: those that were sent, and a part whose answer never
-    /// came.
-    pub fn settled(&self, songs: usize) -> usize {
-        songs.min(self.sent + self.open)
-    }
-
-    /// The missing ones are taken out of the songs, to be sent once more after the others.
-    pub fn drop_missing(&mut self) -> Vec<usize> {
-        let missing = std::mem::take(&mut self.missing);
-        self.sent -= missing.len();
-        self.known = self.sent;
-        missing
-    }
-}
-
-/// Why there is no playlist, as far as anybody knows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unmade {
-    /// Nothing was written.
     Failed(ApiError),
-    /// The answer was lost, and the library doesn't show it. It can be there.
     Unsure,
 }
 
-/// Why not all songs were sent. `write_rest` can go on from there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Halt {
+    Unmade(Unmade),
     Failed(ApiError),
-    /// `Account::keep` said no.
+    Unanswered,
     Unkept,
+    Visibility(PlaylistPrivacy),
+    Read(ApiError),
 }
 
-/// The songs that one create takes: up to the first double.
-fn first_part(songs: &[TrackId]) -> usize {
-    let mut seen = std::collections::HashSet::new();
-    let all = songs.iter().take(CREATE);
-    all.take_while(|song| seen.insert(*song)).count()
-}
-
-/// Makes it, with the first of its songs. `write_rest` adds the others.
-pub async fn create(account: &impl Account, new: &New) -> Result<Made, Unmade> {
-    let before = account.playlists(None).await.map_err(Unmade::Failed)?;
-    create_after(account, new, before.as_deref()).await
-}
-
-/// Imports persist the pre-create IDs alongside the intent before sending it.
-pub async fn create_after(
-    account: &impl Account,
-    new: &New,
-    before: Option<&[PlaylistId]>,
-) -> Result<Made, Unmade> {
-    let sent = first_part(&new.songs);
-    let id = create_with(account, new, &new.songs[..sent], before).await?;
-    Ok(Made::new(id, sent))
-}
-
-/// The New playlist form sends its selection in one request. It needs the
-/// same lost-reply check as a copy, but has no later parts to append.
 pub async fn create_once(account: &impl Account, new: &New) -> Result<PlaylistId, Unmade> {
-    let before = account.playlists(None).await.map_err(Unmade::Failed)?;
-    create_with(account, new, &new.songs, before.as_deref()).await
-}
-
-async fn create_with(
-    account: &impl Account,
-    new: &New,
-    songs: &[TrackId],
-    before: Option<&[PlaylistId]>,
-) -> Result<PlaylistId, Unmade> {
     if !account.may() {
         return Err(Unmade::Failed(ApiError::SignInRequired));
     }
-    match account.create(new, songs).await {
-        Ok(id) if id.0.is_empty() || before.is_some_and(|ids| ids.contains(&id)) => {
-            Err(Unmade::Unsure)
-        }
-        Ok(id) => Ok(id),
+    match account.create(new).await {
+        Ok(id) if !id.0.trim().is_empty() => Ok(id),
         Err(e) if e.refused() => Err(Unmade::Failed(e)),
-        Err(_) => {
-            if let Some(before) = before {
-                for wait in SETTLES {
-                    account.pause(wait).await;
-                    if let Ok(Some(id)) = identify(account, new, songs, before).await {
-                        return Ok(id);
-                    }
-                }
-            }
-            Err(Unmade::Unsure)
-        }
+        _ => Err(Unmade::Unsure),
     }
-}
-
-/// A lost reply can only be recovered with a complete pre-create snapshot.
-pub async fn find(
-    account: &impl Account,
-    new: &New,
-    before: Option<&[PlaylistId]>,
-) -> Result<Option<Made>, ApiError> {
-    let Some(before) = before else {
-        return Ok(None);
-    };
-    let sent = first_part(&new.songs);
-    let found = identify(account, new, &new.songs[..sent], before).await?;
-    Ok(found.map(|id| Made::new(id, sent)))
-}
-
-/// Substitutions can explain missing songs only after the ID is known. A single
-/// new namesake must match the visibility and every song of the initial write.
-async fn identify(
-    account: &impl Account,
-    new: &New,
-    songs: &[TrackId],
-    before: &[PlaylistId],
-) -> Result<Option<PlaylistId>, ApiError> {
-    let Some(named) = account.playlists(Some(&new.name)).await? else {
-        return Ok(None);
-    };
-    let mut candidates = named.into_iter().filter(|id| !before.contains(id));
-    let Some(id) = candidates.next() else {
-        return Ok(None);
-    };
-    if id.0.is_empty() || candidates.next().is_some() {
-        return Ok(None);
-    }
-    let Listed(rows, privacy) = account.songs(&id).await?;
-    let exact = rows.iter().map(Option::as_ref).eq(songs.iter().map(Some));
-    Ok((privacy == Some(new.privacy) && exact).then_some(id))
 }
 
 /// Reads it once it had time to settle, again while it has fewer than `wanted`.
@@ -313,96 +143,202 @@ async fn settled(
     last
 }
 
-/// How many songs it has, and so whether a part whose answer never came is among them.
-async fn reread(account: &impl Account, made: &mut Made) -> Result<usize, ApiError> {
-    let wanted = made.has.unwrap_or(made.sent) + made.open;
-    let now = settled(account, &made.id, wanted).await?.0.len();
-    if made.open == 0 {
-        made.unseen |= made.known < made.sent && now < made.sent;
-    } else if made.has != Some(now) {
-        made.unseen |= now != wanted;
-        made.sent += made.open;
+fn ready(wish: &mut Wish, create: bool) -> Vec<TrackId> {
+    let mut seen = std::collections::HashSet::new();
+    let limit = wish.room().min(if create { CREATE } else { ADD });
+    let mut songs = Vec::new();
+    for item in &mut wish.songs {
+        if songs.len() == limit {
+            break;
+        }
+        if item.delivery != Delivery::Unsent {
+            continue;
+        }
+        let Some(track) = item.track() else { continue };
+        // Creation drops duplicates. An append keeps them.
+        if create && !seen.insert(track.id.clone()) {
+            break;
+        }
+        songs.push(track.id.clone());
+        item.delivery = Delivery::Pending;
     }
-    (made.has, made.open) = (Some(now), 0);
-    Ok(now)
+    songs
 }
 
-/// Adds the songs after the first `made.sent`, part after part, and calls `each` with how
-/// many were sent after every one. `made` says how far it came, also when it stops. A part
-/// of which only some came is never sent again: `check` sees which.
-pub async fn write_rest(
-    account: &impl Account,
-    made: &mut Made,
-    songs: &[TrackId],
-    mut each: impl FnMut(usize) + Send,
-) -> Result<(), Halt> {
-    let mut tries = 0;
-    while let Some(left) = songs.get(made.sent..).filter(|left| !left.is_empty()) {
-        let has = match made.has {
-            Some(has) if made.open == 0 => has,
-            _ => {
-                let before = made.sent;
-                let now = reread(account, made).await.map_err(Halt::Failed)?;
-                if made.sent != before {
-                    tries = 0;
-                    each(made.sent);
-                    continue;
-                }
-                now
-            }
-        };
-        let part = &left[..left.len().min(ADD)];
-        if !account.may() {
-            return Err(Halt::Failed(ApiError::SignInRequired));
+fn finish_part(wish: &mut Wish, sent: bool) {
+    for item in &mut wish.songs {
+        if item.delivery == Delivery::Pending {
+            item.delivery = if sent {
+                Delivery::Sent { confirmed: false }
+            } else {
+                Delivery::Unsent
+            };
         }
-        tries += 1;
-        made.open = part.len();
-        if !account.keep(made).await {
-            made.open = 0;
-            return Err(Halt::Unkept);
+    }
+}
+
+fn sent(item: &Item) -> Option<&TrackId> {
+    if matches!(item.delivery, Delivery::Sent { .. }) {
+        Some(&item.track()?.id)
+    } else {
+        None
+    }
+}
+
+/// One occurrence of a pending ID, after accounting for earlier sends, settles
+/// the whole request. Neither list length nor video substitutions settle it.
+fn arrived(wish: &Wish, listed: &Listed) -> bool {
+    let mut left = HashMap::new();
+    for id in listed.0.iter().flatten() {
+        *left.entry(id).or_insert(0usize) += 1;
+    }
+    for id in wish.songs.iter().filter_map(sent) {
+        if let Some(n) = left.get_mut(id) {
+            *n = n.saturating_sub(1);
         }
-        // The ordered writer may have waited through a change of login. Leave
-        // the checkpoint pending so a later resume checks the playlist first.
-        if !account.may() {
-            return Err(Halt::Failed(ApiError::SignInRequired));
-        }
-        match account.append(&made.id, part).await {
-            Ok(came) => {
-                made.unseen |= came != part.len();
-                made.sent += part.len();
-                (made.has, made.open, tries) = (Some(has + came), 0, 0);
-                each(made.sent);
-            }
-            Err(e) if e.refused() => {
-                made.open = 0;
-                return Err(Halt::Failed(e));
-            }
-            Err(e) if tries == TRIES => return Err(Halt::Failed(e)),
-            Err(_) => {}
-        }
+    }
+    wish.songs
+        .iter()
+        .filter(|i| i.delivery == Delivery::Pending)
+        .filter_map(Item::track)
+        .any(|t| left.get(&t.id).is_some_and(|n| *n > 0))
+}
+
+async fn keep(account: &impl Account, wish: &Wish) -> Result<(), Halt> {
+    if account.keep(wish).await {
+        Ok(())
+    } else {
+        Err(Halt::Unkept)
+    }
+}
+
+/// Begins a new playlist. A saved create without an ID can never be resumed.
+async fn create(account: &impl Account, wish: &mut Wish) -> Result<(), Halt> {
+    if !account.may() {
+        return Err(Halt::Unmade(Unmade::Failed(ApiError::SignInRequired)));
+    }
+    let new = New {
+        name: wish.name.clone(),
+        privacy: wish.writing.as_ref().unwrap().privacy,
+        songs: ready(wish, true),
+    };
+    keep(account, wish).await?;
+    let id = create_once(account, &new).await.map_err(Halt::Unmade)?;
+    wish.writing.as_mut().unwrap().id = Some(id);
+    finish_part(wish, true);
+    keep(account, wish).await
+}
+
+/// A person's press, also after a restart. No change until the playlist and its
+/// visibility are known. A second press accepts a change in visibility.
+async fn resume(account: &impl Account, wish: &mut Wish) -> Result<(), Halt> {
+    let id = wish.playlist().ok_or(Halt::Unmade(Unmade::Unsure))?;
+    let wanted = wish
+        .songs
+        .iter()
+        .filter(|i| i.delivery != Delivery::Unsent)
+        .count();
+    let now = settled(account, id, wanted).await.map_err(Halt::Read)?;
+    let Some(privacy) = now.1 else {
+        return Err(Halt::Read(ApiError::Parse(
+            "missing playlist visibility".into(),
+        )));
+    };
+    let writing = wish.writing.as_mut().unwrap();
+    if privacy != writing.privacy {
+        writing.privacy = privacy;
+        writing.status = Status::VisibilityChanged;
+        keep(account, wish).await?;
+        return Err(Halt::Visibility(privacy));
+    }
+    writing.status = Status::Adding;
+    if wish.pending() {
+        finish_part(wish, arrived(wish, &now));
+        keep(account, wish).await?;
     }
     Ok(())
 }
 
-/// How many songs it has in the end, and in `made` which ones are missing. Nothing is written.
-pub async fn check(
+/// Only a fresh request can create. A saved request without an ID stays unknown.
+pub async fn write(
     account: &impl Account,
-    made: &mut Made,
-    songs: &[TrackId],
-) -> Result<usize, ApiError> {
-    if made.open > 0 {
-        reread(account, made).await?;
+    wish: &mut Wish,
+    mut each: impl FnMut(usize) + Send,
+) -> Result<(), Halt> {
+    if wish.playlist().is_some() {
+        resume(account, wish).await?;
+    } else if wish.pending() || wish.writing.is_none() {
+        return Err(Halt::Unmade(Unmade::Unsure));
+    } else {
+        create(account, wish).await?;
     }
-    let wanted = made.has.unwrap_or(made.sent);
-    let now = settled(account, &made.id, wanted).await?;
-    let has = now.0.len();
-    if made.unseen || has < wanted {
-        made.missing = now.lacks(&songs[..made.sent]);
-        made.missing.retain(|at| *at >= made.known);
-        made.unseen = false;
+    let id = wish.playlist().ok_or(Halt::Unmade(Unmade::Unsure))?.clone();
+    loop {
+        each(wish.sent());
+        if !account.may() {
+            return Err(Halt::Failed(ApiError::SignInRequired));
+        }
+        let part = ready(wish, false);
+        if part.is_empty() {
+            wish.writing.as_mut().unwrap().status = Status::Checking;
+            return keep(account, wish).await;
+        }
+        if !account.keep(wish).await {
+            finish_part(wish, false);
+            return Err(Halt::Unkept);
+        }
+        let result = if account.may() {
+            account.append(&id, &part).await
+        } else {
+            Err(ApiError::SignInRequired)
+        };
+        match result {
+            Ok(_) => finish_part(wish, true),
+            Err(e) if e.refused() => {
+                let mut stopped = wish.clone();
+                finish_part(&mut stopped, false);
+                stopped.writing.as_mut().unwrap().status = Status::Refused;
+                keep(account, &stopped).await?;
+                *wish = stopped;
+                return Err(Halt::Failed(e));
+            }
+            Err(_) => return Err(Halt::Unanswered),
+        }
+        keep(account, wish).await?;
     }
-    made.has = Some(has);
-    Ok(has)
+}
+
+/// Read-only on the account. Missing songs become editable for the next press.
+/// Never re-add a song somebody removed after an earlier successful count.
+pub async fn check(account: &impl Account, wish: &mut Wish) -> Result<usize, Halt> {
+    let id = wish.playlist().ok_or(Halt::Unmade(Unmade::Unsure))?;
+    if wish.pending() {
+        return Err(Halt::Unanswered);
+    }
+    let songs: Vec<_> = wish.songs.iter().filter_map(sent).cloned().collect();
+    let now = settled(account, id, songs.len())
+        .await
+        .map_err(Halt::Read)?;
+    let missing = now.lacks(&songs);
+    let mut short = false;
+    let sent = wish
+        .songs
+        .iter_mut()
+        .filter(|item| matches!(item.delivery, Delivery::Sent { .. }));
+    for (at, item) in sent.enumerate() {
+        if !item.added() && missing.binary_search(&at).is_ok() {
+            item.delivery = Delivery::Unsent;
+            short = true;
+        } else {
+            item.delivery = Delivery::Sent { confirmed: true };
+        }
+    }
+    wish.writing.as_mut().unwrap().status = if short {
+        Status::Short
+    } else {
+        Status::Checked
+    };
+    Ok(now.0.len())
 }
 
 /// What the service refuses in a name.

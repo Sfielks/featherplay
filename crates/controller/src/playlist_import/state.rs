@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use super::matching::Doubt;
 use super::{Import, LeftOut, Song};
-use crate::playlist_write::{MOST, Made, New};
+use crate::playlist_write::{ADD, CREATE, MOST, New};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The folder of the unfinished imports.
 const FOLDER: &str = "imports";
 
@@ -101,15 +101,25 @@ impl State {
 pub struct Item {
     pub song: Song,
     pub state: State,
-    /// It is in the playlist that was made: the service said so, or it was seen there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub added: bool,
+    pub delivery: Delivery,
     /// The file has only its id, and its name was asked for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     named: bool,
 }
 
+/// Only the final count confirms which of the sent songs are in the playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Delivery {
+    Unsent,
+    Pending,
+    Sent { confirmed: bool },
+}
+
 impl Item {
+    pub fn added(&self) -> bool {
+        self.delivery == Delivery::Sent { confirmed: true }
+    }
+
     /// The song that goes into the playlist.
     pub fn track(&self) -> Option<&Track> {
         match &self.state {
@@ -167,18 +177,20 @@ pub struct Counts {
 /// A playlist that is being written, or was, in the account of its `Job`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Writing {
-    pub new: New,
-    /// The places of its songs in `Wish::songs`.
-    places: Vec<usize>,
-    /// None until the service said that it's there. A create without an answer is never
-    /// sent again.
-    pub made: Option<Made>,
-    /// Complete library before create. Missing in older saves or on a partial read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<Vec<PlaylistId>>,
-    /// The service said no to the rest.
-    #[serde(default)]
-    pub refused: bool,
+    /// Only a create reply can supply this ID.
+    pub id: Option<PlaylistId>,
+    pub privacy: PlaylistPrivacy,
+    pub status: Status,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    Adding,
+    Refused,
+    VisibilityChanged,
+    Checking,
+    Checked,
+    Short,
 }
 
 /// One playlist of the file.
@@ -204,7 +216,7 @@ impl Wish {
                 State::Waits => counts.waits += 1,
                 State::Sure(_) | State::Chosen { .. } => {
                     counts.ready += 1;
-                    counts.new += usize::from(!item.added);
+                    counts.new += usize::from(!item.added());
                 }
                 State::Check(_) => counts.check += 1,
                 State::Missing => counts.missing += 1,
@@ -241,10 +253,12 @@ impl Wish {
     /// The answer for the song at `at`, and for every other one that is the same.
     pub fn found(&mut self, at: usize, found: &Found) {
         for at in self.same(at) {
-            let gone = *found == Found::Missing && self.fixed(at);
+            let fixed = self.fixed(at);
             let item = &mut self.songs[at];
             item.named = true;
-            if !gone {
+            if !fixed
+                || matches!(found, Found::Sure(t) if item.track().is_some_and(|old| t.id == old.id))
+            {
                 item.state.found(&item.song, found);
             }
         }
@@ -273,18 +287,9 @@ impl Wish {
 
     /// The song at `at` is in the playlist, or may be: it's changed there and not here.
     pub fn fixed(&self, at: usize) -> bool {
-        if self.songs.get(at).is_none_or(|item| item.added) {
-            return true;
-        }
-        let Some(writing) = &self.writing else {
-            return false;
-        };
-        let place = writing.places.iter().position(|place| *place == at);
-        place.is_some_and(|place| match &writing.made {
-            None => true,
-            Some(made) if place < made.sent => made.unseen,
-            Some(made) => place < made.settled(writing.places.len()),
-        })
+        self.songs
+            .get(at)
+            .is_none_or(|item| item.delivery != Delivery::Unsent)
     }
 
     /// `offers` are the ones that were shown: the first ones, or those of a person's search.
@@ -334,110 +339,80 @@ impl Wish {
     /// The playlist is about to be made, with every song that is ready and has room in it. It
     /// doesn't make itself any more, also when it is taken back.
     pub fn begin(&mut self, name: String, privacy: PlaylistPrivacy) {
-        let (places, songs) = self.ready().take(MOST).unzip();
-        self.name.clone_from(&name);
+        self.name = name;
         self.follows = None;
         self.writing = Some(Writing {
-            new: New {
-                name,
-                privacy,
-                songs,
-            },
-            places,
-            made: None,
-            before: None,
-            refused: false,
+            id: None,
+            privacy,
+            status: Status::Adding,
         });
     }
 
-    fn ready(&self) -> impl Iterator<Item = (usize, TrackId)> {
-        let all = self.songs.iter().enumerate();
-        all.filter_map(|(at, item)| Some((at, item.track()?.id.clone())))
+    /// A copy follows the same steps without a file or a search.
+    pub fn copy(new: &New) -> Self {
+        let songs = new
+            .songs
+            .iter()
+            .map(|id| {
+                item(Song {
+                    id: Some(id.0.clone()),
+                    ..Song::default()
+                })
+            })
+            .collect();
+        let mut wish = Self {
+            name: String::new(),
+            songs,
+            writing: None,
+            follows: None,
+        };
+        wish.begin(new.name.clone(), new.privacy);
+        wish
     }
 
-    /// How many more songs the playlist takes.
+    pub fn sent(&self) -> usize {
+        self.songs
+            .iter()
+            .filter(|item| matches!(item.delivery, Delivery::Sent { .. }))
+            .count()
+    }
+
+    pub fn pending(&self) -> bool {
+        self.songs
+            .iter()
+            .any(|item| item.delivery == Delivery::Pending)
+    }
+
     pub fn room(&self) -> usize {
-        let there = self.songs.iter().filter(|item| item.added).count();
-        MOST - there.min(MOST)
+        MOST.saturating_sub(self.sent())
     }
 
-    /// Whatever isn't in the playlist goes in after the others, also what became ready since.
-    /// False if there is nothing to do.
-    pub fn go_on(&mut self) -> bool {
-        let ready: Vec<_> = self.ready().collect();
-        let Some(writing) = &mut self.writing else {
-            return false;
-        };
-        let songs = &mut writing.new.songs;
-        let Some(made) = &mut writing.made else {
-            return false;
-        };
-        writing.refused = false;
-        made.again();
-        // First it is seen which ones are there.
-        if made.unseen {
-            return true;
-        }
-        songs.truncate(made.settled(songs.len()));
-        writing.places.truncate(songs.len());
-        for at in made.drop_missing().into_iter().rev() {
-            songs.remove(at);
-            writing.places.remove(at);
-        }
-        let there: HashSet<usize> = writing.places.iter().copied().collect();
-        let rest = ready.into_iter().filter(|(at, _)| !there.contains(at));
-        for (at, song) in rest.take(MOST.saturating_sub(songs.len())) {
-            writing.places.push(at);
-            songs.push(song);
-        }
-        songs.len() > made.sent
+    pub fn status(&self) -> Option<Status> {
+        self.writing.as_ref().map(|w| w.status)
     }
 
-    pub fn came(&mut self, made: Made) {
-        let Some(writing) = &mut self.writing else {
-            return;
-        };
-        for (at, place) in writing.places.iter().enumerate().take(made.sent) {
-            if let Some(item) = self.songs.get_mut(*place) {
-                item.added |= !made.unseen;
-                item.added &= made.missing.binary_search(&at).is_err();
-            }
-        }
-        writing.before = None;
-        writing.made = Some(made);
-    }
-
-    /// How many of its songs aren't in the playlist, though a person still wants them. None if
-    /// nobody knows: some of what was sent didn't come, or an answer was lost.
+    /// Only the final read can say which songs didn't come.
     pub fn lacks(&self) -> Option<usize> {
-        let writing = self.writing.as_ref()?;
-        let made = writing.made.as_ref()?;
-        if made.unseen || made.settled(usize::MAX) > made.sent {
-            return None;
+        match self.status()? {
+            Status::Checked => Some(0),
+            Status::Short => Some(self.counts().new.min(self.room())),
+            _ => None,
         }
-        let there = |at: &&usize| {
-            let item = self.songs.get(**at);
-            item.is_some_and(|item| !item.added && item.track().is_some())
-        };
-        Some(writing.places.iter().filter(there).count())
     }
 
-    /// It was made, and nobody has read yet which songs came.
     pub fn unseen(&self) -> bool {
-        self.playlist().is_some() && self.lacks().is_none()
+        self.status() == Some(Status::Checking)
     }
 
-    /// The playlist is gone, or there never was one.
     pub fn unmade(&mut self) {
         self.writing = None;
         for item in &mut self.songs {
-            item.added = false;
+            item.delivery = Delivery::Unsent;
         }
     }
 
     pub fn playlist(&self) -> Option<&PlaylistId> {
-        let made = self.writing.as_ref()?.made.as_ref();
-        made.map(|made| &made.id)
+        self.writing.as_ref()?.id.as_ref()
     }
 }
 
@@ -486,7 +461,7 @@ pub enum Save {
 #[derive(Serialize, Deserialize)]
 pub enum Part {
     /// Its playlist and its place.
-    Song(usize, usize, Item),
+    Song(usize, usize, Box<Item>),
     List(usize, Wish),
 }
 
@@ -617,7 +592,7 @@ impl Job {
         if let Some(wish) = self.lists.get(list) {
             let all: std::collections::BTreeSet<usize> =
                 places.iter().flat_map(|at| wish.same(*at)).collect();
-            let part = |at: usize| Part::Song(list, at, wish.songs[at].clone());
+            let part = |at: usize| Part::Song(list, at, Box::new(wish.songs[at].clone()));
             parts.extend(all.into_iter().map(part));
         }
         self.parts(parts)
@@ -680,7 +655,7 @@ impl Job {
             match part {
                 Part::Song(list, at, item) => {
                     let wish = job.lists.get_mut(list).ok_or_else(invalid)?;
-                    *wish.songs.get_mut(at).ok_or_else(invalid)? = item;
+                    *wish.songs.get_mut(at).ok_or_else(invalid)? = *item;
                 }
                 Part::List(list, wish) => *job.lists.get_mut(list).ok_or_else(invalid)? = wish,
             }
@@ -709,15 +684,32 @@ impl Job {
             if list.songs.is_empty() {
                 return false;
             }
-            let Some(w) = &list.writing else { return true };
-            let n = w.new.songs.len();
-            let mut seen = HashSet::new();
-            n <= MOST
-                && n == w.places.len()
-                && w.places
-                    .iter()
-                    .all(|&at| at < list.songs.len() && seen.insert(at))
-                && w.made.as_ref().is_none_or(|made| made.valid(n))
+            let pending = list
+                .songs
+                .iter()
+                .filter(|i| i.delivery == Delivery::Pending)
+                .count();
+            let sent = list.sent();
+            if list
+                .songs
+                .iter()
+                .any(|i| i.delivery != Delivery::Unsent && i.track().is_none())
+            {
+                return false;
+            }
+            let Some(w) = &list.writing else {
+                return sent + pending == 0;
+            };
+            match &w.id {
+                None => sent == 0 && pending <= CREATE && w.status == Status::Adding,
+                Some(id) => {
+                    !id.0.trim().is_empty()
+                        && sent + pending <= MOST
+                        && pending <= ADD
+                        && (pending == 0
+                            || matches!(w.status, Status::Adding | Status::VisibilityChanged))
+                }
+            }
         };
         if self.lists.is_empty() || !self.lists.iter().all(valid) {
             return Err(ErrorKind::InvalidData.into());
@@ -838,7 +830,7 @@ fn item(song: Song) -> Item {
     Item {
         song,
         state,
-        added: false,
+        delivery: Delivery::Unsent,
         named: false,
     }
 }

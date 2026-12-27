@@ -173,6 +173,8 @@ pub(super) fn line(stand: &Stand, wish: &Wish) -> String {
             tr!("Adding songs, {} of {}", n, of)
         }
         Stand::Checks(_) => tr!("Checking the playlist…").to_owned(),
+        Stand::Half(..) if wish.pending() => tr!("No answer from the music service").to_owned(),
+        Stand::Half(..) if wish.lacks().is_none() => tr!("Adding songs stopped").to_owned(),
         Stand::Half(done, of) => {
             let (n, of) = (count(*done as u64), count(*of as u64));
             tr!("Only {} of {} songs are in it", n, of)
@@ -203,7 +205,7 @@ pub(super) fn open(counts: &Counts) -> usize {
 /// What a row says of its song, for a reader.
 pub(super) fn state(item: &Item) -> String {
     use featherplay_controller::playlist_import::State::*;
-    if item.added {
+    if item.added() {
         return tr!("Added").to_owned();
     }
     match &item.state {

@@ -3,9 +3,9 @@
 //! before, and a list that did not come whole is not copied. One copy is made at a time.
 use std::ops::ControlFlow;
 
+use featherplay_controller::playlist_import::{Item, Wish};
 use featherplay_controller::playlist_tools::{PlaylistSort, SortDirection, visible_order};
-use featherplay_controller::playlist_write::{self as write, Halt, Made, New, Unmade};
-use featherplay_ytm::api::LibraryRead;
+use featherplay_controller::playlist_write::{self as write, Halt, New, Unmade};
 use featherplay_ytm::{ApiError, PlaylistPart};
 use rune::Tx;
 
@@ -336,10 +336,26 @@ fn say(s: &mut State, job: &Job, done: Option<usize>) {
     s.tell(message);
 }
 
-type End = Result<(Made, Result<Option<usize>, Halt>), Unmade>;
+/// Used by copies and imports. The next press accepts this visibility.
+pub(crate) fn visibility(s: &State, privacy: PlaylistPrivacy) -> String {
+    match privacy {
+        PlaylistPrivacy::Public => {
+            s.tr("This playlist is now public. Anyone can see the songs you add.")
+        }
+        PlaylistPrivacy::Unlisted => {
+            s.tr("This playlist is now unlisted. Anyone with the link can see the songs you add.")
+        }
+        PlaylistPrivacy::Private => {
+            s.tr("This playlist is now private. Only you can see the songs you add.")
+        }
+    }
+}
 
-/// `made` is there already, with the first of the songs.
-fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
+pub(crate) fn unanswered(s: &State) -> String {
+    s.tr("No reply for the last songs. They may already be in the playlist.")
+}
+
+fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
     if s.playlists.copying.is_some() {
         s.mention(s.tr("Wait until the last copy is done"));
         return;
@@ -350,7 +366,8 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
         return;
     }
     s.playlists.copying = Some(number);
-    say(s, &job, Some(made.as_ref().map_or(0, |made| made.sent)));
+    let mut wish = resume.unwrap_or_else(|| Wish::copy(&job.new));
+    say(s, &job, Some(wish.sent()));
     let (post, of) = (s.post(), job.clone());
     let service = Service::new(s, &job.source);
     let work = move |_| async move {
@@ -362,76 +379,65 @@ fn start(s: &mut State, job: Arc<Job>, made: Option<Made>) {
                 }
             });
         };
-        let mut made = match made {
-            Some(made) => made,
-            None => match write::create(&service, &of.new).await {
-                Ok(made) => made,
-                Err(unmade) => return Ok(Err(unmade)),
-            },
-        };
-        each(Some(made.sent));
-        let songs = &of.new.songs;
-        let rest = write::write_rest(&service, &mut made, songs, |n| each(Some(n))).await;
-        let end = match rest {
+        let end = match write::write(&service, &mut wish, |n| each(Some(n))).await {
             Ok(()) => {
                 each(None);
-                Ok(write::check(&service, &mut made, songs).await.ok())
+                Ok(write::check(&service, &mut wish).await.ok())
             }
             Err(halt) => Err(halt),
         };
-        Ok(Ok((made, end)))
+        Ok((wish, end))
     };
-    menus::request(
-        s,
-        job.source.clone(),
-        work,
-        move |s, end: Result<End, ApiError>| {
-            if s.playlists.copying == Some(number)
-                && let Ok(end) = end
-            {
-                s.playlists.copying = None;
-                s.worked();
-                ended(s, job, end);
-            }
-        },
-    );
+    menus::request(s, job.source.clone(), work, move |s, end| {
+        if s.playlists.copying == Some(number)
+            && let Ok((wish, end)) = end
+        {
+            s.playlists.copying = None;
+            s.worked();
+            ended(s, job, wish, end);
+        }
+    });
 }
 
-fn ended(s: &mut State, job: Arc<Job>, end: End) {
-    let (made, end) = match end {
-        Ok(made) => made,
-        Err(Unmade::Failed(e)) => {
+fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Halt>) {
+    let Some(id) = wish.playlist().cloned() else {
+        let again = move |job: Arc<Job>| move |s: &mut State| start(s, job.clone(), None);
+        if let Err(Halt::Unmade(Unmade::Failed(e))) = end {
             let message = menus::failed(s, &job.new.name, tr!("Couldn't create the playlist."), &e);
-            let again = move |s: &mut State| start(s, job.clone(), None);
-            menus::failure_again(s, message, &e, again);
-            return;
-        }
-        Err(Unmade::Unsure) => {
-            // Another try could make a second one.
+            menus::failure_again(s, message, &e, again(job));
+        } else {
             let line = s.tr(
                 "The music service didn't answer. Look in your library before you copy it again.",
             );
             let message = message(s, &job, line).failed();
-            let look = |s: &mut State| s.navigate(Page::Library);
-            s.tell(message.act(s.tr("Library"), look));
-            return;
+            s.tell(
+                message
+                    .act(s.tr("Make a new one"), again(job))
+                    .open(s.tr("Library"), browse::library),
+            );
         }
+        return;
     };
-    let ids = job.new.songs[..made.sent].iter().cloned();
-    s.playlists.marks.came(&made.id, ids);
+    let ids = wish
+        .songs
+        .iter()
+        .filter(|i| i.added())
+        .filter_map(Item::track)
+        .map(|t| t.id.clone());
+    s.playlists.marks.came(&id, ids);
     let all = job.new.songs.len();
     let part = |n: usize| (count(n as u64), count(all as u64));
     let undo = {
-        let (job, id) = (job.clone(), made.id.clone());
+        let (job, id) = (job.clone(), id.clone());
         move |s: &mut State| take_back(s, &job, id.clone())
     };
     match end {
         Ok(there) => {
-            let item = created(s, &made.id, &job.new.name, made.has);
+            let item = created(s, &id, &job.new.name, there);
             let event = match there {
                 None => tr!("In your library").to_owned(),
-                Some(n) if n < all => {
-                    let (n, of) = part(n);
+                Some(_) if wish.sent() < all => {
+                    let (n, of) = part(wish.sent());
                     tr!("In your library, {} of {} songs", n, of)
                 }
                 Some(_) => trn!(
@@ -444,14 +450,26 @@ fn ended(s: &mut State, job: Arc<Job>, end: End) {
             announce(s, item, message, false);
         }
         Err(halt) => {
-            let (n, of) = part(made.has.unwrap_or(made.sent).min(all));
-            let line = tr!("Only {} of {} songs are in it", n, of);
+            let line = match &halt {
+                Halt::Unanswered => unanswered(s),
+                Halt::Visibility(p) => visibility(s, *p),
+                Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound) => {
+                    let line = s.tr("This playlist isn't in your library any more");
+                    let message = message(s, &job, line).failed();
+                    s.tell(message.act(s.tr("Make a new one"), move |s: &mut State| {
+                        start(s, job.clone(), None)
+                    }));
+                    return;
+                }
+                Halt::Read(_) => s.tr("Couldn't check the playlist."),
+                _ => s.tr("Couldn't add the songs."),
+            };
             let message = message(s, &job, line).failed();
-            let told = if matches!(&halt, Halt::Failed(e) if menus::signed_out(e)) {
+            let told = if matches!(&halt, Halt::Failed(e) | Halt::Read(e) if menus::signed_out(e)) {
                 menus::sign_in(s, message)
             } else {
                 message.act(s.tr("Add the rest"), move |s: &mut State| {
-                    start(s, job.clone(), Some(made.clone()));
+                    start(s, job.clone(), Some(wish.clone()));
                 })
             };
             s.tell(told);

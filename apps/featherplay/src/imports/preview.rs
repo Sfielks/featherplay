@@ -4,7 +4,7 @@ use featherplay_controller::link::elsewhere::Service;
 use featherplay_controller::playlist_import::{
     Doubt, Found, Import, LeftOut, List, Offer, Song, State as Answer,
 };
-use featherplay_controller::playlist_write::Made;
+use featherplay_core::model::PlaylistId;
 use featherplay_core::model::{ArtistRef, Track};
 use rune::Tx;
 
@@ -97,15 +97,6 @@ fn job(s: &State, id: u64, names: &[&str], n: usize, seen: usize) -> Job {
         job.lists[0].found(i, &answer(track, i));
     }
     job
-}
-
-/// How far a playlist of `job` was written.
-fn made(job: &mut Job, sent: usize, has: usize, besides: &str) {
-    let wish = &mut job.lists[0];
-    let text = format!(r#"{{"id":"PLmade","sent":{sent},{besides}"has":{has},"open":0}}"#);
-    if let Ok(made) = serde_json::from_str::<Made>(&text) {
-        wish.came(made);
-    }
 }
 
 /// A task that only waits, in the place of a search.
@@ -257,15 +248,30 @@ pub(crate) fn preview(s: &mut State, what: &str, tx: &mut Tx) -> Result<(), Stri
             let mut job = job(s, 7, &["Night drives"], 500, 500);
             job.lists[0].begin("Night drives".into(), Private);
             let all = job.lists[0].counts().ready;
-            match what {
-                "written" => made(&mut job, all, all, ""),
-                "unseen" => made(&mut job, all, all - 3, r#""unseen":true,"#),
-                "dead" => made(&mut job, all, all - 3, r#""missing":[1,4,9],"#),
-                "lost" => {}
-                _ => made(&mut job, 200, 200, ""),
-            }
-            if let Some(writing) = &mut job.lists[0].writing {
-                writing.refused = what == "refused";
+            let wish = &mut job.lists[0];
+            if what != "lost" {
+                let writing = wish.writing.as_mut().unwrap();
+                writing.id = Some(PlaylistId("PLmade".into()));
+                writing.status = match what {
+                    "written" => Status::Checked,
+                    "unseen" => Status::Checking,
+                    "dead" => Status::Short,
+                    "refused" => Status::Refused,
+                    _ => Status::Adding,
+                };
+                let n = if matches!(what, "written" | "unseen" | "dead") {
+                    all
+                } else {
+                    200
+                };
+                let ready = wish.songs.iter_mut().filter(|item| item.track().is_some());
+                for (i, item) in ready.take(n).enumerate() {
+                    if what != "dead" || ![1, 4, 9].contains(&i) {
+                        item.delivery = Delivery::Sent {
+                            confirmed: what != "unseen",
+                        };
+                    }
+                }
             }
             put(s, job);
             if what == "unseen" {
