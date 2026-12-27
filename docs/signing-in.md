@@ -17,7 +17,8 @@ the same options. For the released interface, see
 - **Use Microsoft Edge**, **Use Google Chrome** or another browser. The button names the
   browser featherplay will open. If more than one is available, choose **Another browser**
   (the arrow beside it) for the rest. On Linux this can include Firefox and browsers
-  installed as Snaps or Flatpaks. A browser blocked by policy isn't offered.
+  installed as Snaps or Flatpaks. If a policy blocks a browser, featherplay names it
+  and offers only the browsers you can use.
   If there's no usable browser, choose **Paste from any browser**. On Linux and macOS its
   steps are then already open.
 

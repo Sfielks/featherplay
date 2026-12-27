@@ -301,13 +301,21 @@ impl Draw<'_> {
         let mut panel = self.panel();
         let paste = s.tr(/* tr */ "Use a copied request or cookies");
         if let Some(list) = &of.browsers {
+            let blocked = || {
+                let names = list
+                    .iter()
+                    .filter(|b| b.blocked)
+                    .map(|b| b.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                tr!("A policy blocks sign-in through {}.", names)
+            };
             let mut available = list.iter().enumerate().filter(|(_, b)| !b.blocked);
             let Some((fallback, _)) = available.next() else {
                 let why = if list.is_empty() {
                     s.tr(/* tr */ "No supported browser found")
                 } else {
-                    let names = list.iter().map(|b| b.name).collect::<Vec<_>>().join(", ");
-                    tr!("A policy blocks sign-in through {}.", names)
+                    blocked()
                 };
                 return panel.child(self.paste_row(&why));
             };
@@ -359,6 +367,15 @@ impl Draw<'_> {
                     .child(row().px(8.).child(which));
             }
             panel = panel.child(motion::answers(end, s.wheel.reduced.get()));
+            if list.iter().any(|b| b.blocked) {
+                panel = panel.child(
+                    words(&blocked(), Type::SecondLine, look.ink2)
+                        .wrap_anywhere()
+                        .ml(52.)
+                        .mr(14.)
+                        .pb(12.),
+                );
+            }
         } else {
             panel = panel.child(
                 self.row(

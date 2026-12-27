@@ -120,6 +120,14 @@ fn only_usable_browsers_offer_actions() {
         assert!(!shows("account-rescan"), "{step}");
         assert_eq!(shows("account-browser"), use_one, "{step}");
         assert_eq!(shows("account-which"), choose, "{step}");
+        if use_one {
+            assert!(
+                rt.elements().iter().any(|e| e.text.as_deref()
+                    == Some("A policy blocks sign-in through Vivaldi.")
+                    && !e.text_cut),
+                "{step}"
+            );
+        }
         assert!(shows("account-paste") && shows("account-window"), "{step}");
     }
     rt.update(|s, _| s.account.which = true);
