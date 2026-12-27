@@ -368,8 +368,9 @@ Under `apps/featherplay/src/`, start with these modules.
   `state.rs`. One import searches at a time, and none starts by itself. The writing is the
   copy's `playlist_write`, with each step on the disk before it is sent (`Account::keep`).
   After the save the writer checks that the operation and login are still current. An
-  answer that is lost stays lost after a restart, and only a person can say that there is no
-  playlist. The answer to a create says nothing about its songs: until the playlist was read
+  import keeps the library IDs seen before creation. If the reply is lost, recovery needs
+  one new owned playlist with that name, the same visibility in its edit header and the
+  exact first batch in order. Only a known playlist can have songs counted as substitutions. The answer to a create says nothing about its songs: until the playlist was read
   they count as unseen, the import stays, and `write::look` reads it at the next chance. An answer that is listened to has a voice of its own (`controller/aside.rs`)
   while the player is paused, so it reaches no history, stats or scrobbler; the bar shows it
   through `controls/bar/aside.rs`. `imports/guide.rs` has the steps for each service and every

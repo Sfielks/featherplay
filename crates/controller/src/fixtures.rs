@@ -337,6 +337,7 @@ impl Fixtures {
             gone: 0,
             gone_at: Vec::new(),
             editable: false,
+            privacy: None,
             saved: None,
         })
     }
@@ -418,6 +419,7 @@ impl Fixtures {
             gone,
             gone_at: Vec::new(),
             editable: own,
+            privacy: None,
             saved: if own {
                 None
             } else {

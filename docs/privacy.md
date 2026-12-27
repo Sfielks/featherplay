@@ -26,6 +26,8 @@ for the released interface.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
   Stream addresses are left out of searches and saved imports. A stream needs a song
   title in the file. A local audio file can supply the title from its filename.
+  Until creation is confirmed, the import keeps the playlist IDs already in your
+  library so a lost reply can't send songs to an older playlist.
   A pasted link to another service opens the [import instructions](features.md#import-a-playlist)
   without sending the link. If you follow a link in the instructions, your browser opens
   the service or a third-party tool. Previews don't go into History, Stats or scrobbles.

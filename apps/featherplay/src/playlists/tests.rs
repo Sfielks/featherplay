@@ -954,6 +954,7 @@ fn removals_name_occurrences_and_never_partially_submit_a_selection() {
         gone: 0,
         gone_at: vec![],
         editable: true,
+        privacy: None,
         saved: None,
     };
     let removed = removals(&p, &[2, 0]).unwrap();

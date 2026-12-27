@@ -139,6 +139,7 @@ pub(crate) fn liked_videos(page: LikedPage) -> Playlist {
         gone: page.gone,
         gone_at: Vec::new(),
         editable: false,
+        privacy: None,
         saved: None,
     }
 }

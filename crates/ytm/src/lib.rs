@@ -160,6 +160,9 @@ pub struct Playlist {
     /// ones it collaborates on. Only these can have their songs moved or removed.
     #[serde(default)]
     pub editable: bool,
+    /// Visibility confirmed by the edit header for this playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub privacy: Option<PlaylistPrivacy>,
     /// In the account's library, as the header's save toggle says; `None` where the page has
     /// no toggle (the account's own playlists, Liked songs, signed out).
     #[serde(default)]

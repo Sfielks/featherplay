@@ -3052,20 +3052,20 @@ msgid "No answer from the music service"
 msgstr "[No answer from the music service]"
 
 #: src/imports/page.rs:919
-msgid "The playlist may be in your library already. Look first, so it isn't made twice."
-msgstr "[The playlist may be in your library already. Look first, so it isn't made twice.]"
+msgid "Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist."
+msgstr "[Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist.]"
 
 #: src/imports/page.rs:922
 msgid "Look in the library"
 msgstr "[Look in the library]"
 
 #: src/imports/page.rs:925
-msgid "It's there"
-msgstr "[It's there]"
+msgid "Check and add"
+msgstr "[Check and add]"
 
 #: src/imports/page.rs:926
-msgid "It isn't there"
-msgstr "[It isn't there]"
+msgid "Make a new one"
+msgstr "[Make a new one]"
 
 #: src/imports/page.rs:933 src/imports/words.rs:194 src/imports/write.rs:702
 msgid "This import belongs to another account"
@@ -3738,8 +3738,8 @@ msgid "The import can't be saved on this PC, so nothing was written."
 msgstr "[The import can't be saved on this PC, so nothing was written.]"
 
 #: src/imports/write.rs:709
-msgid "No playlist with this name has these songs"
-msgstr "[No playlist with this name has these songs]"
+msgid "Couldn't confirm which playlist was created. Check your library or make a new playlist."
+msgstr "[Couldn't confirm which playlist was created. Check your library or make a new playlist.]"
 
 #: src/imports/write.rs:716
 msgid "This playlist isn't in your library any more"

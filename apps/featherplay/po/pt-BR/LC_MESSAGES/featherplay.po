@@ -3656,24 +3656,20 @@ msgid "No answer from the music service"
 msgstr "O serviço de música não respondeu"
 
 #: src/imports/page.rs:919
-msgid ""
-"The playlist may be in your library already. Look first, so it isn't made "
-"twice."
-msgstr ""
-"A playlist talvez já esteja na sua biblioteca. Confira antes, para não criar "
-"duas."
+msgid "Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist."
+msgstr "Confira “{}” na sua biblioteca antes de criar outra playlist. Só é possível adicionar músicas se o featherplay identificar a nova playlist."
 
 #: src/imports/page.rs:922
 msgid "Look in the library"
 msgstr "Ver na biblioteca"
 
 #: src/imports/page.rs:925
-msgid "It's there"
-msgstr "Está lá"
+msgid "Check and add"
+msgstr "Verificar e adicionar"
 
 #: src/imports/page.rs:926
-msgid "It isn't there"
-msgstr "Não está lá"
+msgid "Make a new one"
+msgstr "Criar outra"
 
 #: src/imports/page.rs:933 src/imports/words.rs:194 src/imports/write.rs:702
 msgid "This import belongs to another account"
@@ -4382,8 +4378,8 @@ msgid "The import can't be saved on this PC, so nothing was written."
 msgstr "Não foi possível salvar a importação neste PC, então nada foi gravado."
 
 #: src/imports/write.rs:709
-msgid "No playlist with this name has these songs"
-msgstr "Nenhuma playlist com este nome tem estas músicas"
+msgid "Couldn't confirm which playlist was created. Check your library or make a new playlist."
+msgstr "Não foi possível confirmar qual playlist foi criada. Confira sua biblioteca ou crie outra playlist."
 
 #: src/imports/write.rs:716
 msgid "This playlist isn't in your library any more"

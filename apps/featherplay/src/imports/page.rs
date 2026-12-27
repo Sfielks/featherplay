@@ -918,14 +918,14 @@ fn now(s: &State, job: &Job, at: usize) -> El {
         Stand::Lost => base
             .child(said(
                 &s.tr("No answer from the music service"),
-                &s.tr("The playlist may be in your library already. Look first, so it isn't made twice."),
+                &tr!("Check “{}” in your library before making a new playlist. Songs can only be added if featherplay can identify the new playlist.", wish.name),
             ))
             .child(acts(vec![
                 act(s, "import-look", &s.tr("Look in the library"), true, |s, _| {
                     s.navigate(Page::Library);
                 }),
-                act(s, "import-there", &s.tr("It's there"), false, |s, _| write::is_there(s)),
-                act(s, "import-not-there", &s.tr("It isn't there"), false, |s, _| {
+                act(s, "import-there", &s.tr("Check and add"), false, |s, _| write::is_there(s)),
+                act(s, "import-not-there", &s.tr("Make a new one"), false, |s, _| {
                     write::not_there(s);
                 }),
                 more_button(s),

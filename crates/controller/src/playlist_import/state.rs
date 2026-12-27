@@ -173,6 +173,9 @@ pub struct Writing {
     /// None until the service said that it's there. A create without an answer is never
     /// sent again.
     pub made: Option<Made>,
+    /// Complete library before create. Missing in older saves or on a partial read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Vec<PlaylistId>>,
     /// The service said no to the rest.
     #[serde(default)]
     pub refused: bool,
@@ -342,6 +345,7 @@ impl Wish {
             },
             places,
             made: None,
+            before: None,
             refused: false,
         });
     }
@@ -399,6 +403,7 @@ impl Wish {
                 item.added &= made.missing.binary_search(&at).is_err();
             }
         }
+        writing.before = None;
         writing.made = Some(made);
     }
 

@@ -1662,6 +1662,13 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
     let (own, rest) =
         convert::playlist_first(&fixture("playlist_collaborative"), &id).expect("own");
     assert!(own.editable && rest.is_none());
+    assert_eq!(own.privacy, Some(featherplay_ytm::PlaylistPrivacy::Public));
+    let (other, _) = convert::playlist_first(
+        &fixture("playlist_collaborative"),
+        &PlaylistId("other".into()),
+    )
+    .unwrap();
+    assert_eq!(other.privacy, None);
     let entries: Vec<Option<&str>> = own
         .entries
         .iter()

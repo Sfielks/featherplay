@@ -194,6 +194,7 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     let folder = tempfile::tempdir().unwrap();
     let loses = Book {
         loses: Some(1),
+        made: vec![("Night drives".into(), PlaylistPrivacy::Private, Vec::new())],
         ..Book::default()
     };
     let (mut rt, book) = library(loses, folder.path());
@@ -211,6 +212,22 @@ fn a_lost_answer_is_still_lost_the_next_time_and_makes_no_second_playlist() {
     press(&mut rt, "library-import-7");
     assert_eq!(stands(&rt.state), Some(Stand::Lost));
     assert!(rt.presented("import-create").is_none());
+    // Even an exact match is ineligible if the ID was there before the restart.
+    let writing = rt.state.imports.wish().unwrap().writing.as_ref().unwrap();
+    let mut seen = HashSet::new();
+    let first = writing
+        .new
+        .songs
+        .iter()
+        .take_while(|song| seen.insert(*song))
+        .cloned()
+        .collect();
+    let old = (writing.new.name.clone(), writing.new.privacy, first);
+    book.lock().unwrap().made.push(old.clone());
+    press(&mut rt, "import-there");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(stands(&rt.state), Some(Stand::Lost));
+    assert_eq!(book.lock().unwrap().made, [old]);
     // Only a person can say that it isn't there.
     press(&mut rt, "import-not-there");
     assert_eq!(stands(&rt.state), Some(Stand::Done));

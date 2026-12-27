@@ -94,9 +94,13 @@ impl Book {
     }
 
     fn songs(&self, list: &PlaylistId) -> Option<Listed> {
-        let songs = self.made.get(Self::at(list)?)?.2.iter().enumerate();
+        let (_, privacy, songs) = self.made.get(Self::at(list)?)?;
+        let songs = songs.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));
-        Some(Listed(songs.map(|(_, song)| Some(song.clone())).collect()))
+        Some(Listed(
+            songs.map(|(_, song)| Some(song.clone())).collect(),
+            Some(*privacy),
+        ))
     }
 }
 
@@ -105,7 +109,7 @@ impl Account for Service {
         self.catalog.accepts_write(&self.source)
     }
 
-    async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
+    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         #[cfg(feature = "probe")]
         if let Some(book) = &self.book {
             let book = book.lock().unwrap();
@@ -113,12 +117,14 @@ impl Account for Service {
                 .made
                 .iter()
                 .enumerate()
-                .filter(|(_, (title, ..))| !book.mute && title == name)
+                .filter(|(_, (title, ..))| name.is_none_or(|name| title == name))
                 .map(|(i, _)| PlaylistId(format!("PLcopy{}", i + 1)));
-            return Ok(Some(mine.collect()));
+            return Ok((!book.mute).then(|| mine.collect()));
         }
         let LibraryRead { rows, complete, .. } = self.source.library_playlists().await?;
-        let mine = rows.into_iter().filter(|p| p.owned && p.title == name);
+        let mine = rows
+            .into_iter()
+            .filter(|p| name.is_none_or(|name| p.owned && p.title == name));
         Ok(complete.then(|| mine.map(|p| p.id).collect()))
     }
 
@@ -159,6 +165,12 @@ impl Account for Service {
             };
         }
         let list = self.source.playlist(list).await?;
+        let complete = !list.cut()
+            && list
+                .summary
+                .count
+                .is_none_or(|n| n as usize == list.tracks.len() + list.gone);
+        let privacy = list.privacy.filter(|_| complete);
         let songs = list.tracks.into_iter().map(|track| Some(track.id));
         let mut songs: Vec<_> = songs.collect();
         for at in &list.gone_at {
@@ -166,7 +178,7 @@ impl Account for Service {
         }
         let more = list.gone.saturating_sub(list.gone_at.len());
         songs.extend(std::iter::repeat_n(None, more));
-        Ok(Listed(songs))
+        Ok(Listed(songs, privacy))
     }
 
     async fn pause(&self, time: Duration) {

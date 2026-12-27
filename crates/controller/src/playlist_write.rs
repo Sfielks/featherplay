@@ -17,8 +17,6 @@ const CREATE: usize = 1000;
 const ADD: usize = 500;
 /// The most songs of a playlist.
 pub const MOST: usize = 5000;
-/// Of the playlists with one name, so many are looked into.
-const SEVERAL: usize = 5;
 /// The waits before the reads that look for what was written.
 const SETTLES: [Duration; 3] = [
     Duration::from_secs(2),
@@ -34,10 +32,11 @@ pub const NAME: usize = 150;
 pub trait Account: Sync {
     /// Still the account it was begun for. Asked before every write.
     fn may(&self) -> bool;
-    /// The account's own playlists with this name, if all of them could be read.
-    fn named(
+    /// Before creation, all IDs. During recovery, only owned lists with this
+    /// exact name. None if the library could not be read to the end.
+    fn playlists(
         &self,
-        name: &str,
+        name: Option<&str>,
     ) -> impl Future<Output = Result<Option<Vec<PlaylistId>>, ApiError>> + Send;
     fn create(
         &self,
@@ -71,7 +70,7 @@ pub struct New {
 
 /// What a playlist lists. One that doesn't play is None: it is there, without saying which.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Listed(pub Vec<Option<TrackId>>);
+pub struct Listed(pub Vec<Option<TrackId>>, pub Option<PlaylistPrivacy>);
 
 impl Listed {
     /// The places of those `songs` that aren't in it. As many others at the place of some are
@@ -206,68 +205,92 @@ fn first_part(songs: &[TrackId]) -> usize {
 
 /// Makes it, with the first of its songs. `write_rest` adds the others.
 pub async fn create(account: &impl Account, new: &New) -> Result<Made, Unmade> {
+    let before = account.playlists(None).await.map_err(Unmade::Failed)?;
+    create_after(account, new, before.as_deref()).await
+}
+
+/// Imports persist the pre-create IDs alongside the intent before sending it.
+pub async fn create_after(
+    account: &impl Account,
+    new: &New,
+    before: Option<&[PlaylistId]>,
+) -> Result<Made, Unmade> {
     let sent = first_part(&new.songs);
-    let id = create_with(account, new, &new.songs[..sent]).await?;
+    let id = create_with(account, new, &new.songs[..sent], before).await?;
     Ok(Made::new(id, sent))
 }
 
 /// The New playlist form sends its selection in one request. It needs the
 /// same lost-reply check as a copy, but has no later parts to append.
 pub async fn create_once(account: &impl Account, new: &New) -> Result<PlaylistId, Unmade> {
-    create_with(account, new, &new.songs).await
+    let before = account.playlists(None).await.map_err(Unmade::Failed)?;
+    create_with(account, new, &new.songs, before.as_deref()).await
 }
 
 async fn create_with(
     account: &impl Account,
     new: &New,
     songs: &[TrackId],
+    before: Option<&[PlaylistId]>,
 ) -> Result<PlaylistId, Unmade> {
-    // Without this nobody could tell a new one from an older one of the same name.
-    let before = account.named(&new.name).await.map_err(Unmade::Failed)?;
     if !account.may() {
         return Err(Unmade::Failed(ApiError::SignInRequired));
     }
     match account.create(new, songs).await {
+        Ok(id) if id.0.is_empty() || before.is_some_and(|ids| ids.contains(&id)) => {
+            Err(Unmade::Unsure)
+        }
         Ok(id) => Ok(id),
         Err(e) if e.refused() => Err(Unmade::Failed(e)),
-        Err(_) => look(account, &new.name, before).await.ok_or(Unmade::Unsure),
-    }
-}
-
-/// A person says that the playlist whose answer was lost is there. None if no playlist of its
-/// name, or more than one, has its songs.
-pub async fn find(account: &impl Account, new: &New) -> Result<Option<Made>, ApiError> {
-    let unread = || ApiError::Parse("the library wasn't read to its end".into());
-    let named = account.named(&new.name).await?.ok_or_else(unread)?;
-    let sent = first_part(&new.songs);
-    let mut fits = Vec::new();
-    for id in named.into_iter().take(SEVERAL) {
-        let list = account.songs(&id).await?;
-        if list.lacks(&new.songs[..sent]).len() * 2 < sent {
-            fits.push(id);
-        }
-    }
-    let one = fits.pop().filter(|_| fits.is_empty());
-    Ok(one.map(|id| Made::new(id, sent)))
-}
-
-/// The one of this name that was not there before.
-async fn look(
-    account: &impl Account,
-    name: &str,
-    before: Option<Vec<PlaylistId>>,
-) -> Option<PlaylistId> {
-    let before = before?;
-    for wait in SETTLES {
-        account.pause(wait).await;
-        if let Ok(Some(mut now)) = account.named(name).await {
-            now.retain(|id| !before.contains(id));
-            if now.len() == 1 {
-                return now.pop();
+        Err(_) => {
+            if let Some(before) = before {
+                for wait in SETTLES {
+                    account.pause(wait).await;
+                    if let Ok(Some(id)) = identify(account, new, songs, before).await {
+                        return Ok(id);
+                    }
+                }
             }
+            Err(Unmade::Unsure)
         }
     }
-    None
+}
+
+/// A lost reply can only be recovered with a complete pre-create snapshot.
+pub async fn find(
+    account: &impl Account,
+    new: &New,
+    before: Option<&[PlaylistId]>,
+) -> Result<Option<Made>, ApiError> {
+    let Some(before) = before else {
+        return Ok(None);
+    };
+    let sent = first_part(&new.songs);
+    let found = identify(account, new, &new.songs[..sent], before).await?;
+    Ok(found.map(|id| Made::new(id, sent)))
+}
+
+/// Substitutions can explain missing songs only after the ID is known. A single
+/// new namesake must match the visibility and every song of the initial write.
+async fn identify(
+    account: &impl Account,
+    new: &New,
+    songs: &[TrackId],
+    before: &[PlaylistId],
+) -> Result<Option<PlaylistId>, ApiError> {
+    let Some(named) = account.playlists(Some(&new.name)).await? else {
+        return Ok(None);
+    };
+    let mut candidates = named.into_iter().filter(|id| !before.contains(id));
+    let Some(id) = candidates.next() else {
+        return Ok(None);
+    };
+    if id.0.is_empty() || songs.is_empty() || candidates.next().is_some() {
+        return Ok(None);
+    }
+    let Listed(rows, privacy) = account.songs(&id).await?;
+    let exact = rows.iter().map(Option::as_ref).eq(songs.iter().map(Some));
+    Ok((privacy == Some(new.privacy) && exact).then_some(id))
 }
 
 /// Reads it once it had time to settle, again while it has fewer than `wanted`.

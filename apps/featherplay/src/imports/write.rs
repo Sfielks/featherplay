@@ -450,8 +450,13 @@ struct Kept {
 impl Kept {
     /// Whose sign-in this is. Unless that account may go on with the import, and that is on
     /// the disk, nothing is written.
-    async fn claim(&self) -> Result<(), Stop> {
+    async fn claim(&self, makes: bool) -> Result<Option<Vec<PlaylistId>>, Stop> {
         let whose = self.service.whose().await.map_err(Stop::Failed)?;
+        let before = if makes {
+            self.playlists(None).await.map_err(Stop::Failed)?
+        } else {
+            None
+        };
         let (tell, told) = oneshot::channel();
         let number = self.number;
         self.post.send(move |s: &mut State| {
@@ -469,6 +474,12 @@ impl Kept {
                 _ = tell.send(Err(Stop::Another));
                 return;
             }
+            if makes {
+                let Some(writing) = job.lists[list].writing.as_mut() else {
+                    return;
+                };
+                writing.before.clone_from(&before);
+            }
             let new = job.owner.replace(whose).is_none() || follows.is_some();
             if follows.is_some() {
                 for (at, other) in job.lists.iter_mut().enumerate() {
@@ -481,12 +492,12 @@ impl Kept {
                 writes.unsent = false;
             }
             if looks && !new {
-                _ = tell.send(Ok(()));
+                _ = tell.send(Ok(None));
                 return;
             }
             let what = if new { Unkept::All } else { Unkept::List(list) };
             save_then(s, id, what, move |kept| {
-                _ = tell.send(if kept { Ok(()) } else { Err(Stop::Unkept) });
+                _ = tell.send(if kept { Ok(before) } else { Err(Stop::Unkept) });
             });
         });
         // Nobody answers once another account is there.
@@ -498,8 +509,8 @@ impl Account for Kept {
     fn may(&self) -> bool {
         self.live.upgrade().is_some() && self.service.may()
     }
-    async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
-        self.service.named(name).await
+    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
+        self.service.playlists(name).await
     }
     async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
         self.service.create(new, songs).await
@@ -608,9 +619,10 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
                 }
             });
         };
-        if let Err(stop) = account.claim().await {
-            return Ok(Err(stop));
-        }
+        let before = match account.claim(makes).await {
+            Ok(before) => before,
+            Err(stop) => return Ok(Err(stop)),
+        };
         let songs = &writing.new.songs;
         let made = match writing.made {
             Some(mut made) if matches!(does, Does::Looks { .. }) => {
@@ -618,11 +630,13 @@ fn start(s: &mut State, id: u64, list: usize, does: Does) {
                 return Ok(Ok((made, read.err().map(Halt::Failed))));
             }
             Some(made) => Ok(made),
-            None if does == Does::Finds => match write::find(&account, &writing.new).await {
-                Ok(made) => made.ok_or(Stop::Nowhere),
-                Err(e) => Err(Stop::Failed(e)),
-            },
-            None => write::create(&account, &writing.new)
+            None if does == Does::Finds => {
+                match write::find(&account, &writing.new, writing.before.as_deref()).await {
+                    Ok(made) => made.ok_or(Stop::Nowhere),
+                    Err(e) => Err(Stop::Failed(e)),
+                }
+            }
+            None => write::create_after(&account, &writing.new, before.as_deref())
                 .await
                 .map_err(Stop::Unmade),
         };
@@ -714,7 +728,7 @@ fn ended(s: &mut State, number: u64, end: End) {
             s.tell(message);
         }
         Err(Stop::Nowhere) => {
-            let line = s.tr("No playlist with this name has these songs");
+            let line = s.tr("Couldn't confirm which playlist was created. Check your library or make a new playlist.");
             let message = about(s, line).failed();
             s.tell(message);
         }

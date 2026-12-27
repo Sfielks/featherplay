@@ -126,6 +126,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the songs are checked, the new playlist
    appears in the sidebar. The completion message offers **Open** and **Undo**.
+   If creation gets no reply, check your library first. **Check and add** continues only
+   when the new playlist, its visibility and its first songs can be confirmed. Otherwise
+   **Make a new one** lets you start over with the same choices.
 
 ## Up next
 

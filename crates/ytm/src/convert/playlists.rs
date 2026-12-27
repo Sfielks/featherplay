@@ -380,6 +380,7 @@ pub(crate) fn first_page(
     };
     let header = page_header(&v, &bare, rows.as_ref().ok().map(|r| r.tracks.as_slice()));
     let channel = show_channel(&v);
+    let privacy = privacy(&v, &bare);
     let summary = summary_or(v, bare, header)?;
     let PageRows {
         mut tracks,
@@ -410,6 +411,7 @@ pub(crate) fn first_page(
         gone,
         gone_at,
         editable,
+        privacy,
         saved,
     };
     Ok((first, rest))
@@ -482,6 +484,21 @@ fn saved(first_page: &Value) -> Option<bool> {
     let item = first_page.pointer(PLAYLIST_HEADER_ITEM)?;
     super::library::header_save(item.pointer("/musicResponsiveHeaderRenderer/buttons"))
         .map(|(saved, _)| saved)
+}
+
+fn privacy(page: &Value, id: &PlaylistId) -> Option<crate::PlaylistPrivacy> {
+    let edit = page.pointer(PLAYLIST_HEADER_ITEM)?.pointer(
+        "/musicEditablePlaylistDetailHeaderRenderer/editHeader/musicPlaylistEditHeaderRenderer",
+    )?;
+    if edit.get("playlistId")?.as_str()? != id.0 {
+        return None;
+    }
+    match edit.get("privacy")?.as_str()? {
+        "PRIVATE" => Some(crate::PlaylistPrivacy::Private),
+        "PUBLIC" => Some(crate::PlaylistPrivacy::Public),
+        "UNLISTED" => Some(crate::PlaylistPrivacy::Unlisted),
+        _ => None,
+    }
 }
 
 /// A playlist's first page has the editable header: the account may edit the playlist

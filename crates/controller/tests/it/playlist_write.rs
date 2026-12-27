@@ -55,9 +55,12 @@ impl Account for Service {
     fn may(&self) -> bool {
         !self.revoke_on_save || self.kept.lock().unwrap().is_none()
     }
-    async fn named(&self, name: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
+    async fn playlists(&self, name: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         let lists = self.lists.lock().unwrap();
-        let here = lists.iter().enumerate().filter(|(_, list)| list.0 == name);
+        let here = lists
+            .iter()
+            .enumerate()
+            .filter(|(_, list)| name.is_none_or(|name| list.0 == name));
         Ok(Some(here.map(|(i, _)| PlaylistId(i.to_string())).collect()))
     }
     async fn create(&self, new: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
@@ -93,7 +96,7 @@ impl Account for Service {
         let songs = lists[list.0.parse::<usize>().unwrap()].1.iter();
         // One that doesn't play in this country is there, without its name.
         let named = songs.map(|song| Some(song.clone()).filter(|song| song.0 != "abroad"));
-        Ok(Listed(named.collect()))
+        Ok(Listed(named.collect(), Some(PlaylistPrivacy::Private)))
     }
 }
 
@@ -183,10 +186,38 @@ async fn songs_that_did_not_come_are_known_by_name() {
 async fn a_playlist_is_found_by_its_songs() {
     let new = many(40);
     let (service, _) = run(&[], &new).await;
-    let found = find(&service, &new).await.unwrap().unwrap();
+    let before = [PlaylistId("0".into())];
+    let found = find(&service, &new, Some(&before)).await.unwrap().unwrap();
     assert_eq!((found.id.0.as_str(), found.sent), ("1", 40));
+    let old = [PlaylistId("0".into()), PlaylistId("1".into())];
+    assert_eq!(find(&service, &new, Some(&old)).await, Ok(None));
+    assert_eq!(find(&service, &new, None).await, Ok(None));
+    let mut public = new.clone();
+    public.privacy = PlaylistPrivacy::Public;
+    assert_eq!(find(&service, &public, Some(&before)).await, Ok(None));
     service.lists.lock().unwrap()[1].1.clear();
-    assert_eq!(find(&service, &new).await, Ok(None));
+    assert_eq!(find(&service, &new, Some(&before)).await, Ok(None));
+    service.lists.lock().unwrap()[1].1 = vec![TrackId("other".into()); 40];
+    assert_eq!(find(&service, &new, Some(&before)).await, Ok(None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sixth_namesake_can_make_recovery_ambiguous() {
+    let new = many(2);
+    let service = Service::default();
+    for i in 0..6 {
+        let songs = if i == 0 || i == 5 {
+            new.songs.clone()
+        } else {
+            vec![]
+        };
+        service
+            .lists
+            .lock()
+            .unwrap()
+            .push((new.name.clone(), songs));
+    }
+    assert_eq!(find(&service, &new, Some(&[])).await, Ok(None));
 }
 
 #[tokio::test(start_paused = true)]

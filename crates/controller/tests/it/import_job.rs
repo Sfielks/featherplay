@@ -298,7 +298,7 @@ impl Account for Library {
     fn may(&self) -> bool {
         true
     }
-    async fn named(&self, _: &str) -> Result<Option<Vec<PlaylistId>>, ApiError> {
+    async fn playlists(&self, _: Option<&str>) -> Result<Option<Vec<PlaylistId>>, ApiError> {
         Ok(Some(Vec::new()))
     }
     async fn create(&self, _: &New, songs: &[TrackId]) -> Result<PlaylistId, ApiError> {
@@ -311,7 +311,7 @@ impl Account for Library {
     }
     async fn songs(&self, _: &PlaylistId) -> Result<Listed, ApiError> {
         let songs = self.has.lock().unwrap().clone();
-        self.answer(Listed(songs.into_iter().map(Some).collect()))
+        self.answer(Listed(songs.into_iter().map(Some).collect(), None))
     }
 }
 
