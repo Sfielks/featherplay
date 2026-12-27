@@ -156,7 +156,7 @@ enum Need {
 
 /// A refusal while the account still checks out: the endpoint, not the session.
 fn refusal() -> ApiError {
-    ApiError::Network("YouTube Music refused the request".into())
+    ApiError::Network(crate::DENIED.into())
 }
 
 /// A refusal of the history: `http::denied`, or a page that only asks to sign in.
@@ -1260,10 +1260,11 @@ impl YtMusic {
         check: &'a query::AccountSwitcherQuery<'_>,
     ) -> Pin<Box<dyn Future<Output = ApiError> + Send + 'a>> {
         Box::pin(async move {
-            let renewed = self.renew(page_url).await;
+            // Renewal can change the sign-in advice, never the outcome of this write.
+            let _ = self.renew(page_url).await;
             match self.check_account(check).await {
                 Some(false) => ApiError::AuthExpired,
-                _ => renewed.err().unwrap_or_else(refusal),
+                _ => refusal(),
             }
         })
     }

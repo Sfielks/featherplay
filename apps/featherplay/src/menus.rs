@@ -591,8 +591,8 @@ pub(crate) fn signed_out(e: &ApiError) -> bool {
 pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message {
     let advice = match e {
         ApiError::AuthExpired | ApiError::SignInRequired => "{} Sign in again, then try once more.",
-        ApiError::Network(_) => "{} Check the connection, then try again.",
-        ApiError::NotFound | ApiError::Parse(_) => "{} The music service said no.",
+        ApiError::Network(_) if !e.refused() => "{} Check the connection, then try again.",
+        _ => "{} The music service said no.",
     };
     let text = s.tr(advice).replace("{}", what);
     let message = if name.is_empty() {
@@ -602,7 +602,7 @@ pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message
     }
     .failed();
     match e {
-        ApiError::Network(_) => message.glyph(Glyph::Offline),
+        ApiError::Network(_) if !e.refused() => message.glyph(Glyph::Offline),
         _ if signed_out(e) => sign_in(s, message),
         _ => message,
     }

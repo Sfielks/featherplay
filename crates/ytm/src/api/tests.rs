@@ -842,6 +842,17 @@ async fn a_refused_write_is_sent_once() {
     let writes = served.join().unwrap();
     writes.set_nonblocking(true).unwrap();
     assert!(writes.accept().is_err(), "the write was sent again");
+    assert!(got.unwrap_err().refused());
+
+    for (answer, expired) in [(SIGNED_IN, false), (SIGNED_OUT, true), ("<html/>", false)] {
+        let (page, _) = serve_once(reply("no version"));
+        let (check, _) = serve_once(reply(answer));
+        let error = api
+            .refused_write(&page, &AccountSwitcherQuery(&check))
+            .await;
+        assert!(error.refused(), "{error}");
+        assert_eq!(error == ApiError::AuthExpired, expired);
+    }
 }
 
 #[test]

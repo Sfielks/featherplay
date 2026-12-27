@@ -619,6 +619,7 @@ const TOO_MANY: &str = "API error code 429";
 const CODE: &str = "API error code ";
 /// What `Network` says when the service answered that a write failed.
 const NOT_DONE: &str = "the API reported STATUS_FAILED";
+const DENIED: &str = "YouTube Music refused the request";
 /// How `Network` begins when a request never got an answer, as reqwest says it.
 const UNSENT: &str = "error sending request";
 /// What `Network` says when the service refuses the request itself, as with a used-up token.
@@ -654,7 +655,7 @@ impl ApiError {
     pub fn refused(&self) -> bool {
         match self {
             Self::AuthExpired | Self::SignInRequired | Self::NotFound => true,
-            Self::Network(why) if why == NOT_DONE => true,
+            Self::Network(why) if why == NOT_DONE || why == DENIED => true,
             Self::Network(why) => {
                 let code = why
                     .strip_prefix(CODE)
