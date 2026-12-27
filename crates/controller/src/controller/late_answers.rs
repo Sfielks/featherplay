@@ -482,11 +482,14 @@ async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
     r.sign_in("SAPISID=A").await;
     r.seed_library();
     let path = r.c.paths.cache.join("library/own/hidden.json");
-    let held = std::fs::File::options()
-        .read(true)
-        .share_mode(0)
-        .open(&path)
-        .unwrap();
+    let hold = |path: &std::path::Path| {
+        std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    };
+    let held = hold(&path);
     r.fake.refuse(&[(Call::Delete, YT)]);
     r.sign_out().await;
     assert!(path.exists());
@@ -497,6 +500,13 @@ async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
     assert_eq!(r.next_login(), None);
     // While the list can't go, the new session stays off the disk.
     r.sign_in("SAPISID=B").await;
+    assert!(
+        r.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::SignInNotSaved))
+    );
     assert!(!r.c.session_file.persistent());
     assert_eq!(r.fake.has(YT), None);
     drop(held);
@@ -508,6 +518,23 @@ async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
     r.sign_in("SAPISID=B").await;
     assert_eq!(r.next_login().as_deref(), Some("SAPISID=B"));
     assert!(!path.exists());
+
+    // An unconfirmed save left an empty marker. Neither it nor the list
+    // can be changed at sign-out, but both are free at the next sign-in.
+    r.seed_library();
+    r.fake.refuse(&[(Call::Get, YT)]);
+    r.sign_in("SAPISID=B").await;
+    r.fake.refuse(&[]);
+    let held = (hold(&path), hold(&r.c.paths.config.join("signed-out")));
+    r.sign_out().await;
+    assert_eq!(r.removal(), Some((None, false)));
+    drop(held);
+    r.sign_in("SAPISID=C").await;
+    assert!(r.c.session_file.persistent());
+    assert!(!path.exists());
+    r.seed_library();
+    r.sign_in("SAPISID=C").await;
+    assert!(path.exists());
 }
 
 #[tokio::test]

@@ -23,6 +23,8 @@ pub(super) struct Login {
     id: u64,
     /// Reconnects that read the login before a renewal must try again.
     renewals: u64,
+    /// Sign-out couldn't remove a list. Its marker may have failed too.
+    clear_library: bool,
 }
 
 fn marker(paths: &Paths) -> std::path::PathBuf {
@@ -107,11 +109,13 @@ impl Controller {
             let pending = cache.clone();
             let saved = crate::task::blocking(move || {
                 with_store(|| {
-                    let current = login.lock_or_recover();
+                    let mut current = login.lock_or_recover();
                     if current.id != id {
                         return Err("signed out".into());
                     }
-                    prepare_login(&catalog, &pending, &marker).map_err(|e| e.kind().to_string())?;
+                    prepare_login(&catalog, &pending, &marker, current.clear_library)
+                        .map_err(|e| e.kind().to_string())?;
+                    current.clear_library = false;
                     drop(current);
                     let key = SecretKey::YtCookies;
                     let result = outside.set(key, &header);
@@ -236,6 +240,7 @@ impl Controller {
         self.session_file.set_owner(None);
         self.clear_ratings();
         if let Err(e) = LibraryCache::new(&self.paths).clear() {
+            self.account.login.lock_or_recover().clear_library = true;
             log!("removing the library cache failed: {}", e.kind());
         }
         self.forget_saved_streams();
@@ -353,9 +358,10 @@ fn prepare_login(
     catalog: &Catalog,
     cache: &LibraryCache,
     marker: &std::path::Path,
+    clear_library: bool,
 ) -> io::Result<()> {
     catalog.replace_session(Some(cache.clone()));
-    if clear_requested(marker)? {
+    if clear_library || clear_requested(marker)? {
         cache.clear()?;
     }
     featherplay_store::write_atomic(marker, b"")?;
@@ -782,7 +788,7 @@ mod tests {
             queued.save(identity, list, &["a"]).unwrap();
         }
         let next = LibraryCache::new(&paths);
-        prepare_login(&first, &next, &marker(&paths)).unwrap();
+        prepare_login(&first, &next, &marker(&paths), false).unwrap();
         assert!(first.library_cache(&first.source()).is_none());
         assert!(first.publish_login(live("b"), &next, false));
         assert!(
@@ -811,15 +817,15 @@ mod tests {
         let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
         let old = LibraryCache::new(&paths);
         let new = LibraryCache::new(&paths);
-        prepare_login(&catalog, &old, &marker(&paths)).unwrap();
-        prepare_login(&catalog, &new, &marker(&paths)).unwrap();
+        prepare_login(&catalog, &old, &marker(&paths), false).unwrap();
+        prepare_login(&catalog, &new, &marker(&paths), false).unwrap();
         assert!(!catalog.publish_login(live("a"), &old, true));
         assert!(catalog.publish_login(live("b"), &new, true));
         assert!(catalog.library_cache(&live("a")).is_none());
         let queued = catalog.library_cache(&catalog.source()).unwrap();
         catalog.sign_out();
         let later = LibraryCache::new(&paths);
-        prepare_login(&catalog, &later, &marker(&paths)).unwrap();
+        prepare_login(&catalog, &later, &marker(&paths), false).unwrap();
         assert!(catalog.publish_login(live("b"), &later, true));
         let current = catalog.library_cache(&catalog.source()).unwrap();
         current.save("", LibraryList::Home, &["fresh"]).unwrap();
@@ -840,7 +846,7 @@ mod tests {
         std::fs::write(paths.cache.join("library"), b"held").unwrap();
         let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
         let pending = LibraryCache::new(&paths);
-        assert!(prepare_login(&catalog, &pending, &marker(&paths)).is_err());
+        assert!(prepare_login(&catalog, &pending, &marker(&paths), false).is_err());
         assert!(catalog.publish_login(live("b"), &pending, false));
         assert!(catalog.library_cache(&catalog.source()).is_none());
     }
