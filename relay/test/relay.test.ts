@@ -6,6 +6,7 @@ import {
   DAY_MS,
   FLOOD,
   GUEST_GRACE_MS,
+  HOST_GRACE_MS,
   IDLE_MS,
   MAX_LENGTH_MS,
   MAX_MEMBERS,
@@ -832,6 +833,41 @@ describe("ending", () => {
     back.send({ type: "state", track: song, position_ms: 7, playing: true });
     expect((await guest.next("state")).position_ms).toBe(7);
     expect(guest.has("host_away")).toBe(false);
+  });
+
+  it("starts the host's grace when a restart lost the sockets but left the idle alarm", async () => {
+    const { code } = await room();
+    const guest = await connect(code);
+    const { member_token } = await guest.next("welcome");
+    // Copy the previous relay's stored room into a cold object without the sockets.
+    const cold = code === "ABCD-2345" ? "EFGH-2345" : "ABCD-2345";
+    const saved = await runInDurableObject(stub(code), async (_, state) => {
+      const { hostName, away, ...meta } = (await state.storage.get<any>("meta"))!;
+      return { meta, alarm: await state.storage.getAlarm() };
+    });
+    await runInDurableObject(stub(cold), async (_, state) => {
+      await state.storage.put("meta", { ...saved.meta, code: cold });
+      await state.storage.setAlarm(saved.alarm!);
+    });
+    await evictDurableObject(stub(cold));
+    const back = await connect(cold, `&token=${member_token}`);
+    const welcome = await back.next("welcome");
+    expect(welcome.member_token).toBe(member_token);
+    expect(welcome.host_grace_ms).toBeGreaterThan(0);
+    expect(welcome.host_grace_ms).toBeLessThanOrEqual(HOST_GRACE_MS);
+    const deadline = Date.now() + 30_000;
+    await runInDurableObject(stub(cold), async (_, state) => {
+      const alarm = await state.storage.getAlarm();
+      expect(alarm).toBeGreaterThan(Date.now());
+      expect(alarm).toBeLessThanOrEqual(Date.now() + HOST_GRACE_MS);
+      await state.storage.setAlarm(deadline);
+    });
+    await evictDurableObject(stub(cold));
+    const late = await connect(cold);
+    expect((await late.next("welcome")).host_grace_ms).toBeLessThanOrEqual(30_000);
+    expect(await runInDurableObject(stub(cold), (_, state) => state.storage.getAlarm())).toBe(deadline);
+    await runDurableObjectAlarm(stub(cold));
+    expect((await back.next("ended")).reason).toBe("host_gone");
   });
 
   it("ends when the host doesn't come back", async () => {

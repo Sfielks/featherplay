@@ -251,7 +251,15 @@ export class Room extends DurableObject<Env> {
   /** A relay update or a restart drops connections without telling the room: a guest found
    *  gone when the room wakes gets the whole grace from now, and a guest here is known. */
   private async findUnheard(meta: Meta) {
-    const here = this.liveSockets().flatMap((s) => s.member.token ?? []);
+    const live = this.liveSockets();
+    // A missing host may have left the hours-long idle alarm behind. Keep any shorter
+    // wait already under way, including across another restart.
+    if (!live.some((s) => s.member.host)) {
+      const alarm = await this.ctx.storage.getAlarm();
+      const deadline = Date.now() + HOST_GRACE_MS;
+      if (alarm !== null && alarm > deadline) await this.ctx.storage.setAlarm(deadline);
+    }
+    const here = live.flatMap((s) => s.member.token ?? []);
     const known = meta.tokens ?? [];
     const unheard = known.filter((t) => !here.includes(t) && meta.away?.[t] === undefined);
     const missing = here.filter((t) => !known.includes(t));
