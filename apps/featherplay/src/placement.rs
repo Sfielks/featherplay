@@ -59,13 +59,21 @@ pub(crate) fn configure(mut app: App<State>, settings: &Settings) -> App<State> 
         ..saved
     };
     let (min, _) = app.window_options.size_limits(app.spec.min_size);
-    let Some(open) = opening(
-        saved,
-        &monitors(),
-        (f64::from(min.0), f64::from(min.1)),
-        native_frame,
-    ) else {
+    let screens = monitors();
+    let fit = |height| opening(saved, &screens, (f64::from(min.0), height), native_frame);
+    let Some(open) = fit(f64::from(min.1)) else {
         return app;
+    };
+    // normal_frame stores the height before the client extends over the caption.
+    // Allow that shorter size during creation. The first appearance poll sets the
+    // normal client minimum once the title bar is installed.
+    #[cfg(windows)]
+    let open = if !settings.system_title_bar && saved.height < f64::from(min.1) {
+        let height = (f64::from(min.1) - native_frame(open.scale as f32).1).max(1.);
+        app.window_options.min_size = Some((min.0, height as f32));
+        fit(height).unwrap_or(open)
+    } else {
+        open
     };
     app.spec.size = open.logical;
     if let Some(position) = open.position {

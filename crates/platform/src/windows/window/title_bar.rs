@@ -11,9 +11,10 @@
 //! of the frame.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_NCRENDERING_ENABLED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, FillRect, GetDC, GetMonitorInfoW, GetStockObject, HBRUSH,
@@ -30,14 +31,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnableMenuItem, GWL_STYLE, GetClientRect, GetForegroundWindow, GetSystemMenu,
     GetWindowLongPtrW, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, IsZoomed,
-    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, NCCALCSIZE_PARAMS, PostMessageW, RegisterWindowMessageW,
-    SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SET_WINDOW_POS_FLAGS,
-    SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageW, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WA_INACTIVE, WM_ACTIVATE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-    WM_NCMOUSEMOVE, WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE,
-    WM_SYSCOMMAND, WS_CAPTION,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MINMAXINFO, NCCALCSIZE_PARAMS, PostMessageW,
+    RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
+    SET_WINDOW_POS_FLAGS, SIZE_MAXIMIZED, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_DPICHANGED,
+    WM_GETDPISCALEDSIZE, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND,
+    WM_WINDOWPOSCHANGING, WS_CAPTION,
 };
 use windows::core::BOOL;
 
@@ -74,6 +76,8 @@ struct Own {
     bar_height: f32,
     /// Conservative upper bound of the bar's height in physical pixels for the current DPI.
     bar_height_px: Cell<i32>,
+    /// Windows' proposed bounds during a synchronous change of scale.
+    dpi_rect: Rc<Cell<Option<RECT>>>,
     bar: Box<dyn Fn() -> TitleBar>,
     changed: Box<dyn Fn(CaptionState)>,
     state: Cell<CaptionState>,
@@ -134,6 +138,7 @@ pub fn own_title_bar(
         on: Cell::new(on),
         bar_height,
         bar_height_px: Cell::new(height_for_dpi(bar_height, dpi)),
+        dpi_rect: Rc::default(),
         bar: Box::new(bar),
         changed: Box::new(changed),
         state: Cell::new(state),
@@ -300,6 +305,16 @@ fn paint_frame(hwnd: HWND, high: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT
     }
 }
 
+/// Scale the client area, then add just the sides and bottom that WM_NCCALCSIZE keeps.
+fn scaled_size(client: RECT, from: u32, to: u32) -> SIZE {
+    let scale = |px: i32| (f64::from(px) * f64::from(to) / f64::from(from)).round() as i32;
+    let (left, _, right, bottom) = super::frame_insets(to as f32 / 96.);
+    SIZE {
+        cx: scale(client.right).saturating_add(left + right),
+        cy: scale(client.bottom).saturating_add(bottom),
+    }
+}
+
 unsafe extern "system" fn title_proc(
     hwnd: HWND,
     msg: u32,
@@ -356,6 +371,66 @@ unsafe extern "system" fn title_proc(
         return default();
     }
     match msg {
+        WM_GETMINMAXINFO if lparam.0 != 0 => {
+            let info = lparam.0 as *mut MINMAXINFO;
+            // SAFETY: the message supplies a writable MINMAXINFO. Keep only a copy across
+            // dispatch, when Rune sets the track sizes for a standard caption.
+            let (before, dpi) = unsafe { ((*info).ptMinTrackSize.y, GetDpiForWindow(hwnd)) };
+            let result = default();
+            // SAFETY: the same message buffer, after the next procedure has finished.
+            let min = unsafe { &mut (*info).ptMinTrackSize.y };
+            if *min != before {
+                let top = super::frame_insets(dpi as f32 / 96.).1;
+                *min = min.saturating_sub(top).max(1);
+            }
+            result
+        }
+        WM_GETDPISCALEDSIZE if lparam.0 != 0 => {
+            let mut client = RECT::default();
+            // SAFETY: handle-only queries. Windows supplies a writable SIZE for this message.
+            unsafe {
+                let from = GetDpiForWindow(hwnd);
+                if from == 0
+                    || IsZoomed(hwnd).as_bool()
+                    || GetClientRect(hwnd, &mut client).is_err()
+                {
+                    return default();
+                }
+                *(lparam.0 as *mut SIZE) = scaled_size(client, from, wparam.0 as u32);
+            }
+            LRESULT(1)
+        }
+        // Rune needs the change of scale, but its resize adds a caption. Use the same
+        // rectangle Windows gives its drag handler for both moves. Let Rune fit a
+        // maximised window to the new work area itself.
+        WM_DPICHANGED if lparam.0 != 0 => {
+            // SAFETY: a handle-only query.
+            if unsafe { IsZoomed(hwnd) }.as_bool() {
+                return default();
+            }
+            // The window can be destroyed during dispatch. Keep the cell alive independently.
+            let bounds = own.dpi_rect.clone();
+            // SAFETY: Windows supplies a suggested RECT for the duration of this message.
+            let previous = bounds.replace(Some(unsafe { *(lparam.0 as *const RECT) }));
+            let result = default();
+            bounds.set(previous);
+            result
+        }
+        WM_WINDOWPOSCHANGING if lparam.0 != 0 => {
+            let Some(r) = own.dpi_rect.get() else {
+                return default();
+            };
+            // SAFETY: Windows supplies a writable WINDOWPOS until this message returns.
+            let pos = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
+            if !pos.flags.contains(SWP_NOMOVE) {
+                (pos.x, pos.y) = (r.left, r.top);
+            }
+            if !pos.flags.contains(SWP_NOSIZE) {
+                pos.cx = r.right.saturating_sub(r.left);
+                pos.cy = r.bottom.saturating_sub(r.top);
+            }
+            default()
+        }
         WM_NCPAINT => paint_frame(hwnd, own.bar_height_px.get(), wparam, lparam),
         WM_NCCALCSIZE if wparam.0 != 0 => {
             let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
@@ -561,7 +636,6 @@ fn keep_off_autohide(hwnd: HWND, client: &mut RECT) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW,
         SendMessageW, SetWindowLongPtrW, WINDOW_EX_STYLE, WNDCLASSW, WS_MAXIMIZE,
@@ -619,6 +693,29 @@ mod tests {
             GetClientRect(h, &mut client).expect("client rect");
         }
         (outer, client)
+    }
+
+    #[test]
+    fn crossing_screens_keeps_the_client_size_in_points() {
+        let client = RECT {
+            right: 1920,
+            bottom: 1245,
+            ..Default::default()
+        };
+        let (l, _, r, b) = super::super::frame_insets(2.);
+        let up = scaled_size(client, 144, 192);
+        assert_eq!((up.cx, up.cy), (2560 + l + r, 1660 + b));
+        let back = scaled_size(
+            RECT {
+                right: up.cx - l - r,
+                bottom: up.cy - b,
+                ..Default::default()
+            },
+            192,
+            144,
+        );
+        let (l, _, r, b) = super::super::frame_insets(1.5);
+        assert_eq!((back.cx, back.cy), (1920 + l + r, 1245 + b));
     }
 
     #[test]

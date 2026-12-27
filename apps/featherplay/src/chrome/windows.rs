@@ -383,6 +383,113 @@ mod tests {
     use super::*;
     use window::{TitleHit, title_hit};
 
+    // Send both scales to the pinned Rune host without needing a second display.
+    // Only the messages change scale. The real monitor and its frame metrics stay put.
+    #[cfg(not(feature = "probe"))]
+    #[test]
+    fn a_scale_change_does_not_add_a_caption_to_the_window_or_its_minimum() {
+        use ::windows::Win32::{
+            Foundation::{HWND, LPARAM, RECT, SIZE, WPARAM},
+            UI::WindowsAndMessaging::{
+                MINMAXINFO, SendMessageW, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+                WM_GETDPISCALEDSIZE, WM_GETMINMAXINFO,
+            },
+        };
+        use rune::raw_window_handle::HasWindowHandle;
+        use rune_host::platform::win32;
+        use rune_window::{
+            application::ApplicationHandler,
+            dpi::LogicalSize,
+            event::WindowEvent,
+            event_loop::{ActiveEventLoop, EventLoop},
+            platform::windows::EventLoopBuilderExtWindows,
+            window::{WindowAttributes, WindowId},
+        };
+
+        struct Check;
+        impl ApplicationHandler for Check {
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+
+            fn resumed(&mut self, events: &ActiveEventLoop) {
+                let w = events
+                    .create_window(
+                        WindowAttributes::default()
+                            .with_visible(false)
+                            .with_active(false)
+                            .with_inner_size(LogicalSize::new(1280., 800.))
+                            .with_min_inner_size(LogicalSize::new(480., 600.)),
+                    )
+                    .unwrap();
+                win32::follow_suggested_rect(&w);
+                let hwnd = HWND(win32::hwnd(&w).unwrap());
+                let h = window::Handle::from_raw(w.window_handle().unwrap().as_raw()).unwrap();
+                window::own_title_bar(h, true, HEIGHT, TitleBar::default, |_| {}).unwrap();
+                let scale = w.scale_factor();
+                let dpi = (scale * 96.).round() as u32;
+                let target = if dpi == 192 { 144 } else { 192 };
+                let start = w.outer_size();
+                let client = w.inner_size();
+                let (_, _, _, bottom) = window::frame_insets(target as f32 / 96.);
+                let height = (f64::from(client.height) * f64::from(target) / f64::from(dpi)).round()
+                    as i32
+                    + bottom;
+                let mut size = SIZE::default();
+                let mut info = MINMAXINFO::default();
+                // SAFETY: all messages are synchronous on our own thread. The buffers
+                // stay live until the hidden window has finished handling each one.
+                unsafe {
+                    SendMessageW(
+                        hwnd,
+                        WM_GETMINMAXINFO,
+                        None,
+                        Some(LPARAM(&raw mut info as isize)),
+                    );
+                    SendMessageW(
+                        hwnd,
+                        WM_GETDPISCALEDSIZE,
+                        Some(WPARAM(target as usize)),
+                        Some(LPARAM(&raw mut size as isize)),
+                    );
+                    let change = |dpi: u32, width, height| {
+                        let rect = RECT {
+                            left: 0,
+                            top: 0,
+                            right: width,
+                            bottom: height,
+                        };
+                        SendMessageW(
+                            hwnd,
+                            WM_DPICHANGED,
+                            Some(WPARAM((dpi | dpi << 16) as usize)),
+                            Some(LPARAM(&raw const rect as isize)),
+                        );
+                        w.outer_size()
+                    };
+                    for _ in 0..3 {
+                        let moved = change(target, size.cx, height);
+                        assert_eq!(moved.height, height as u32);
+                        assert_eq!(size.cy, height);
+                        assert_eq!(moved.width, size.cx as u32);
+                        SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None);
+                        assert_eq!(change(dpi, start.width as i32, start.height as i32), start);
+                        SendMessageW(hwnd, WM_EXITSIZEMOVE, None, None);
+                    }
+                }
+                assert_eq!(
+                    info.ptMinTrackSize.y,
+                    (600. * scale).round() as i32 + window::frame_insets(scale as f32).3
+                );
+                events.exit();
+            }
+        }
+        EventLoop::builder()
+            .with_any_thread(true)
+            .build()
+            .unwrap()
+            .run_app(&mut Check)
+            .unwrap();
+    }
+
     #[cfg(not(feature = "probe"))]
     #[test]
     fn repeated_integrated_replacements_preserve_outer_height() {
