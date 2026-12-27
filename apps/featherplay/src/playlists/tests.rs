@@ -29,6 +29,28 @@ fn tap(rt: &mut rune::Runtime<State>, (x, y): (f32, f32)) {
 }
 
 #[cfg(feature = "probe")]
+#[test]
+fn the_cached_picker_skips_an_overlapping_page() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let rows = ["PL0", "PL1", "VLPL1", "PL2"]
+        .map(|id| featherplay_ytm::HomeItem::Playlist(summary(id, true)));
+    crate::home::library(
+        &mut s.home,
+        &rows,
+        featherplay_store::LibraryList::Playlists,
+    );
+    let song = browse::playlist(&s).unwrap().tracks[0].clone();
+    drop(s.hold_reply(|s| add(s, s.source(), vec![song])));
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    crate::probe::press(&mut rt, Key::Home);
+    for _ in 0..4 {
+        crate::probe::press(&mut rt, Key::Down);
+    }
+    assert_eq!(rt.presented_focus_key(), Some("destination:PL2"));
+}
+
+#[cfg(feature = "probe")]
 fn replaced(
     rt: &mut rune::Runtime<State>,
     key: &str,

@@ -661,9 +661,10 @@ impl Home {
     ) -> Option<featherplay_ytm::api::LibraryRead<Vec<PlaylistSummary>>> {
         let sc = &self.shortcuts;
         let slot = Kind::Playlist as usize;
+        let mut seen = HashSet::new();
         let rows: Vec<_> = sc.stored.library[slot]
             .iter()
-            .filter(|e| sc.playlist_owners.get(&e.id) == Some(&true))
+            .filter(|e| sc.playlist_owners.get(&e.id) == Some(&true) && seen.insert(&e.id))
             .filter_map(|e| match e.item() {
                 HomeItem::Playlist(p) => Some(PlaylistSummary { owned: true, ..p }),
                 _ => None,
