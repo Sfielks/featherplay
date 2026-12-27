@@ -587,6 +587,32 @@ fn a_late_answer_changes_nothing_newer() {
 }
 
 #[test]
+fn a_song_that_starts_while_its_play_command_has_focus() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
+    let mut song = rt.state.current().unwrap().clone();
+    song.id.0.push_str("-next");
+    rt.update(|s, _| s.open_track_menu(song.clone(), s.source()));
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("song-play", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("song-play"));
+    rt.update(|s, _| {
+        let mut player = s.player.clone().unwrap();
+        player.current = Some(song);
+        s.event(UiEvent::Player(player));
+    });
+    rt.frame(0.);
+    assert!(rt.presented("song-play").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("actions-panel"));
+    press(&mut rt, Key::Enter);
+    assert!(song_open(&rt.state));
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+}
+
+#[test]
 fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     let _scope = HeadlessScopeGuard::enter();
     let state = crate::probe::start("now-playing", true).unwrap();

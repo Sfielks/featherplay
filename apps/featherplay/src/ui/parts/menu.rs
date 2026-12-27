@@ -333,9 +333,31 @@ impl Held {
     }
 }
 
+/// If the focused control disappears, return to the menu. Otherwise Rune
+/// gives Enter to the first remaining command. Include nested controls,
+/// such as the volume slider in More.
+fn return_to_menu(item: &mut El, menu: &str) {
+    for child in &mut item.children {
+        return_to_menu(child, menu);
+    }
+    if item.cold.focus.enabled && item.cold.focus.return_to.is_none() {
+        *item = std::mem::replace(item, el()).focus_return(menu);
+    }
+}
+
 /// It opens with its chosen entry in view, in the middle if it has to scroll for that, and
 /// that one has the focus. So what Enter takes is what can be seen, by whichever way it opens.
 pub(crate) fn at_chosen(mut list: El) -> El {
+    if list.cold.focus.group
+        && let Some(name) = list.key_ref().map(str::to_owned)
+    {
+        for item in &mut list.children {
+            return_to_menu(item, &name);
+        }
+        // Prefer the menu itself over a selected descendant on return,
+        // without adding a Tab stop.
+        list = list.focusable(true).tab_index(-1).focus_selected(true);
+    }
     let mut place = 0;
     let row = chosen(&mut list, &mut place).and_then(|row| row.key_ref().map(str::to_owned));
     let Some((name, row)) = list.key_ref().map(str::to_owned).zip(row) else {
@@ -360,7 +382,8 @@ pub(crate) fn at_chosen(mut list: El) -> El {
         .size(0., 0.)
         .on_mount(move |s: &mut State, tx| {
             tx.live_only();
-            if s.held.keyed.get() {
+            // Moving the menu to a new anchor can mount it again on a resize.
+            if s.held.keyed.get() || tx.focused() == Some(&*name) {
                 return;
             }
             if !s.held.scrolled.get() {

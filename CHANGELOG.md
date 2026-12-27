@@ -150,7 +150,8 @@ Notable changes to featherplay, newest first. The format follows
   12-hour or 24-hour clock.
 - Middle-click and move the pointer to scroll a list or move sideways along a shelf.
   Click again or press `Esc` to stop. Long menus open at the current choice.
-  Press `Enter` to accept it.
+  Press `Enter` to accept it. If the highlighted command disappears, pressing
+  `Enter` no longer runs another command in its place.
 - On Windows and Linux, `Alt` shortcuts such as `Alt+Z` no longer type letters in
   text fields ([#52](https://github.com/candygoogy/featherplay/issues/52)).
   Settings flags global hotkeys already in use. The others keep working.

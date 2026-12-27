@@ -179,6 +179,20 @@ fn account_names_and_commands_share_one_column() {
         assert!(!line.text_cut, "{label}");
     }
     assert_eq!(rt.presented_focus_key(), Some("account-menu-maren-holt"));
+    crate::probe::press(&mut rt, rune::Key::Down);
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("account-menu-harbour-kitchen")
+    );
+    rt.update(|s, _| s.account.shown = Some("account".into()));
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.presented("account-menu-harbour-kitchen").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("account-menu"));
+    crate::probe::press(&mut rt, rune::Key::Enter);
+    assert!(rt.state.account.menu);
+    crate::probe::press(&mut rt, rune::Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("account-menu-maren-holt"));
     crate::probe::press(&mut rt, rune::Key::Escape);
     rt.settle_all();
     assert!(rt.presented("account-menu").is_none());

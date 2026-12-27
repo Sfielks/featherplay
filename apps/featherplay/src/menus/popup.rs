@@ -142,7 +142,7 @@ pub(super) fn panel(
             });
     for item in items {
         list = list.child(match item {
-            Some(button) => button.h(row_height),
+            Some(button) => button.h(row_height).focus_return("actions-panel"),
             None => divider(s),
         });
     }

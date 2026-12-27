@@ -535,6 +535,23 @@ fn size_shortcuts_step_only_visible_lyrics_and_leave_window_zoom_alone() {
 }
 
 #[test]
+fn full_screen_leaving_the_menu_returns_focus_to_the_menu() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-now-playing", true).unwrap();
+    let mut rt = crate::probe::reduced(s, (799., 760.));
+    rt.click("lyrics-menu");
+    rt.update(|_, tx| tx.focus("lyrics-immersive", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-immersive"));
+    rt.set_viewport((800., 760.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-settings"));
+    crate::probe::press(&mut rt, Key::Enter);
+    assert!(rt.presented("lyrics-settings").is_some());
+}
+
+#[test]
 fn disabling_lyrics_closes_the_view_and_blocks_buttons_and_shortcuts() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-now-playing", true).unwrap();

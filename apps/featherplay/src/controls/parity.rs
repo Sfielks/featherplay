@@ -1394,6 +1394,44 @@ fn the_line_and_its_times_share_a_row() {
 }
 
 #[test]
+fn losing_the_focused_row_of_more_cannot_rate_or_skip_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(799.);
+    rt.update(|_, tx| tx.focus("more", true));
+    rt.frame(0.);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("more-queue"));
+    press(&mut rt, Key::Down);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some("more-like"));
+    assert!(rt.find_by_role("menuitem", "Remove like").is_ok());
+
+    let mut actions = rt.state.transport.capture_actions();
+    rt.set_viewport((800., 680.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
+    let focus = rt.presented_focus_key().map(str::to_owned);
+    press(&mut rt, Key::Enter);
+    let sent = sent(&mut actions);
+    assert!(sent.is_empty(), "focus {focus:?} sent {sent:?}");
+    assert_eq!(focus.as_deref(), Some("bar-popup"));
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("more-dislike"));
+    // A row still there keeps the focus, even if other rows come before it.
+    rt.set_viewport((799., 680.), 1.);
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("more-dislike"));
+    rt.update(|_, tx| tx.focus("more-volume", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("more-volume"));
+    rt.set_viewport((800., 680.), 1.);
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("bar-popup"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some("more"));
+}
+
+#[test]
 fn like_only_moves_to_more_in_the_narrow_bar() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(1039.);
