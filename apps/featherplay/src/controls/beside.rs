@@ -72,7 +72,9 @@ impl Line {
             let lead = wide(&word.text, Type::Time).min(room);
             return Self { told, lead, spots };
         }
-        let by = wide(&told.by, Type::SecondLine);
+        let by = s.current().map_or(0., |track| {
+            super::artist_width(track, &told.by, Type::SecondLine.style())
+        });
         if narrow {
             let lead = by.min(room);
             return Self { told, lead, spots };

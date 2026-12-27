@@ -313,6 +313,34 @@ pub(crate) fn artists(track: &Track) -> String {
     by
 }
 
+/// Each name and comma is laid out separately. Kerning across a comma can
+/// make the joined credit narrower than those individual links.
+pub(crate) fn artist_width(track: &Track, joined: &str, style: rune::TextStyle) -> f32 {
+    let width = |s: &str| rune::text::measure(s, &[], style, None).0;
+    let whole = width(joined).ceil();
+    if track.artists.len() < 2 {
+        return whole;
+    }
+    let comma = width(", ");
+    let names = track
+        .artists
+        .iter()
+        .map(|a| a.name.trim())
+        .filter(|s| !s.is_empty());
+    let parts = names
+        .enumerate()
+        .map(|(i, name)| {
+            width(&featherplay_core::text::plain(name)) + if i == 0 { 0. } else { comma }
+        })
+        .sum::<f32>();
+    // Keep the existing spacing when the last name already fits.
+    if parts > whole + 0.5 {
+        parts.ceil()
+    } else {
+        whole
+    }
+}
+
 /// Only the names we draw get targets. Keep the comma with the next name,
 /// and room for an ellipsis if there are still more names after this one.
 pub(crate) fn artist_line(

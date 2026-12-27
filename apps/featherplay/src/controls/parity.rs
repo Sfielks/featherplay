@@ -235,6 +235,17 @@ fn short_credits_show_every_letter() {
             of.then(|| e.text.clone())
         });
         assert_eq!(cut, None, "{names:?}");
+        let all = rt.elements();
+        for area in ["home-details", "bar-names"] {
+            for &name in names {
+                assert!(
+                    all.iter().any(|e| {
+                        e.path.contains(area) && e.text.as_deref() == Some(name) && !e.text_cut
+                    }),
+                    "missing {name} in {area}"
+                );
+            }
+        }
     }
 }
 

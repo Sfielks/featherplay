@@ -497,14 +497,18 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             .center_y();
         let mut left = room;
         if !by.is_empty() {
+            let width = song.map_or_else(
+                || measured(&by, font),
+                |track| crate::controls::artist_width(track, &by, crate::ui::font(font, 600.)),
+            );
             artist = artist.child(if let Some(track) = song {
-                byline(s, track, measured(&by, font).min(left), font)
+                byline(s, track, width.min(left), font)
             } else {
                 line(&by, font, 600., t.text)
                     .max_w(left)
                     .help_when_truncated(&by)
             });
-            left -= measured(&by, font);
+            left -= width;
         }
         if let Some(album) = album {
             let label = plain(&album.title);
@@ -666,7 +670,11 @@ fn details(s: &State, track: &Track, room: f32, ink: Color, can_split: bool) -> 
             .key("home-portrait")
             .a11y_hidden();
         left -= 26.;
-        let artist_width = measured(&shelves::artists(&track.artists), 13.);
+        let artist_width = crate::controls::artist_width(
+            track,
+            &shelves::artists(&track.artists),
+            crate::ui::font(13., 600.),
+        );
         if let (Some(album), Some(title)) = (album, &title) {
             let space = left - artist_width - between - year_room;
             // Keep the row count stable when the release confirms a single.
