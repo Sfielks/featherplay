@@ -1,6 +1,5 @@
 //! The Library: a shelf that keeps its place, and the album saved last beside
-//! it. The grid is as wide as it is while the song is open, so its covers do
-//! not move when that or Up next comes.
+//! it. When a different number of cards fits, the first whole card stays put.
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -65,6 +64,15 @@ pub(crate) struct Room {
     pub right: f32,
 }
 
+/// A whole card, its distance below the top of the viewport, and the scroll
+/// offset Rune reports after placing it there.
+#[derive(Clone, Copy)]
+struct Bookmark {
+    at: At,
+    y: f32,
+    top: Option<f32>,
+}
+
 #[derive(Default)]
 pub(crate) struct Shelf {
     pub(crate) room: Cell<Room>,
@@ -72,6 +80,9 @@ pub(crate) struct Shelf {
     longest: Cell<Option<usize>>,
     /// How far the page is scrolled.
     top: Rc<Cell<f32>>,
+    /// The last grid of this visit and the card kept through its reflows.
+    measured: Cell<Option<(u64, u64, Measure)>>,
+    kept: Rc<Cell<Option<Bookmark>>>,
     /// Where it goes with the next frame, so that what is in sight stays.
     to: Cell<Option<f32>>,
     /// What stands over the tools of a playlist.
@@ -452,18 +463,60 @@ pub(super) fn show(s: &State, at: At, tx: &mut Tx) {
 }
 
 /// The first card that is whole under the tools, once the page is scrolled.
-fn first_seen(s: &State, m: &Measure) -> Option<(usize, usize)> {
+fn first_seen(s: &State, m: &Measure) -> Option<Bookmark> {
     let top = s.browse.shelf.top.get();
     if top <= m.tools {
         return None;
     }
     let blocks = blocks(s, m);
     blocks.iter().find_map(|block| {
-        (0..block.shown)
-            .step_by(m.cols)
-            .map(|slot| (block.group, slot))
-            .find(|&at| place(s, m, &blocks, at) >= top + TOOLS - 1.)
+        (0..block.shown).step_by(m.cols).find_map(|slot| {
+            let at = (block.group, slot);
+            let y = place(s, m, &blocks, at) - top;
+            (y >= TOOLS - 1.).then_some(Bookmark { at, y, top: None })
+        })
     })
+}
+
+/// Keep the same card through successive changes of column count or size.
+/// It may be partway along a row now. Choose a new one only after a scroll.
+fn reflow(s: &State, m: &Measure, now: &[Block]) -> Option<El> {
+    let b = &s.browse;
+    let shelf = &b.shelf;
+    let (generation, revision, old) =
+        shelf
+            .measured
+            .replace(Some((b.generation, b.order.revision, *m)))?;
+    if generation != b.generation || revision != b.order.revision {
+        shelf.kept.set(None);
+        return None;
+    }
+    if (old.cols, old.down, old.tools) == (m.cols, m.down, m.tools) {
+        return None;
+    }
+    let mut mark = shelf
+        .kept
+        .get()
+        .filter(|mark| mark.top == Some(shelf.top.get()))
+        .or_else(|| first_seen(s, &old))?;
+    // All may have fewer cards of this kind at the new size.
+    let (group, slot) = mark.at;
+    let block = now.iter().find(|block| block.group == group)?;
+    let (_, item) = item_at(b, group, slot.min(block.shown - 1))?;
+    let key = format!("{group}-{}", card_key(item));
+    mark.top = None;
+    // The new virtual rows are known here, before the first frame draws.
+    let name = format!("library-place-{}-{}-{}", m.cols, m.down, m.tools);
+    Some(
+        el().key(name)
+            .absolute(0., 0.)
+            .size(0., 0.)
+            .on_mount(move |s: &mut State, tx| {
+                s.wheel.stop();
+                s.browse.shelf.kept.set(Some(mark));
+                tx.scroll_key_to(key.clone(), mark.y);
+            }),
+    )
 }
 
 /// A song or a card, and where it begins.
@@ -637,8 +690,7 @@ fn show_all(s: &mut State, tab: Tab, tx: &mut Tx) {
     reorder(s);
 }
 
-fn pick_size(s: &mut State, size: Option<CardSize>, tx: &mut Tx) {
-    let first = first_seen(s, &Measure::of(s));
+fn pick_size(s: &mut State, size: Option<CardSize>) {
     let set = |s: &mut State, change| s.send(PlayerAction::Account(AccountAction::Set(change)));
     if let Some(size) = size
         && s.settings.card_size != size
@@ -654,12 +706,6 @@ fn pick_size(s: &mut State, size: Option<CardSize>, tx: &mut Tx) {
     }
     // Cards of another size come in as another kind does, but from no side.
     s.browse.shelf.coming.turn(0.);
-    if let Some(at) = first {
-        // All can show fewer of a kind at another size.
-        let m = Measure::of(s);
-        let y = place(s, &m, &blocks(s, &m), at) - TOOLS - UNDER_TOOLS;
-        tx.scroll_to_instant(crate::scene::list(s), 0., y);
-    }
 }
 
 fn close_find(s: &mut State, tx: &mut Tx) {
@@ -697,6 +743,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     }
     let m = Measure::of(s);
     let top = s.browse.shelf.top.clone();
+    let kept = s.browse.shelf.kept.clone();
     let name = s.tr("Library");
     let title = row().w_full().h(TITLE).items_start().child(
         say(&name, Type::PageTitle, look.ink)
@@ -708,7 +755,15 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .mx(-gutter)
         .px(gutter)
         .pb(14.)
-        .chain_scroll_offset(move |pos| top.set(pos.offset[1]))
+        .chain_scroll_offset(move |pos| {
+            top.set(pos.offset[1]);
+            if let Some(mut mark) = kept.get()
+                && mark.top.is_none()
+            {
+                mark.top = Some(pos.offset[1]);
+                kept.set(Some(mark));
+            }
+        })
         .child(title)
         .children(crate::imports::line(s));
     let mut page = letters::follow(s, page);
@@ -1098,7 +1153,7 @@ fn options(s: &State, m: &Measure, open: Open) -> El {
                 } else {
                     size == Some(s.settings.card_size)
                 };
-                let act = move |s: &mut State, tx: &mut Tx| pick_size(s, size, tx);
+                let act = move |s: &mut State, _: &mut Tx| pick_size(s, size);
                 add(&format!("library-view-{label}"), label, on, Box::new(act));
             }
         }
@@ -1563,6 +1618,7 @@ fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
         .focus_group_memory(true)
         .on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| step(s, event, tx))
         .child(base)
+        .children(reflow(s, &m, &blocks))
 }
 
 /// Up and Down go by rows. The group itself knows only the next card and the

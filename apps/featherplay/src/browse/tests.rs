@@ -2223,6 +2223,58 @@ fn play_on_an_artists_page_goes_on_after_the_top_songs() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_first_whole_library_card_stays_put_across_column_changes() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (width, top, card) in [
+        (1199., 2900., "card-list-84"),
+        (808., 7866.4, "card-album-68"),
+    ] {
+        let mut s = crate::probe::start("still-library", true).unwrap();
+        if width == 808. {
+            open_albums(&mut s, 192);
+        } else {
+            page_sample(&mut s, "playlists");
+            let Rows::Cards(items) = &mut s.browse.content.groups[0].rows else {
+                panic!()
+            };
+            items.resize(192, items[0].clone());
+            for (i, item) in items.iter_mut().enumerate() {
+                let HomeItem::Playlist(p) = item else {
+                    panic!()
+                };
+                p.id = PlaylistId(format!("list-{i}"));
+            }
+            s.browse.order.rebuild(&s.browse.content);
+        }
+        let mut rt = still(s, (width, 760.));
+        rt.update(|s, tx| tx.scroll_to_instant(crate::scene::list(s), 0., top));
+        rt.frame(0.);
+        let y = rt.presented(card).unwrap().0[1];
+        assert!(y > 100., "{card} at {y}");
+        for resize in [Some(width + 1.), Some(width), None, None] {
+            if let Some(next) = resize {
+                rt.set_viewport((next, 760.), 1.);
+            } else {
+                rt.update(|s, _| s.toggle_queue());
+            }
+            for _ in 0..2 {
+                rt.frame(1. / 60.);
+                let now = rt.presented(card).unwrap().0[1];
+                assert!((now - y).abs() < 0.1, "{card} at {resize:?}: {y} to {now}");
+            }
+        }
+        let list = crate::scene::list(&rt.state);
+        assert!((rt.scroll_offset_f64(&list).unwrap().1 - f64::from(top)).abs() < 0.1);
+        rt.update(|_, tx| tx.scroll_to_instant(list.clone(), 0., top - 8.));
+        rt.frame(0.);
+        rt.update(|s, _| s.toggle_queue());
+        rt.frame(0.);
+        assert!((rt.presented(card).unwrap().0[1] - y - 8.).abs() < 0.1);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn small_artist_and_library_shelves_reach_the_page_edge() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (page, width, open) in [
