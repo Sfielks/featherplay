@@ -651,7 +651,7 @@ pub(crate) fn undo(s: &mut State, tx: &Tx) -> bool {
 }
 
 /// What a press on the card is for.
-fn aim(s: &State) -> Option<Id> {
+pub(crate) fn aim(s: &State) -> Option<Id> {
     s.messages.stage.shows()
 }
 

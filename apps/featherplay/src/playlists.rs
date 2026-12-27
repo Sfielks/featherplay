@@ -373,23 +373,6 @@ pub(crate) fn editing(s: &State, id: &str) -> bool {
             if bare_playlist_id(&target.id.0) == id)
 }
 
-fn edit_request<
-    T: Send + 'static,
-    F: Future<Output = Result<T, featherplay_ytm::ApiError>> + Send + 'static,
->(
-    s: &mut State,
-    source: Arc<Source>,
-    key: String,
-    work: impl FnOnce(Arc<Source>) -> F + Send + 'static,
-    done: impl FnOnce(&mut State, Result<T, featherplay_ytm::ApiError>) + Send + 'static,
-) {
-    s.playlists.edits.insert(key.clone(), Edit::Pending);
-    menus::request(s, source, work, move |s, result| {
-        done(s, result);
-        s.playlists.edits.insert(key, Edit::Told(s.messages.last()));
-    });
-}
-
 /// A new one with these songs. It grows out of the button they were let go on.
 pub(crate) fn create_with(s: &mut State, source: Arc<Source>, songs: Vec<Track>, button: &str) {
     if writable(s, &source) {

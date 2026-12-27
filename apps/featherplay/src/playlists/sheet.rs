@@ -353,7 +353,11 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
         s.tr("New playlist")
     };
     let (art, detail) = match mode {
-        Some(Mode::Rename(target)) => super::dialog::edit_head(s, target),
+        Some(Mode::Rename(target)) => {
+            let (art, count) = super::dialog::edit_head(s, target);
+            let current = (sheet.initial != target.title).then(|| target.title.clone());
+            (art, current.or(count))
+        }
         Some(Mode::Copy(copy)) => {
             let (art, line) = copy.head();
             (art, Some(line))

@@ -43,6 +43,7 @@ Notable changes to featherplay, newest first. The format follows
 - When you confirm **Rename** or **Delete**, featherplay checks the playlist
   with YouTube Music. If the name changed, featherplay asks again with the new
   name. If the check fails or the playlist is no longer yours, nothing changes.
+  After a failed rename or deletion, **Try again** asks for confirmation.
   If adding songs fails, **Try again** checks that the playlist is yours too.
 - Playlists include the audio of videos that aren't music. The last line tells you
   how many items were unavailable.

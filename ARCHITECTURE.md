@@ -423,6 +423,10 @@ Under `apps/featherplay/src/`, start with these modules.
   A failed check or a change of login cancels the write. Rename and Delete ask
   again if the title differs, except when the service still returns the exact
   name replaced by a recent local rename to the title in the question.
+  The Delete question owns its check. Closing it invalidates the reply and
+  frees the playlist immediately. Each edit retires the previous notice for
+  that ID. A retry reopens the question with the current name and any proposed
+  rename. Only the latest rename can offer Undo.
   Later playlist pages join the queue by play request and playlist ID, even if the
   title has changed since the first page. `Saves::mend_source` uses the same rule as
   playlist pages for play requests, later pages and player snapshots. A local rename

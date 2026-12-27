@@ -102,10 +102,13 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   featherplay checks the name and owner with YouTube Music. If the name changed,
   featherplay asks again with the new name. If the playlist is gone, belongs to
   someone else or can't be checked, featherplay tells you and leaves it alone.
-  You can undo a rename from the message over the player bar. If the playlist is
-  playing, its name changes in **Up next** and on Home too. Its radio keeps its
-  name. While **Delete** says **Checking…**, choose **Keep it** or press
-  `Esc` to cancel. Once the playlist is deleted, it's gone for good.
+  After a failed rename, **Try again** shows the current name and the one you
+  typed. You can edit it before you confirm. For a failed deletion, **Try again**
+  reopens the question. While **Delete** says **Checking…**, choose **Keep it** or
+  press `Esc` to cancel. Deleting a playlist is permanent.
+  You can undo the latest rename from the message over the player bar. If the
+  playlist is playing, its name changes in **Up next** and on Home too. Its radio
+  keeps its name.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before

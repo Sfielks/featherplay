@@ -213,6 +213,8 @@ fn rename_asks_again_for_a_new_name_and_stops_for_a_missing_playlist() {
         crate::probe::wait(&mut s, |s| Ok(!editing(s, &row.id.0))).unwrap();
         if !answer.is_empty() {
             assert_eq!(s.playlists.draft.text.trim(), "Phone");
+        } else {
+            assert!(s.said().unwrap().contains("Couldn't rename it to “Laptop”"));
         }
     }
     assert!(!dialog_open(&s));
@@ -730,6 +732,76 @@ fn a_partial_playlist_picker_offers_consent() {
     crate::probe::press(&mut rt, Key::Enter);
     assert_eq!(rt.state.page, Page::Account);
     assert!(!dialog_open(&rt.state));
+}
+
+#[cfg(feature = "probe")]
+fn failed_rename() -> (rune::Runtime<State>, PlaylistSummary) {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let row = browse::playlist(&s).unwrap().summary.clone();
+    let service = s.transport.catalog.fixtures().unwrap();
+    service.answer_playlist_head(Err(featherplay_ytm::ApiError::Network("offline".into())));
+    sidebar_edit(&mut s, &row.id.0, false);
+    s.playlists.draft = TextEdit::new("Withdrawn proposal");
+    dialog::submit(&mut s);
+    crate::probe::wait(&mut s, |s| Ok(!editing(s, &row.id.0))).unwrap();
+    (browse::tests::still(s, (1100., 760.)), row)
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn an_old_retry_cannot_overwrite_a_later_rename() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, row) = failed_rename();
+    let id = row.id.0.clone();
+    let service = rt.state.transport.catalog.fixtures().unwrap();
+    let failed = rt.state.messages.last();
+    service.answer_playlist_head(Ok(row));
+    rt.click("playlist-tools");
+    rt.click("playlist-rename");
+    rt.update(|s, _| s.playlists.draft = TextEdit::new("Chosen instead"));
+    rt.click("playlist-submit");
+    probe_wait(&mut rt, |s| !editing(s, &id));
+    assert_eq!(owned(&rt.state, &id), Some("Chosen instead"));
+    let success = rt.state.messages.last();
+    rt.update(|s, _| s.withdraw(success));
+    rt.frame(0.7);
+    rt.settle_all();
+    let offered = rt.state.tells(failed);
+    if offered {
+        rt.click("notice-act");
+        probe_wait(&mut rt, |s| !editing(s, &id));
+    }
+    assert!(!offered, "the old retry came back");
+    assert_eq!(owned(&rt.state, &id), Some("Chosen instead"));
+    assert_eq!(service.reads("playlist_head"), 2);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn retrying_a_rename_shows_both_names_before_sending() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, mut row) = failed_rename();
+    let service = rt.state.transport.catalog.fixtures().unwrap();
+    let said = rt.state.said().unwrap();
+    row.title = "Phone".into();
+    rt.update(|s, _| s.home.playlist_answers(std::iter::once(&row), false));
+    service.answer_playlist_head(Ok(row.clone()));
+    rt.click("notice-act");
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(service.reads("playlist_head"), 1);
+    assert!(said.contains("Couldn't rename it to “Withdrawn proposal”"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Phone"))
+    );
+    assert_eq!(rt.state.playlists.draft.text, "Withdrawn proposal");
+    rt.click("playlist-submit");
+    probe_wait(&mut rt, |s| {
+        owned(s, &row.id.0) == Some("Withdrawn proposal")
+    });
+    assert_eq!(service.reads("playlist_head"), 2);
 }
 
 #[cfg(feature = "probe")]
