@@ -4794,6 +4794,10 @@ msgstr "Letra do Lyrictified"
 msgid "Lyrics from Unison"
 msgstr "Letra do Unison"
 
+#: src/lyrics/lookup.rs:863
+msgid "Couldn't translate the lyrics."
+msgstr "Não foi possível traduzir a letra."
+
 #: src/lyrics/menu.rs:64
 msgid "Translate to {}"
 msgstr "Traduzir para {}"

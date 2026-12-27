@@ -4161,6 +4161,10 @@ msgstr ""
 msgid "Lyrics from Unison"
 msgstr ""
 
+#: src/lyrics/lookup.rs:863
+msgid "Couldn't translate the lyrics."
+msgstr ""
+
 #: src/lyrics/menu.rs:64
 msgid "Translate to {}"
 msgstr ""

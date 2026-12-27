@@ -23,6 +23,7 @@ use featherplay_ytm::{SongLyrics, TimedLine};
 
 use super::{Job, Request, online};
 use crate::State;
+use crate::messages::{Message, Topic};
 
 pub(super) static LIBRARY: LazyLock<Option<LrcLib>> = LazyLock::new(|| LrcLib::new().ok());
 pub(super) const DEMO_RECORD: u64 = 1;
@@ -797,9 +798,13 @@ pub(super) fn decorate(s: &mut State) {
     l.extra.trim(&song, &lines);
     l.extra.lay(&song, sheet, &lines, target, romanize);
     l.extra.laid = laid;
+    if target.is_none() || !matches!(l.extra.jobs.get(&target), Some((_, None))) {
+        s.withdraw_of(Topic::Translation);
+    }
     let Some((target, romanize)) = wanted.filter(|_| asks) else {
         return;
     };
+    let l = &mut s.lyrics;
     for kind in [target.map(Some), romanize.then_some(None)] {
         let Some(kind) = kind.filter(|kind| !l.extra.jobs.contains_key(kind)) else {
             continue;
@@ -830,13 +835,18 @@ fn answered(
     asked: &[String],
     answer: Option<enrich::Batch>,
 ) {
+    let (target, _) = chosen_kinds(s);
     let l = &mut s.lyrics;
     let extra = &mut l.extra;
     // It may have been cancelled, and asked for again, since it was sent here.
     let (Some(key), Some((at, job))) = (&l.request, extra.jobs.get_mut(&kind)) else {
         return;
     };
-    if *at != id {
+    if *at != id || job.is_none() {
+        return;
+    }
+    if kind.is_some() && kind != target {
+        extra.jobs.remove(&kind);
         return;
     }
     *job = None;
@@ -846,8 +856,26 @@ fn answered(
     } else if id <= extra.turned {
         extra.jobs.remove(&kind);
         extra.laid = None;
+    } else if kind.is_some() {
+        // The last language was useful only while the new one was on its way.
+        extra.said = None;
+        extra.laid = None;
+        let failed = Message::new(s.tr("Couldn't translate the lyrics."))
+            .failed()
+            .topic(Topic::Translation)
+            .act(s.tr("Try again"), move |s| retry_translation(s, kind, id));
+        s.tell(failed);
     }
     decorate(s);
+}
+
+fn retry_translation(s: &mut State, kind: Language, id: u64) {
+    let extra = &mut s.lyrics.extra;
+    if matches!(extra.jobs.get(&kind), Some((at, None)) if *at == id) {
+        extra.jobs.remove(&kind);
+        extra.laid = None;
+        decorate(s);
+    }
 }
 
 /// Answers for every line of this song, as if they had been asked for.
@@ -1240,12 +1268,35 @@ mod tests {
         // Another language: the rows stay until it has some, and are there at
         // once on the way back.
         s.lyrics.extra.jobs.clear();
-        asks(&mut s, en);
+        let earlier = asks(&mut s, en);
         s.settings.lyrics_translation_target = "pt-BR".into();
         decorate(&mut s);
         assert_eq!(rows(&s)[1], "in English");
         assert_eq!(runs(&s), [false, true, false]);
-        answer(&mut s, pt, line("em português"));
+        let id = asks(&mut s, pt);
+        answered(&mut s, id, pt, &asked, None);
+        assert_eq!(rows(&s), ["asa no uta", ""]);
+        assert_eq!(s.lyrics.lines()[0].text, first[0]);
+        let failed = s.said().unwrap();
+        assert!(failed.contains("translate"));
+        answered(&mut s, earlier, en, &asked, Some(batch()));
+        for _ in 0..100 {
+            decorate(&mut s);
+        }
+        assert_eq!(rows(&s), ["asa no uta", ""]);
+        assert_eq!(s.said(), Some(failed));
+        assert!(matches!(s.lyrics.extra.jobs.get(&pt), Some((at, None)) if *at == id));
+        retry_translation(&mut s, pt, id);
+        assert!(s.said().is_none());
+        assert!(!s.lyrics.extra.jobs.contains_key(&pt));
+        let retry = asks(&mut s, pt);
+        answered(&mut s, id, pt, &asked, None);
+        assert_eq!(runs(&s), [false, false, true]);
+        let translated = enrich::Batch {
+            lines: vec![Some("em português".into()); 3],
+            detected_language: None,
+        };
+        answered(&mut s, retry, pt, &asked, Some(translated));
         assert_eq!(rows(&s)[1], "em português");
         s.settings.lyrics_translation_target = "en".into();
         decorate(&mut s);

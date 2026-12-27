@@ -63,6 +63,7 @@ pub(crate) enum Mark {
 pub(crate) enum Topic {
     Speaker,
     Room,
+    Translation,
     #[cfg_attr(feature = "probe", allow(dead_code))]
     Session,
 }

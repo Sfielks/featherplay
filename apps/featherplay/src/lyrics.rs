@@ -488,7 +488,7 @@ pub(crate) fn exit_immersive(s: &mut State) -> bool {
 pub(crate) fn reset(s: &mut State) {
     // The local timing file is per PC. Keep any queued writes and the window
     // handle, but no session's results or pending callbacks.
-    s.lyrics.clear();
+    clear(s);
     s.lyrics.cache.clear();
     s.lyrics.extra.forget();
     s.lyrics.local.clear();
@@ -497,6 +497,11 @@ pub(crate) fn reset(s: &mut State) {
     s.lyrics.menu = false;
     s.lyrics.mount.forget();
     s.lyrics.strip.hide();
+}
+
+fn clear(s: &mut State) {
+    s.withdraw_of(crate::messages::Topic::Translation);
+    s.lyrics.clear();
 }
 
 /// Whether the sung words glow and the lines around them blur. The setting alone
@@ -596,7 +601,7 @@ pub(crate) fn sync(s: &mut State) {
             return;
         }
         if s.lyrics.request.is_some() {
-            s.lyrics.clear();
+            clear(s);
         }
         tick(s);
         return;
@@ -617,7 +622,7 @@ pub(crate) fn sync(s: &mut State) {
         if old.is_some() && !switching {
             s.lyrics.renew();
         } else {
-            s.lyrics.clear();
+            clear(s);
         }
         if !key.words
             && let Some(sheet) = &mut s.lyrics.sheet
@@ -639,7 +644,7 @@ pub(crate) fn sync(s: &mut State) {
                     }
                     if let Ok(songs) = songs {
                         s.lyrics.saved = Some(Saved::new(songs));
-                        s.lyrics.clear();
+                        clear(s);
                         sync(s);
                     } else {
                         install(s, Arc::new(Sheet::failed()), true);
