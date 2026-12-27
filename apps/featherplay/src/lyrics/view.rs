@@ -168,7 +168,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     };
     let version = (
         l.generation,
-        l.extra.revision,
+        (l.extra.revision, l.follow.settled()),
         active,
         sung,
         size.to_bits(),
@@ -229,7 +229,12 @@ fn lyric_rows(
     let ink = s.look.light;
     let lines = l.lines();
     let sheet = l.sheet.as_ref().expect("rows require a loaded song");
-    let mut list = col().w_full().gap(4.);
+    let count = if lines.is_empty() {
+        sheet.plain.len()
+    } else {
+        lines.len()
+    };
+    let mut list = l.follow.begin(s, reduced, count, col().w_full().gap(4.));
     if lines.is_empty() {
         let size = (size * 0.85).round();
         for (i, value) in sheet.plain.iter().enumerate() {
@@ -238,7 +243,10 @@ fn lyric_rows(
                 .color(ink.ink)
                 .wrap()
                 .min_h(size);
-            list = list.child(decorated(s, size, additions(s, i), line).px(INSET));
+            let item = decorated(s, size, additions(s, i), line, i)
+                .px(INSET)
+                .key(format!("lyric-{i}"));
+            list = list.child(l.follow.placed(item, i));
         }
         return list;
     }
@@ -251,7 +259,9 @@ fn lyric_rows(
             lyric(s, i, &line.text, size, active, reduced, effects)
         };
         if !reduced {
-            item = l.follow.row(item, i, active);
+            item = l
+                .follow
+                .row(col().w_full().child(l.follow.placed(item, i)), i, active);
         }
         list = list.child(item);
     }
@@ -480,7 +490,14 @@ fn lyric(
         Act::Nothing => None,
     };
     let label = super::page::line_name(value, shown);
-    let mut group = decorated(s, size, shown, line).a11y_hidden();
+    let line = if current {
+        col()
+            .key(format!("lyric-{index}-words"))
+            .child(line.w_full())
+    } else {
+        line
+    };
+    let mut group = decorated(s, size, shown, line, index).a11y_hidden();
     if !reduced {
         group = l.follow.lift(group, index, active, effects);
     }
@@ -510,18 +527,19 @@ fn additions(s: &State, index: usize) -> [Option<&str>; 2] {
     })
 }
 
-fn decorated(s: &State, size: f32, shown: [Option<&str>; 2], line: El) -> El {
+fn decorated(s: &State, size: f32, shown: [Option<&str>; 2], line: El, index: usize) -> El {
     let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
     let ink = s.look.light;
     let colours = [ink.ink2.mix(ink.ink, 0.25), ink.ink2];
-    for ((value, style), colour) in shown
+    for (k, ((value, style), colour)) in shown
         .into_iter()
         .zip(super::page::additions(size))
         .zip(colours)
+        .enumerate()
     {
         if let Some(value) = value {
             let line = text(value).font(style.lh(style.size * 1.4)).color(colour);
-            group = group.child(line.w_full().wrap());
+            group = group.child(s.lyrics.follow.addition(line.w_full().wrap(), index, k));
         }
     }
     group

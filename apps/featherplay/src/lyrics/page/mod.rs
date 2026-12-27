@@ -33,6 +33,10 @@ pub(crate) use place::Place;
 pub(crate) use song::Words;
 pub(crate) use song::additions;
 
+pub(super) fn addition_pace(reduced: bool) -> f32 {
+    if reduced { speed::MARK } else { speed::MOVE }
+}
+
 /// One name per line, in the order the listener sees it.
 pub(super) fn line_name(original: &str, shown: [Option<&str>; 2]) -> String {
     let mut name = original.to_owned();

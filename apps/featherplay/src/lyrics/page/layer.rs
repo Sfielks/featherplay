@@ -555,11 +555,7 @@ impl Layer {
             }
         }
         if settles {
-            let pace = if stage.reduced {
-                speed::MARK
-            } else {
-                speed::MOVE
-            };
+            let pace = super::addition_pace(stage.reduced);
             self.settles.jump(1.);
             self.settles.go(0., pace, clock / 1000.);
         }

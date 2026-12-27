@@ -239,6 +239,9 @@ Under `apps/featherplay/src/`, start with these modules.
   result in its memo key so a change of contrast or renderer updates the current line.
   The page, Mini, the side tab and the desktop strip use `page::line_name` to name
   each timed line with its visible reading and translation, in that order.
+  When those rows arrive, the side tab keeps the sung words or the line being read
+  in place. As on the page, the other lines move from their old positions while
+  new text fades in. Reduced motion keeps only the fade.
   `lyrics/lookup.rs` asks for the words. For LRCLIB's line-timed LRC and YouTube Music's
   timed lines, `crates/lyrics/src/parallel.rs` checks for Japanese or Korean readings
   in Latin letters. Four different pairs must

@@ -1,16 +1,19 @@
-//! Follow the measured centre of the sung row. The viewport carries the
-//! leading motion. Only the difference for trailing rows is a live transform,
-//! so wheel input can take over at the current position without a view pass.
-use std::cell::{OnceCell, RefCell};
+//! Follow the measured centre of the sung words. The viewport carries the
+//! leading motion. Live offsets let neighbours follow and make room for a
+//! reading or a translation without rebuilding the list on every frame.
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 
 use rune::{Curve, Cx, Easing, El, Live, ScrollSource, Tx, WakeKey, el};
 
+use super::{Of, lookup::Rows};
 use crate::State;
+use crate::ui::motion::{Followers, Trail};
 
 pub(super) const LIST: &str = "lyrics-lines";
 pub(super) const BODY: &str = "lyrics-rows";
 const FOLLOW: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-move"));
+const ADDED: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-plus"));
 const HOLD: f64 = 5.;
 const TIME: f64 = 0.4;
 const STAGGER: f64 = 0.03;
@@ -22,6 +25,112 @@ const LYRIC: Easing = Easing::cubic(0.42, 0., 0.18, 1.);
 // lines so only their text scale eases between changes.
 struct Emphasis {
     scale: Live<f32>,
+}
+
+/// The same lines have gained or lost rows. Like the page, lay them out once at
+/// their full height, then draw them from their last places relative to the voice.
+#[derive(Default)]
+struct Reveal {
+    seen: Option<(Of, u64, [Rows; 2])>,
+    settled: u64,
+    left: Trail,
+    followers: Followers<f32>,
+    tops: Vec<f32>,
+    ink: HashMap<(usize, usize), f32>,
+    reading: Option<(usize, f32)>,
+}
+
+fn top(i: usize, scroll: f32) -> f32 {
+    rune::memo::layout(&format!("lyric-{i}")).map_or(0., |r| r[1] - scroll)
+}
+
+impl Reveal {
+    fn prepare(&mut self, s: &State, reduced: bool, count: usize) {
+        self.followers.clear();
+        let l = &s.lyrics;
+        if self
+            .seen
+            .as_ref()
+            .is_some_and(|(of, rev, _)| (*of, *rev) == (l.of, l.extra.revision))
+        {
+            return;
+        }
+        let now = [l.extra.romanized.clone(), l.extra.translated.clone()];
+        let last = self.seen.replace((l.of, l.extra.revision, now.clone()));
+        let Some((_, _, old)) = last.filter(|(of, ..)| *of == l.of) else {
+            self.finish();
+            return;
+        };
+        if old == now {
+            return;
+        }
+        let manual = l.lines().is_empty() || l.follow.paused();
+        let scroll = if manual {
+            rune::memo::window_layout("lyric-0").map_or(0., |r| top(0, 0.) - r[1])
+        } else {
+            l.follow.destination.get()
+        };
+        l.follow.destination.set(scroll);
+        // While reading ahead, keep the line at the voice's usual place.
+        self.reading = if manual && scroll > 0. {
+            rune::memo::layout(LIST).map(|[_, y, _, h]| {
+                let i = (0..count)
+                    .rev()
+                    .find(|&i| top(i, scroll) <= y + h / 3.)
+                    .unwrap_or(0);
+                (i, top(i, scroll))
+            })
+        } else {
+            None
+        };
+        let left = self.left.value();
+        let mut ink = HashMap::new();
+        for (k, rows) in now.iter().enumerate() {
+            for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.is_some()) {
+                if old[k].get(i) != Some(row) {
+                    ink.insert((i, k), 1.);
+                } else if let Some(from) = self.ink.get(&(i, k)) {
+                    ink.insert((i, k), left * from);
+                }
+            }
+        }
+        self.ink = ink;
+        self.tops = if reduced {
+            Vec::new()
+        } else {
+            (0..count)
+                .map(|i| {
+                    let y = top(i, scroll);
+                    y + (self.tops.get(i).copied().unwrap_or(y) - y) * left
+                })
+                .collect()
+        };
+        self.left.jump(1.);
+        self.left.go(0., super::page::addition_pace(reduced), 0.);
+    }
+
+    fn step(&mut self, tx: &mut Tx) -> bool {
+        if !self.left.moving() {
+            return false;
+        }
+        self.left.step(tx.clock());
+        self.followers.at(&self.left.value());
+        if self.left.moving() {
+            tx.wake_at_key(ADDED, tx.clock());
+            return false;
+        }
+        self.finish();
+        self.settled = self.settled.wrapping_add(1);
+        true
+    }
+
+    fn finish(&mut self) {
+        self.left.jump(0.);
+        self.tops.clear();
+        self.ink.clear();
+        self.reading = None;
+        self.followers.clear();
+    }
 }
 
 // The outer bands include every row at least four lines away. Both sides
@@ -67,6 +176,8 @@ impl Glide {
 
 #[derive(Default)]
 pub(super) struct Follow {
+    reveal: RefCell<Reveal>,
+    destination: Cell<f32>,
     offsets: OnceCell<[Live<[f32; 2]>; BANDS]>,
     emphasis: RefCell<HashMap<usize, Emphasis>>,
     target: Option<Target>,
@@ -88,6 +199,8 @@ impl Follow {
     }
 
     pub(super) fn reset(&mut self) {
+        *self.reveal.get_mut() = Reveal::default();
+        self.destination.set(0.);
         self.stop();
         self.resume();
         self.target = None;
@@ -122,9 +235,60 @@ impl Follow {
             .retain(|&i, _| !reduced && i.abs_diff(centre) <= RIPPLE);
     }
 
+    /// Drop the temporary live bindings once, on the frame that ends the arrival.
+    pub(super) fn settled(&self) -> u64 {
+        self.reveal.borrow().settled
+    }
+
+    pub(super) fn begin(&self, s: &State, reduced: bool, count: usize, list: El) -> El {
+        let mut reveal = self.reveal.borrow_mut();
+        reveal.prepare(s, reduced, count);
+        if !reveal.left.moving() {
+            return list;
+        }
+        let reading = reveal.reading.map(|(i, was)| top(i, was).max(0.));
+        if let Some(y) = reading {
+            self.destination.set(y);
+        }
+        let key = format!("lyrics-added-{}-{reading:?}", s.lyrics.extra.revision);
+        list.child(el().key(key).absolute(0., 0.).size(0., 0.).on_mount(
+            move |_: &mut State, tx| {
+                if let Some(y) = reading {
+                    tx.scroll_to_instant(LIST, 0., y);
+                }
+                tx.wake_at_key(ADDED, tx.clock());
+                tx.live_only();
+            },
+        ))
+    }
+
+    pub(super) fn addition(&self, line: El, i: usize, k: usize) -> El {
+        let reveal = self.reveal.borrow();
+        let Some(&from) = reveal.ink.get(&(i, k)) else {
+            return line;
+        };
+        let ink = reveal
+            .followers
+            .live(&reveal.left.value(), move |left| 1. - from * left);
+        line.live_opacity(&ink)
+    }
+
+    pub(super) fn placed(&self, item: El, i: usize) -> El {
+        let reveal = self.reveal.borrow();
+        let Some(&was) = reveal.tops.get(i) else {
+            return item;
+        };
+        let delta = was - top(i, self.destination.get());
+        let offset = reveal
+            .followers
+            .live(&reveal.left.value(), move |left| [0., delta * left]);
+        item.live_offset(&offset)
+    }
+
     pub(super) fn lift(&self, group: El, i: usize, active: Option<usize>, effects: bool) -> El {
         // Keep the full-width press target and wrap fixed while the text lifts.
-        let group = group.origin(0., 0.5);
+        // Growing below the words must not move them through a change of origin.
+        let group = group.origin(0., 0.);
         if i.abs_diff(active.unwrap_or(0)) > RIPPLE {
             return group.scale(0.9);
         }
@@ -221,6 +385,11 @@ pub(crate) fn poll_follow(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn move_lines(s: &mut State, side: bool, tx: &mut Tx) -> bool {
+    let settled = side && s.lyrics.follow.reveal.get_mut().step(tx);
+    follow_lines(s, side, tx) || settled
+}
+
+fn follow_lines(s: &mut State, side: bool, tx: &mut Tx) -> bool {
     if s.lyrics.follow.target.is_none() && !s.lyrics.follow.armed {
         return false;
     }
@@ -269,7 +438,7 @@ pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>) 
     }
     // Register all reads on the first pass, even before any row exists.
     // Rune bounds how many times it resolves layout reads per commit.
-    let row = active.and_then(|i| cx.layout(&format!("lyric-{i}")));
+    let row = active.and_then(|i| cx.layout(&format!("lyric-{i}-words")));
     let (Some([_, top, _, height]), Some([_, content])) = (cx.layout(LIST), cx.layout_size(BODY))
     else {
         return list;
@@ -280,6 +449,7 @@ pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>) 
         0.
     };
     let reduced = cx.is_reduced_motion();
+    s.lyrics.follow.destination.set(y);
     let target = Target {
         active,
         y,
@@ -336,6 +506,11 @@ mod tests {
     use rune::{App, AppSpec, Env, Runtime, WheelEvent, col, tooling::HeadlessScopeGuard};
 
     fn lyrics() -> Runtime<State> {
+        runtime::<false>()
+    }
+
+    // Measure the explicit arrival with Rune's default transitions disabled, as in the shell.
+    fn runtime<const STILL: bool>() -> Runtime<State> {
         let mut s = crate::probe::start("now-playing", true).unwrap();
         long_sheet(&mut s);
         s.position_ms = 11_000;
@@ -347,12 +522,15 @@ mod tests {
                 move_lines(s, true, tx)
             }),
             ..AppSpec::without_init("lyrics", (720., 540.), |s, cx| {
-                crate::ui::motion::still(
-                    col()
-                        .w_full()
-                        .h_full()
-                        .child(crate::lyrics::side(s, cx, 720.)),
-                )
+                let view = col()
+                    .w_full()
+                    .h_full()
+                    .child(crate::lyrics::side(s, cx, 720.));
+                if STILL {
+                    crate::ui::motion::still(view)
+                } else {
+                    view
+                }
             })
         };
         let mut rt = crate::wheel::configure(App::new(spec), s)
@@ -397,7 +575,7 @@ mod tests {
     #[test]
     fn side_buttons_name_only_the_additions_on_show() {
         let _scope = HeadlessScopeGuard::enter();
-        let mut rt = lyrics();
+        let mut rt = runtime::<true>();
         for (reading, translation, name) in [
             (true, false, "Verse 10. Reading 10"),
             (true, true, "Verse 10. Reading 10. Meaning 10"),
@@ -417,6 +595,89 @@ mod tests {
                 assert_eq!(button.accessible_name, Some(expected));
             }
         }
+    }
+
+    #[test]
+    fn side_additions_fade_without_moving_the_sung_words() {
+        let _scope = HeadlessScopeGuard::enter();
+        for reduced in [false, true] {
+            let mut rt = runtime::<true>();
+            rt.set_system_reduced_motion(reduced);
+            rt.frame(0.6);
+            let row = |rt: &Runtime<State>, text: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.text.as_deref() == Some(text))
+                    .unwrap()
+            };
+            let top = |rt: &Runtime<State>| row(rt, "Verse 10").rect[1];
+            let alpha = |rt: &Runtime<State>| row(rt, "Meaning 10").opacity;
+            let before = top(&rt);
+            let next_top = |rt: &Runtime<State>| row(rt, "Verse 11").rect[1];
+            let next = next_top(&rt);
+            additions(&mut rt, false, true);
+            assert_eq!(alpha(&rt), 0.);
+            if reduced {
+                assert!(next_top(&rt) > next + 10.);
+            } else {
+                assert!((next_top(&rt) - next).abs() < 0.1);
+            }
+            rt.frame(0.05);
+            assert!(alpha(&rt) > 0. && alpha(&rt) < 1.);
+            assert!(
+                (top(&rt) - before).abs() < 0.1,
+                "sung {before} -> {}",
+                top(&rt)
+            );
+            rt.frame(0.6);
+            assert_eq!(alpha(&rt), 1.);
+            assert!(
+                (top(&rt) - before).abs() < 0.1,
+                "sung {before} -> {}",
+                top(&rt)
+            );
+            assert!(next_top(&rt) > next + 10.);
+            additions(&mut rt, true, true);
+            assert_eq!(alpha(&rt), 1.);
+            assert_eq!(row(&rt, "Reading 10").opacity, 0.);
+            for _ in 0..40 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(rt.wake_deadline(), None);
+        }
+    }
+
+    #[test]
+    fn a_plain_line_stays_in_reach_as_its_reading_arrives() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime::<true>();
+        rt.update(|s, _| {
+            let mut plain = super::super::lookup::Sheet::default();
+            plain.plain = (0..40).map(|i| format!("Parcel {i}")).collect();
+            s.lyrics.show(plain.into(), true);
+        });
+        rt.frame(0.);
+        rt.update(|_, tx| tx.scroll_to_instant(LIST, 0., 220.));
+        rt.frame(0.6);
+        let at = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.text.as_deref() == Some("Parcel 13"))
+                .unwrap()
+                .rect[1]
+        };
+        let before = at(&rt);
+        assert!(offset(&rt) > 200.);
+        additions(&mut rt, true, false);
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+        }
+        assert!(
+            (at(&rt) - before).abs() < 22.,
+            "plain {before} -> {}",
+            at(&rt)
+        );
+        assert_eq!(rt.wake_deadline(), None);
     }
 
     #[test]
