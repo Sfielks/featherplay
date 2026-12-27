@@ -8,15 +8,13 @@ use crate::State;
 use crate::account::{Kind, sleeve};
 use crate::ui::motion;
 use crate::ui::parts::{Say, felt, say, target, words};
-use crate::ui::tokens::{Type, radius};
+use crate::ui::tokens::{Type, height, radius, space};
 use featherplay_controller::catalog::Source;
 
 pub(super) const SIDE: f32 = 200.;
 const GAP: f32 = 40.;
-/// How far into that the shelves run on, fading out: as far as the next card is away.
-pub(super) const FADE: f32 = 20.;
 /// Its place under the title and the line, beside the first shelf.
-pub(super) const TOP: f32 = 94.;
+pub(super) const TOP: f32 = height::PAGE_TITLE + space::PAGE_GAP + 24. + 32.;
 
 /// Nobody is signed in, and that is known.
 pub(super) fn shown(s: &State) -> bool {
@@ -42,7 +40,7 @@ pub(super) fn head(s: &State, narrow: bool) -> El {
     let base = col()
         .w_full()
         .child(name)
-        .child(words(&line, Type::Text, look.ink2).pt(4.));
+        .child(words(&line, Type::Text, look.ink2).pt(space::PAGE_GAP));
     if !narrow {
         return base;
     }

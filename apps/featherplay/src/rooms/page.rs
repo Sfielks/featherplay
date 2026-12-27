@@ -121,7 +121,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
                 })
                 .wrap()
                 .wrap_anywhere()
-                .mt(6.),
+                .mt(space::PAGE_GAP),
         )
         .child(body(s, v, width))
 }

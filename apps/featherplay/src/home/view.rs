@@ -16,27 +16,16 @@ use crate::ui::tokens::{Type, space};
 use crate::ui::{button, motion, muted, page_title, scroll, section, target, title};
 use crate::{Page, State};
 
-pub(super) fn page(
-    s: &State,
-    column: &mut crate::stage::Column,
-    gutter: f32,
-    under: f32,
-    sheet: bool,
-) -> El {
+pub(super) fn page(s: &State, column: &mut crate::stage::Column, under: f32, sheet: bool) -> El {
     let width = column.width;
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
-    let bleed = if *tab == Tab::Feed {
-        gutter + under
-    } else {
-        0.
-    };
     // The ground of a row goes past the page's text on both sides.
     let reach = space::ROW_REACH;
-    let mut page = scroll(super::list_key(home)).gap(14.).pl(reach);
+    let mut page = scroll(super::list_key(home)).gap(space::PAGE_GAP).pl(reach);
     let width = if *tab == Tab::Feed {
-        page = page.ml(-reach).w(reach + width + bleed).pb(24.).gap(32.);
+        page = page.ml(-reach).w(width + 2. * reach).pb(24.).gap(32.);
         width
     } else if *tab == Tab::History {
         // Keep a song and its controls in one column, even on a wide screen.
@@ -71,7 +60,6 @@ pub(super) fn page(
     let whole = width;
     let beside = first::beside(s, width).filter(|_| *tab == Tab::Feed && broken.is_none());
     let width = beside.unwrap_or(width);
-    let bleed = if beside.is_some() { first::FADE } else { bleed };
     if *tab == Tab::Feed {
         if broken.is_some() {
             let name = s.tr("Home");
@@ -79,7 +67,7 @@ pub(super) fn page(
                 .key("home-name")
                 .role("heading")
                 .label(&name);
-            page = page.gap(0.).child(name);
+            page = page.gap(space::PAGE_GAP).child(name);
         } else if first::shown(s) {
             page = page.child(first::head(s, beside.is_none()).w(width));
             if beside.is_some() {
@@ -112,7 +100,11 @@ pub(super) fn page(
             .child(moods(s, width))
             .children(error.map(|e| more_failed(s, e, width))),
         _ if has_content => {
-            let list = shelves::list(s, width, (bleed, beside.is_some()), under, sheet);
+            let full = (whole + under).min(crate::browse::PAGE_WIDTH);
+            let full = first::beside(s, full)
+                .filter(|_| *tab == Tab::Feed)
+                .unwrap_or(full);
+            let list = shelves::list(s, width, full, sheet);
             page.child(motion::answers(list, still))
         }
         _ if has_more(s) => page.child(more(s, width)),

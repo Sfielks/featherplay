@@ -96,11 +96,148 @@ const BEGINS: [Begins; 16] = [
 ];
 
 #[cfg(all(test, feature = "probe"))]
+fn page_examples(mut measure: impl FnMut(&str, &mut rune::Runtime<crate::State>)) {
+    use crate::{account, browse, home, imports, probe};
+    for (page, variants, states) in [
+        ("home", "", "|waits|empty|offline|failed"),
+        ("home", "guest", ""),
+        ("explore", "|charts|moods|mood", "|waits|empty|failed"),
+        ("history", "", "|waits|empty|out|offline"),
+        ("stats", "", "|waits|failed|off"),
+        (
+            "library",
+            "all|albums|artists|playlists|songs|liked|podcasts",
+            "|waits|empty",
+        ),
+        ("library", "all", "out|failed|offline"),
+        (
+            "search",
+            "|plain|Songs|Albums|Artists|Playlists|Videos",
+            "|waits|empty",
+        ),
+        ("search", "", "failed|offline"),
+        ("album", "", "|waits|failed"),
+        ("playlist", "|own", "|waits|offline"),
+        (
+            "recorded-playlist",
+            "releases|LM|MPSPPLLIpuogIsAZQ",
+            "|waits",
+        ),
+        ("artist", "", "|waits|failed"),
+        ("room", "|host|guest|looking|connecting|waiting|lost", ""),
+        (
+            "account",
+            "|account|ways|looking|wait|offline|browser|window|paste|choose|blocked|none",
+            "",
+        ),
+        ("import", "start|reads|which|begins|run|done|failed", ""),
+        (
+            "settings",
+            "Playback|Sound|Lyrics|Scrobbling|Discord|Look|General|Keyboard|Network|Account|About",
+            "",
+        ),
+    ] {
+        for kind in variants.split('|') {
+            for state in states.split('|') {
+                let name = format!("{page}:{kind}:{state}");
+                let start = if page == "import" { "home" } else { page };
+                let mut s = probe::start(&format!("still-{start}"), true).unwrap();
+                match page {
+                    "home" | "explore" | "history" => home::page_sample(&mut s, kind, state),
+                    "library" | "album" | "playlist" | "recorded-playlist" | "artist"
+                    | "search" => {
+                        if !kind.is_empty() {
+                            browse::tests::page_sample(&mut s, kind);
+                        }
+                        if !state.is_empty() {
+                            browse::preview(&mut s, state).unwrap();
+                        }
+                    }
+                    "settings" => assert!(crate::preferences::preview_section(&mut s, kind)),
+                    "account" if !kind.is_empty() => account::preview(&mut s, kind),
+                    "room" if !kind.is_empty() => crate::rooms::moment(&mut s, kind).unwrap(),
+                    "stats" if state == "off" => s.settings.keep_listening_stats = false,
+                    "stats" if !state.is_empty() => s.stats.hold_count(state == "waits"),
+                    _ => (),
+                }
+                let mut rt = probe::reduced(s, (1568., 960.));
+                if page == "import" {
+                    rt.update(|s, tx| imports::preview(s, kind, tx).unwrap());
+                }
+                measure(&name, &mut rt);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
 #[test]
 fn every_page_begins_as_far_below_the_edge() {
     use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
+    // At 2560 a page with its own centring drifts from its neighbours.
+    // At 800 the same detail page stacks its cover above the list.
+    page_examples(|name, rt| {
+        let detail = matches!(rt.state.library(), crate::Page::List | crate::Page::Search);
+        for (width, left, top) in [(2560., 396., 80.), (800., 24., 72.)] {
+            if width == 800. && !detail {
+                continue;
+            }
+            rt.set_viewport((width, 960.), 1.);
+            rt.update(|s, _| {
+                if !s.queue_visible() {
+                    s.toggle_queue();
+                }
+            });
+            rt.step_headless(0.);
+            rt.step_headless(0.25);
+            let elements = rt.elements();
+            let page = elements
+                .iter()
+                .filter(|e| !e.exiting && e.path.contains("/page-content/"));
+            // An empty square reserves the cover while its information loads.
+            let first = page
+                .clone()
+                .find(|e| {
+                    matches!(
+                        e.key.as_deref(),
+                        Some(
+                            "home-feature"
+                                | "header-cover"
+                                | "search-all"
+                                | "import-cover"
+                                | "browse-failed"
+                        )
+                    ) || e.role == "heading" && e.text.is_some()
+                        || name.ends_with(":waits") && e.rect[2] == e.rect[3] && e.rect[2] >= 80.
+                })
+                .unwrap_or_else(|| panic!("no start for {name} at {width}"));
+            let [x, y, _, h] = first.rect;
+            let left = if rt.state.library() == crate::Page::Settings {
+                rt.presented("preferences-field").unwrap().0[0]
+            } else {
+                left
+            };
+            let titled = first.role == "heading";
+            assert_eq!(
+                [x, y],
+                [left, top - if titled { 6. } else { 0. }],
+                "{name} at {width}"
+            );
+            if titled {
+                assert_eq!(h, 34., "{name} at {width}");
+                if let Some(tab) = page.clone().find(|e| {
+                    matches!(
+                        e.key.as_deref(),
+                        Some("tab-releases" | "stats-periods" | "release-0" | "library-all")
+                    )
+                }) {
+                    assert_eq!(tab.rect[1] - y - h, 14., "{name} at {width}");
+                }
+            }
+        }
+    });
     for (moment, first, over, beside) in BEGINS {
         let (page, what) = moment.split_once(", ").unwrap_or((moment, ""));
         let mut s = crate::probe::start(&format!("still-{page}"), true).unwrap();

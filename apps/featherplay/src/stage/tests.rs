@@ -421,6 +421,7 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
         ("stats", "stats-periods"),
         ("import", "import-page"),
         ("job", "import-head"),
+        ("settings", "preferences-title"),
     ] {
         let import = matches!(page, "import" | "job");
         let mut state =
@@ -431,10 +432,21 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
             let what = if page == "job" { "done" } else { "start" };
             rt.update(|s, tx| crate::imports::preview(s, what, tx).unwrap());
         }
-        // Every page in the widest window. The two folds below it are the same column.
-        let folds = [(2560., super::PANEL * 0.5), (2120., 104.), (1800., 0.)];
-        let few = if page == "history" { 3 } else { 1 };
-        for (width, travel) in folds.into_iter().take(few) {
+        // Every page in the widest window. The folds below it are the same column.
+        let half = super::PANEL * 0.5;
+        let widths: &[_] = match page {
+            "settings" => &[(2560., 0.), (1100., 368.), (985., 224.), (800., 224.)],
+            "history" => &[
+                (2560., half),
+                (2120., 104.),
+                (1800., 0.),
+                (985., 0.),
+                (800., 72.),
+            ],
+            "explore" | "still-home" => &[(2560., half), (800., 72.)],
+            _ => &[(2560., half)],
+        };
+        for &(width, travel) in widths {
             rt.set_viewport((width, 850.), 1.);
             rt.frame(0.);
             rt.frame(0.25);
@@ -446,15 +458,38 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
                 rt.update(|s, _| s.toggle_queue());
                 for _ in 0..frames {
                     let prev = x(&rt);
-                    rt.frame(FRAME);
-                    let expected = rest - travel * rt.state.scene.beside();
+                    rt.step_headless(FRAME);
+                    let expected = rest - travel * rt.state.scene.page_slide();
                     assert!(
                         (x(&rt) - expected).abs() <= 1.,
                         "{page} at {width}: {} instead of {expected}",
                         x(&rt)
                     );
-                    assert!((prev - x(&rt)).abs() < 80., "{page} jumped");
-                    assert_eq!(rt.presented("page-sheet").unwrap().0, sheet);
+                    assert!(
+                        (prev - x(&rt)).abs() < 80_f32.max(travel * 0.4),
+                        "{page} jumped"
+                    );
+                    if width >= 1800. {
+                        assert_eq!(rt.presented("page-sheet").unwrap().0, sheet);
+                    } else {
+                        let at = rt.presented("page-sheet").unwrap().0[0];
+                        assert!(
+                            (at - (sheet[0] + expected - rest)).abs() <= 1.,
+                            "{page} sheet at {width}"
+                        );
+                        if travel > 0. && at >= 1. {
+                            let side = if page == "settings" {
+                                "preferences-side"
+                            } else {
+                                "sidebar-slot"
+                            };
+                            let [start, _, w, _] = rt.presented(side).unwrap().0;
+                            assert!(
+                                (start + w - at).abs() <= 1.,
+                                "{side} crossed the page at {width}"
+                            );
+                        }
+                    }
                 }
             }
             assert_eq!(x(&rt), rest);

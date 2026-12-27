@@ -461,7 +461,7 @@ fn services(s: &State) -> El {
     let ask = text(&ask, Type::Section, look.ink)
         .role("heading")
         .label(&ask)
-        .pt(22.)
+        .pt(crate::ui::tokens::space::PAGE_GAP)
         .pb(10.);
     col().w_full().child(ask).child(list)
 }
@@ -527,7 +527,11 @@ fn steps_from(s: &State, origin: Origin, width: f32) -> (El, Ends) {
     }
     page = page
         .child(start::title(s, &title))
-        .children(lead.map(|lead| text(lead, Type::Text, look.ink2).max_w(440.).pt(6.)));
+        .children(lead.map(|lead| {
+            text(lead, Type::Text, look.ink2)
+                .max_w(440.)
+                .pt(crate::ui::tokens::space::PAGE_GAP)
+        }));
     if ways.len() > 1 {
         let names: Vec<&str> = ways.iter().map(|way| way.name.as_ref()).collect();
         let room = width.min(if s.class() == crate::ui::size::Class::Narrow {

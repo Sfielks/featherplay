@@ -49,12 +49,11 @@ pub(crate) fn quiet(
         .children(line.map(|line| super::words(line, Type::Text, look.ink2).max_w(400.).pt(4.)))
         .children(act.map(|act| row().pt(16.).child(act)));
     let Some(of) = of else {
-        return words.w_full().pt(14.);
+        return words.w_full();
     };
     if narrow {
         return col()
             .w_full()
-            .pt(14.)
             .gap(18.)
             .items_start()
             .child(sleeve(look, of, SMALL))
@@ -62,7 +61,6 @@ pub(crate) fn quiet(
     }
     row()
         .w_full()
-        .pt(22.)
         .pb(6.)
         .gap(26.)
         .center_y()

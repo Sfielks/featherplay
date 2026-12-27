@@ -66,7 +66,7 @@ pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
         let page = page.w_full();
         let above = (!chosen).then(|| {
             el().w_full()
-                .pt(16.)
+                .pt(crate::ui::tokens::space::PAGE_GAP)
                 .child(place(s, Spot::Line, Ends::File))
         });
         let (guide, ends) = guide::view(s, width, above);

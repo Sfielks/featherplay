@@ -104,7 +104,7 @@ fn listed(s: &State) -> bool {
 
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     s.press.release(tx);
-    s.queue.page.at(&s.scene.beside());
+    s.queue.page.at(&s.scene.page_slide());
     let open = there(s);
     let listed = listed(s);
     picks::poll(s, tx, open, listed);

@@ -85,6 +85,10 @@ pub(crate) struct SongSlots<'a> {
     pub shelf: bool,
 }
 
+/// At the right edge, More takes the place of the time on hover.
+pub(crate) const TIME: f32 = 52.;
+pub(crate) const ACTION: f32 = 32.;
+
 pub(crate) fn song_with(
     look: &Look,
     say: Say<'_>,
@@ -222,7 +226,7 @@ pub(crate) fn song_with(
     let time = row()
         .key("song-time")
         .absolute(0., 0.)
-        .size(52., 32.)
+        .size(TIME, ACTION)
         .center_y()
         .justify_end()
         .child(time);
@@ -243,9 +247,11 @@ pub(crate) fn song_with(
         el().size(32., 32.).ml(-12.).child(tool(el().child(more)))
     } else {
         row().h(32.).child(tool(el().child(add))).child(like).child(
-            el().size(52., 32.)
-                .child(time)
-                .child(tool(el().key("song-more").absolute(20., 0.).child(more))),
+            el().size(TIME, ACTION).child(time).child(tool(
+                el().key("song-more")
+                    .absolute(TIME - ACTION, 0.)
+                    .child(more),
+            )),
         )
     };
     base.px(space::ROW_REACH)

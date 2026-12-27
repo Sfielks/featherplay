@@ -148,7 +148,7 @@ impl Draw<'_> {
     }
 
     fn sub(&self, line: &str) -> El {
-        words(line, Type::Text, self.s.look.ink2).pt(6.)
+        words(line, Type::Text, self.s.look.ink2).pt(crate::ui::tokens::space::PAGE_GAP)
     }
 
     /// What becomes of the password and the session, beside a lock.
@@ -544,13 +544,15 @@ impl Draw<'_> {
         if of.loading {
             let line = words(&s.tr("Loading accounts…"), Type::Text, look.ink2);
             return Some(crate::ui::motion::waiting(
-                line.pt(22.).role("status").key("account-loading"),
+                line.pt(crate::ui::tokens::space::PAGE_GAP)
+                    .role("status")
+                    .key("account-loading"),
             ));
         }
         if of.list.is_empty() {
             return None;
         }
-        let mut panel = self.panel().mt(22.);
+        let mut panel = self.panel().mt(crate::ui::tokens::space::PAGE_GAP);
         for (i, person) in of.list.iter().enumerate() {
             if i > 0 {
                 panel = panel.child(el().h(1.).mx(14.).fill(look.hair));
@@ -699,7 +701,7 @@ impl Draw<'_> {
                     s.wheel.reduced.get(),
                 )
                 .key("account-checking")
-                .mt(8.)
+                .mt(crate::ui::tokens::space::PAGE_GAP)
             }))
             .children(cancel)
     }

@@ -93,13 +93,15 @@ pub(crate) fn next_at(w: f32) -> f32 {
 /// right, but it does not centre itself a second time.
 pub(crate) struct Column {
     pub width: f32,
+    /// What a detail page can count on beside an open panel.
+    pub beside: f32,
     pub inset: f32,
     travel: f32,
     margins: bool,
 }
 
 impl Column {
-    pub(crate) fn new(room: f32, frame: &Frame, settings: bool) -> Self {
+    pub(crate) fn new(room: f32, frame: &Frame, settings: bool, retreat: f32) -> Self {
         // Settings has its own section list, with the form under its search.
         let limit = if settings {
             f32::INFINITY
@@ -110,8 +112,9 @@ impl Column {
         let travel = (room + frame.push() - limit).clamp(0., PANEL) * 0.5;
         Self {
             width,
+            beside: (room + frame.push() - PANEL).min(limit),
             inset: (room - width) * 0.5,
-            travel,
+            travel: travel + retreat,
             margins: travel > 0.,
         }
     }
@@ -123,10 +126,8 @@ impl Column {
     }
 }
 
-/// Carry the margin with the panel in both directions, leaving the sheet in place.
+/// The panel takes only the outer margin, unless an entire rail goes away.
 pub(crate) fn centred(s: &State, f: &Frame, column: Column, page: El) -> El {
-    s.queue.page.clear();
-    let distance = column.travel;
     // Let the blank margins turn the same list as the column. The handler
     // glides wheel notches, while Rune routes continuous trackpad movement.
     let page = if column.margins {
@@ -135,14 +136,22 @@ pub(crate) fn centred(s: &State, f: &Frame, column: Column, page: El) -> El {
     } else {
         page
     };
-    if distance == 0. || !f.side().moving() || f.clear() != f.push() {
+    slide(s, f, column.travel, page)
+}
+
+pub(crate) fn slide(s: &State, f: &Frame, distance: f32, page: El) -> El {
+    let (moving, end) = if f.layout.class == Class::Medium {
+        (f.next().moving(), f.end().next[0])
+    } else {
+        (f.side().moving() && f.clear() == f.push(), f.end().side)
+    };
+    if distance == 0. || !moving {
         return page;
     }
-    let end = f.end().side;
     let offset = s
         .queue
         .page
-        .live(&f.side().value(), move |at| [distance * (end - at), 0.]);
+        .live(&s.scene.page_slide(), move |at| [distance * (end - at), 0.]);
     page.live_offset(&offset)
 }
 

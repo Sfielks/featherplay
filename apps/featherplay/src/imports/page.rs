@@ -700,7 +700,7 @@ fn head(s: &State, job: &Job, at: usize, layout: Layout) -> El {
         let top = row()
             .w_full()
             .gap(20.)
-            .center_y()
+            .items_start()
             .child(cover)
             .child(info.grow(1.));
         return col().w_full().gap(4.).child(top).child(now);
@@ -1213,7 +1213,11 @@ fn more(s: &State, id: u64, wish: &Wish) -> El {
 fn tabs(s: &State, wish: &Wish, width: f32) -> El {
     let look = &s.look;
     let counts = wish.counts();
-    let base = row().w_full().h(TABS).center_y();
+    let base = row()
+        .w_full()
+        .h(TABS)
+        .center_y()
+        .mb(crate::ui::tokens::space::TOOL_GAP);
     let tabs = tabs_of(wish);
     if tabs.len() == 1 {
         let all = trn!(

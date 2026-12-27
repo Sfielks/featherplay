@@ -360,6 +360,15 @@ impl Scene {
     pub(crate) fn beside(&self) -> f32 {
         self.slides.get().side.value()
     }
+
+    /// Medium windows give up a rail to the card. Wider pages follow the panel.
+    pub(crate) fn page_slide(&self) -> f32 {
+        if self.class() == Class::Medium {
+            self.slides.get().next.at()[0]
+        } else {
+            self.beside()
+        }
+    }
 }
 
 impl State {
@@ -983,7 +992,7 @@ impl Frame {
     }
 
     pub(crate) fn clear(&self) -> f32 {
-        if self.layout.class == Class::Medium && (self.next().open() || self.next().moving()) {
+        if self.layout.class == Class::Medium && self.next().open() {
             return self.size.0 - crate::stage::next_at(self.size.0);
         }
         if self.slides.clear && self.layout.beside < self.size.0 {

@@ -27,7 +27,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
         .w(width + 2. * reach)
         .ml(-reach)
         .px(reach)
-        .gap(20.)
+        .gap(crate::ui::tokens::space::PAGE_GAP)
         .pb(32.)
         .child(page_title(t, tr!("Stats")));
     if !s.settings.keep_listening_stats {

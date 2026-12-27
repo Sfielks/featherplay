@@ -374,27 +374,14 @@ pub(crate) fn uncovered(s: &mut State) {
     }
 }
 
-/// `under` is what lies behind Up next. Only shelves use it, see `runs_on`.
+/// `under` is the width the page regains when Up next closes.
 pub(crate) fn view(
     s: &State,
     cx: &mut Cx<State>,
     column: &mut crate::stage::Column,
-    gutter: f32,
     under: f32,
 ) -> El {
-    view::page(
-        s,
-        column,
-        gutter,
-        under,
-        cx.window_size().0 < 72. + 340. + 540.,
-    )
-}
-
-/// Home's continuous shelves run behind Up next. Explore shows whole cards
-/// and keeps its arrow controls in view instead.
-pub(crate) fn runs_on(s: &State) -> bool {
-    s.library() == Page::Home && s.home.tab == Tab::Feed
+    view::page(s, column, under, cx.window_size().0 < 72. + 340. + 540.)
 }
 
 #[cfg(feature = "probe")]
@@ -681,6 +668,40 @@ pub(crate) fn turned(s: &mut State) {
         charts.countries.rotate_left(1);
     }
     shortcuts::turned(home);
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn page_sample(s: &mut State, kind: &str, state: &str) {
+    match kind {
+        "charts" => select(s, Tab::Charts),
+        "moods" => select(s, Tab::Moods),
+        "mood" => {
+            with_moods(s);
+            let mood = s.home.moods[0].moods[0].clone();
+            select(s, Tab::Mood(mood));
+        }
+        "guest" => s.signed_in = false,
+        _ => (),
+    }
+    crate::probe::wait(s, perf_ready).unwrap();
+    if state.is_empty() {
+        return;
+    }
+    let home = &mut s.home;
+    home.invalidate();
+    home.history = History::default();
+    home.feed = Default::default();
+    home.discovery.clear();
+    home.charts.data = None;
+    home.moods.clear();
+    match state {
+        "waits" => home.task = Some(s.transport.runtime.spawn(std::future::pending())),
+        "offline" => home.error = Some(ApiError::Network("offline".into())),
+        "failed" => home.error = Some(ApiError::Parse("cut short".into())),
+        "out" => home.error = Some(ApiError::SignInRequired),
+        "empty" => (),
+        _ => unreachable!(),
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]

@@ -174,7 +174,7 @@ pub(super) fn signed(s: &State, at: &str, track: &Track) -> El {
     el().size(40., 40.).child(cover).children(sign)
 }
 
-pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet: bool) -> El {
+pub(super) fn list(s: &State, width: f32, full: f32, sheet: bool) -> El {
     // Nothing may follow a growing list in its scroll viewport. Give the
     // continuation its own row so it travels with the last shelf.
     let count = s.home.shelves().len();
@@ -196,7 +196,7 @@ pub(super) fn list(s: &State, width: f32, bleed: (f32, bool), under: f32, sheet:
                 if i == count {
                     col().pt(32.).child(super::view::more(s, width))
                 } else {
-                    shelf(s, i, width, bleed, under, sheet)
+                    shelf(s, i, width, full, sheet)
                 }
             },
         )
@@ -299,20 +299,12 @@ struct Layout {
     per_page: usize,
 }
 
-fn shelf(
-    s: &State,
-    row: usize,
-    width: f32,
-    (bleed, fades): (f32, bool),
-    under: f32,
-    sheet: bool,
-) -> El {
+fn shelf(s: &State, row: usize, width: f32, full: f32, sheet: bool) -> El {
     let i = s.home.shelf_index(row);
     let Some(shelf) = s.home.shelves().get(i) else {
         return col();
     };
     let feed = s.home.tab == Tab::Feed;
-    let full = (width + under).min(crate::browse::PAGE_WIDTH);
     let mut layout = Shape::of(&shelf.items, feed).layout(full, feed, sheet);
     // A short set of picks can use the columns already in view. Decide
     // before counting how many Up next covers, so it never shuffles the songs.
@@ -327,19 +319,17 @@ fn shelf(
     } else {
         1
     };
-    if under > 0. {
-        // As many as stand beside Up next.
-        layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
-            .floor()
-            .max(1.) as usize;
-    }
+    // Change only how many whole columns are visible, keeping each song
+    // on its row even for a short shelf.
+    layout.per_page = ((width + layout.gap) / (layout.cell + layout.gap))
+        .floor()
+        .max(1.) as usize;
     let rail = Rail {
         index: i,
         generation: s.home.generation,
         columns: shelf.items.len().div_ceil(rows),
         per_page: layout.per_page,
         step: layout.cell + layout.gap,
-        fades,
         pages: false,
         reach: if layout.shape == Shape::Songs {
             space::ROW_REACH
@@ -347,17 +337,10 @@ fn shelf(
             0.
         },
     };
-    // Keep Explore's clip in the gap after the last complete card. At rest
-    // neither the next cover nor part of its caption should show.
-    let span = if feed {
-        width
-    } else {
-        layout.per_page as f32 * rail.step - layout.gap
-    };
+    let span = layout.per_page as f32 * rail.step - layout.gap;
     let block = rail.view(
         s,
         span,
-        bleed,
         layout.height,
         heading(s, i, shelf, span, layout.shape),
         |index, whole| {
@@ -821,7 +804,7 @@ mod tests {
         rt.pointer_move(x + 3., y);
         rt.frame(0.);
         rt.frame(0.2);
-        assert_eq!(actions(&rt), [0., 0.]);
+        assert_eq!(actions(&rt), [0., 1.]);
         rt.pointer_move(x + 4., y);
         rt.frame(0.);
         rt.frame(0.2);

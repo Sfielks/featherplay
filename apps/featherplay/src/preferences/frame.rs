@@ -30,7 +30,7 @@ const PICK: &str = "preferences-picks";
 
 /// The least a page has to have for the list to stand beside it.
 pub(crate) const LISTED: f32 = 800.;
-pub(super) const TITLE_HEIGHT: f32 = 34.;
+pub(super) const TITLE_HEIGHT: f32 = crate::ui::tokens::height::PAGE_TITLE;
 
 /// What the window leaves for Settings, as the shell laid it out last.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -461,16 +461,23 @@ pub(crate) fn numbered(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// The sections, one stop for Tab. During a search each says how much was
 /// found in it. `above` is what the window's own buttons take
 /// at the left, `foot` what the player bar takes.
-pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
+pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32, width: f32) -> El {
     let tint = tint(s);
     let look = &tint.list(s.look);
-    let room = s.preferences.room.get();
+    let room = Room {
+        list: width,
+        ..s.preferences.room.get()
+    };
     let still = s.wheel.reduced.get();
     let top = chrome::HEIGHT;
     let list_top = above + top;
     let label = s.tr("Back to music");
     let back = felt(
-        target(look, Say::new("back", &label).hint("Alt ←"), true),
+        target(
+            look,
+            Say::new(if beside(s) { "back" } else { "leaving-back" }, &label).hint("Alt ←"),
+            true,
+        ),
         1.,
     )
     .absolute(12., above + (top - 44.) * 0.5)

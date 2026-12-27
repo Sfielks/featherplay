@@ -15,7 +15,7 @@ use crate::menus;
 use crate::ui::parts::quiet::quiet;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::{Type, space};
-use crate::ui::{Icon, body, button, icon_button, motion, muted, scroll, section, size, title};
+use crate::ui::{Icon, body, button, icon_button, motion, muted, scroll, section, size};
 
 mod artist;
 mod collection;
@@ -83,14 +83,33 @@ pub(crate) fn view(
     let search = s.library() == Page::Search;
     // Its head and the choice stay where they are, whichever list comes in under them.
     let choice = liked::choice(s);
-    let layout = collection::Layout::new(width, cx.window_size().1);
     let artist = s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_)));
+    let mut layout = collection::Layout::new(width, cx.window_size().1);
+    // Keep the first shelf next to the same artwork as the panel opens.
+    // If the cover has to move above the list, the page itself reflows.
+    if artist || search {
+        let beside = collection::Layout::new(column.beside, cx.window_size().1);
+        if !beside.stacked {
+            layout = collection::Layout {
+                list: width - beside.side - beside.gap,
+                ..beside
+            };
+        }
+    }
     let detail = collection_open(s) || artist || (search && found::top(b).is_some());
     let known = (b.content.title.is_empty() || b.shelf.coming.replacing())
         && super::playlist_id(s)
             .is_some_and(|id| s.home.known(super::bare_playlist_id(&id.0)).is_some());
     let corner = if artist { layout.side / 2. } else { 10. };
     let waiting = b.task.is_some() && b.tried.is_none() && empty_groups(s);
+    // A failed album or artist has no cover to reserve a column for.
+    let detail = detail
+        && (waiting
+            || search
+            || choice.is_some()
+            || super::playlist_id(s).is_some()
+            || !b.content.title.is_empty()
+            || !b.content.groups.is_empty());
     let head = detail.then(|| {
         if waiting && choice.is_none() && !search && !known {
             let place = el()
@@ -107,12 +126,6 @@ pub(crate) fn view(
             }
         } else if search {
             found::head(s, layout)
-        } else if b.content.title.is_empty()
-            && b.content.groups.is_empty()
-            && super::playlist_id(s).is_none()
-            && choice.is_none()
-        {
-            el()
         } else {
             let head = if artist {
                 artist::header(s, layout)
@@ -202,7 +215,7 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
         .mx(-gutter)
         .px(gutter)
         .pb(14. + underlap)
-        .gap(if collection { 16. } else { 14. });
+        .gap(if collection { 16. } else { space::PAGE_GAP });
     if s.library() == Page::Search {
         if let Some(head) = head {
             page = page.child(head);
@@ -215,9 +228,9 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
             let tabs = col().w_full().pb(size::STUCK).child(tabs);
             let section = col()
                 .w_full()
-                .gap(14. - size::STUCK)
+                .gap(space::PAGE_GAP - size::STUCK)
                 .child(tabs.sticky_top(size::STUCK));
-            return page.child(groups(s, section, width, gutter));
+            return page.child(groups(s, section, width));
         }
     } else if s.library() == Page::List {
         if collection {
@@ -273,11 +286,9 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
                 }
                 section = section.child(places.absolute(0., over));
             }
-            return page.child(groups(s, section, width, gutter));
+            return page.child(groups(s, section, width));
         } else if let Some(Detail::Releases(d)) = &b.detail {
-            page = page
-                .child(muted(t, &plain(&d.artist)))
-                .child(title(t, &s.tr(d.title()), 40.).h(48.));
+            page = page.child(crate::ui::page_title(t, &s.tr(d.title())));
             let generation = b.generation;
             let names: Vec<_> = d.kinds.iter().map(|(kind, _)| s.tr(kind)).collect();
             let names: Vec<_> = names.iter().map(String::as_str).collect();
@@ -334,16 +345,18 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) ->
                 }));
             }
             let order = (!sorts.is_empty()).then_some(order);
-            page = page.child(tabs().gap(20.).child(kinds).children(order));
+            page = page
+                .child(tabs().gap(20.).child(kinds).children(order))
+                .child(muted(t, &plain(&d.artist)));
         } else if let Some(head) = head {
             page = page.child(head.mb(10.));
         }
     }
 
-    groups(s, page, width, gutter)
+    groups(s, page, width)
 }
 
-fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
+fn groups(s: &State, mut page: El, width: f32) -> El {
     let b = &s.browse;
     let data = &b.content;
     let t = &s.theme;
@@ -496,7 +509,7 @@ fn groups(s: &State, mut page: El, width: f32, gutter: f32) -> El {
                 && (matches!(b.search, Some((_, SearchFilter::All))) && s.library() == Page::Search
                     || s.library() == Page::List && matches!(b.detail, Some(Detail::Artist(_))))
             {
-                let shelf = rows::shelf(s, i, n, width, gutter, bar);
+                let shelf = rows::shelf(s, i, n, width, bar);
                 page = page.child(if s.library() == Page::Search {
                     b.shelf.coming.body(shelf)
                 } else {

@@ -35,9 +35,9 @@ use crate::ui::{motion, scroll};
 use crate::{Page, carry};
 
 /// The title's room, and that of the tools under it.
-const TITLE: f32 = 48.;
-pub(super) const TOOLS: f32 = 52.;
-const UNDER_TOOLS: f32 = 6.;
+const TITLE: f32 = height::PAGE_TITLE + space::TOOL_GAP;
+pub(super) const TOOLS: f32 = height::LIST_HEAD;
+const UNDER_TOOLS: f32 = space::TOOL_GAP;
 /// The album saved last, as a line over the tools of a narrow window.
 const LEAD: f32 = 72.;
 /// The name of a kind in All, down to its covers.
@@ -224,7 +224,7 @@ impl Measure {
     }
 
     pub(super) fn body(&self) -> f32 {
-        self.tools + TOOLS + if self.list { 0. } else { UNDER_TOOLS }
+        self.tools + TOOLS + UNDER_TOOLS
     }
 }
 
@@ -707,7 +707,7 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .children(crate::imports::line(s));
     let mut page = letters::follow(s, page);
     if !can_find(s) {
-        page = page.child(away(s));
+        page = page.child(away(s).mt(space::PAGE_GAP - space::TOOL_GAP));
         return col().w_full().grow(1.).min_h(0.).child(page);
     }
     if m.tools > m.class.title_lead() + TITLE + crate::imports::high(s) {
@@ -1332,7 +1332,7 @@ fn trouble(s: &State, width: f32) -> Option<El> {
 
 fn body(s: &State, m: &Measure) -> El {
     let b = &s.browse;
-    let mut base = col().w_full();
+    let mut base = col().w_full().pt(UNDER_TOOLS);
     if b.tab.songs() {
         return base.child(songs(s, m));
     }
@@ -1348,9 +1348,6 @@ fn body(s: &State, m: &Measure) -> El {
     if blocks.is_empty() {
         base = base.child(no_match(s));
     } else {
-        if !m.list {
-            base = base.pt(UNDER_TOOLS);
-        }
         base = base.child(grid(s, m, blocks));
     }
     if broken && trouble.is_none() {

@@ -1205,7 +1205,6 @@ fn paged(
         columns: len.div_ceil(places),
         per_page: 1,
         step: width + gap,
-        fades: false,
         pages: true,
         reach: 0.,
     };
@@ -1219,7 +1218,7 @@ fn paged(
     let dots = dots(s, rail.columns, now.min(rail.columns - 1));
     let head = head(s, under, Some(dots));
     let high = rows as f32 * (size + between) - between;
-    rail.view(s, width, 0., high, head, |page, whole| {
+    rail.view(s, width, high, head, |page, whole| {
         let first = page * places;
         let lines = (0..rows).map(|line| {
             let first = first + line * cols;

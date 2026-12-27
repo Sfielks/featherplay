@@ -130,8 +130,8 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
         return page;
     }
     crate::ui::scroll("account-page")
-        .gap(12.)
-        .child(crate::ui::title(&s.theme, &s.tr("Account"), 28.))
+        .gap(crate::ui::tokens::space::PAGE_GAP)
+        .child(crate::ui::page_title(&s.theme, &s.tr("Account")))
         .child(
             crate::ui::muted(
                 &s.theme,

@@ -362,14 +362,7 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
 
 /// Only the short groups in All and on an artist run sideways. Show all
 /// and the filtered results still use the full grid.
-pub(super) fn shelf(
-    s: &State,
-    group: usize,
-    n: usize,
-    width: f32,
-    gutter: f32,
-    mut heading: El,
-) -> El {
+pub(super) fn shelf(s: &State, group: usize, n: usize, width: f32, mut heading: El) -> El {
     use crate::ui::size::Class;
     let (side, gap) = match s.class() {
         Class::Narrow => (148., 16.),
@@ -379,6 +372,8 @@ pub(super) fn shelf(
     };
     let height = side + crate::ui::parts::list::card_text(false);
     let stride = side + gap;
+    let columns = ((width + gap) / stride).floor().max(1.);
+    let span = columns * stride - gap;
     let generation = s.browse.generation;
     let revision = s.browse.order.revision;
     let key = format!("shelf-{generation}-{group}");
@@ -402,7 +397,8 @@ pub(super) fn shelf(
                         s.browse.content.groups.get(group).map(|g| &g.rows)
                     && let Some(item) = items.get(index)
                 {
-                    return card(s, item, side, pick);
+                    return card(s, item, side, pick)
+                        .scroll_snap_align(rune::ScrollSnapAlign::Start);
                 }
                 el()
             },
@@ -416,17 +412,11 @@ pub(super) fn shelf(
         .copied()
         .unwrap_or_default();
     let restore = key.clone();
-    let bleed = if n as f32 * stride - gap > width {
-        gutter
-    } else {
-        0.
-    };
     let strip = row()
         .key(key.clone())
-        .size(width + bleed, height)
-        .mr(-bleed)
-        .pr(bleed)
+        .size(span, height)
         .scroll_x()
+        .scroll_snap_type(rune::ScrollSnapType::x_mandatory())
         .on_mount(move |_: &mut State, tx| {
             if saved > 0. {
                 tx.scroll_to_instant(restore.clone(), saved, 0.);
@@ -440,11 +430,11 @@ pub(super) fn shelf(
             tx.live_only();
         })
         .child(tiles);
-    if n as f32 * stride - gap > width {
+    if n as f32 > columns {
         if s.browse.content.groups[group].more.is_none() {
             heading = heading.child(el().grow(1.));
         }
-        let step = (width / stride).floor().max(1.) * stride;
+        let step = columns * stride;
         for (dir, word, icon) in [
             (-1., /* tr */ "Scroll left", Icon::Back),
             (1., "Scroll right", Icon::Forward),
@@ -468,7 +458,7 @@ pub(super) fn shelf(
             heading = heading.child(button);
         }
     }
-    col().w_full().gap(9.).child(heading).child(strip)
+    col().w(span).gap(9.).child(heading).child(strip)
 }
 
 fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
@@ -854,17 +844,11 @@ impl Song {
             });
         }
         tile = tile.child(self.cover(s, track, &label)).child(details);
-        // Without a time the heart moves into its slot and the album can use
-        // those 48 points. Its left edge stays aligned with all other albums.
-        let extra = if !narrow && track.duration.is_none() {
-            48.
-        } else {
-            0.
-        };
+        // Keep the action slots even on a track with no duration.
         if show_album {
             let column = ((width - 60. - right) * 0.38).floor();
             let words = sought.in_albums();
-            tile = tile.child(album_column(s, track, pick, words, column + extra, alpha));
+            tile = tile.child(album_column(s, track, pick, words, column, alpha));
         }
         if let Self::Browse(pick) = self
             && seek
@@ -880,20 +864,17 @@ impl Song {
             }
         }
         let rate = !episode && !s.following();
-        let tools_width = right - extra;
-        let mut tools = row().w(tools_width).h(ROW);
+        let mut tools = row().w(right).h(ROW);
         if let Some(duration) = track.duration {
-            let mut time = track_duration_at(t, duration, 14.).color(t.dim.alpha(alpha));
-            if narrow && rate {
-                time = if self.held(s) {
-                    time.opacity(0.)
-                } else {
-                    time.group_opacity(1., 0.)
-                };
-            }
+            let time = track_duration_at(t, duration, 14.).color(t.dim.alpha(alpha));
+            let time = if self.held(s) {
+                time.opacity(0.)
+            } else {
+                time.group_opacity(1., 0.)
+            };
             tools = tools.child(
                 row()
-                    .w(tools_width - 48.)
+                    .w(right - space::ROW_REACH)
                     .h(ROW)
                     .justify_end()
                     .center_y()
@@ -916,21 +897,21 @@ impl Song {
             let key = self.key("like");
             let like = pick
                 .likes(tool(t, &key, &s.tr(action), &name, glyph))
-                .absolute(if narrow { 10. } else { 16. }, 10.);
+                .absolute(right - space::ROW_REACH - list::TIME - list::ACTION, 12.);
             tools = tools.child(if keep {
                 like
             } else {
                 parts::revealed(s, like, &key)
             });
         }
-        tools = tools.child(self.menu(s, &s.tr("Song menu"), &name, tools_width));
+        tools = tools.child(self.menu(s, &s.tr("Song menu"), &name, right));
         group.child(tile.child(tools))
     }
 
     pub(crate) fn menu(self, s: &State, label: &str, name: &str, width: f32) -> El {
         let key = self.key("menu");
         let menu = tool(&s.theme, &key, label, name, Icon::More)
-            .absolute(width - 36. - space::ROW_REACH, 10.)
+            .absolute(width - list::ACTION - space::ROW_REACH, 12.)
             .on_press(crate::menus::opener::button(move |s| {
                 self.activate(s, Action::Menu)
             }));
@@ -1118,7 +1099,7 @@ fn tool(t: &Theme, id: &str, action: &str, name: &str, glyph: Icon) -> El {
     let base = target(t, id, &format!("{action} · {name}"));
     let ink = if glyph == Icon::Unlike { t.text } else { t.dim };
     face(t, base, 18., 0.96, (t.hover, t.pressed()))
-        .size(36., 36.)
+        .size(list::ACTION, list::ACTION)
         .help(t.tooltip(action))
         .child(glyph.element(20., ink).group_color(t.text))
 }
@@ -1339,6 +1320,13 @@ mod tests {
         let key = format!("{page}-play-1");
         wait_for(&mut rt, &key, |rt| rt.find(&key).is_some());
         let [left, y, width, h] = rt.presented(&key).unwrap().0;
+        let edge = left + width - space::ROW_REACH;
+        let menu = rt.presented(&format!("{page}-menu-1")).unwrap().0;
+        assert_eq!([menu[0] + menu[2], menu[2]], [edge, list::ACTION], "{page}");
+        if page == "history" {
+            let like = rt.presented("history-like-1").unwrap().0;
+            assert_eq!(like[0] + like[2], edge - list::TIME);
+        }
         for e in rt.elements() {
             if let Some([_, height]) = e.text_size
                 && e.rect[1] >= y
@@ -1451,6 +1439,9 @@ mod tests {
             let [left, _, w, _] = rest[2].unwrap();
             let [time, _, slot, _] = rest[4].unwrap();
             assert_eq!(time + slot, width - reach);
+            assert_eq!([left + w, w], [width - reach, list::ACTION]);
+            let heart = rest[1].unwrap();
+            assert_eq!(heart[0] + heart[2], time);
             assert!(left >= time && left + w / 2. <= time + slot);
             assert!(rest[1].unwrap()[0] < time);
             let alpha = |rt: &Runtime<State>| {

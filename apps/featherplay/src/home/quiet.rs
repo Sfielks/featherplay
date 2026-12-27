@@ -103,7 +103,6 @@ pub(crate) fn page(s: &State, of: Glyph, words: [&str; 2], act: Option<El>, widt
 pub(super) fn part(s: &State, what: &Trouble, title: &'static str, act: El, width: f32) -> El {
     let (title, line) = (s.tr(title), what.line.map(|line| s.tr(line)));
     let narrow = width < IN_LINE;
-    // The page itself is wider: its shelves run on to the edge and under Up next.
     parts::part(&s.look, what.glyph, &title, line.as_deref(), act, narrow).w(width)
 }
 

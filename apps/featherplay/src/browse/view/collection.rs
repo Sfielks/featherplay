@@ -27,7 +27,7 @@ impl crate::browse::Browse {
 }
 
 /// How high the line over the rows is.
-pub(super) const TOOLS: f32 = 52.;
+pub(super) const TOOLS: f32 = crate::ui::tokens::height::LIST_HEAD;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Layout {
@@ -100,7 +100,7 @@ impl Layout {
             row()
                 .w_full()
                 .gap(16.)
-                .center_y()
+                .items_start()
                 .child(cover)
                 .child(text.grow(1.))
         } else {
@@ -487,6 +487,9 @@ pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>
         trn!("{n} song" | "{n} songs" % n)
     };
     let mut bar = row().w_full().h(TOOLS).center_y().gap(8.);
+    if choice.is_some() {
+        bar = bar.mb(space::TOOL_GAP);
+    }
     let playlist = data.list_id().is_some() && n > 0;
     if playlist && b.order.finding {
         return bar.child(super::find(s, width));

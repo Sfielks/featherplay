@@ -5,6 +5,41 @@ use featherplay_core::model::{TrackId, VideoType};
 use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
+pub(crate) fn page_sample(s: &mut State, kind: &str) {
+    match kind {
+        "all" => (),
+        "albums" => select_library(s, Tab::Albums),
+        "artists" => select_library(s, Tab::Artists),
+        "songs" => select_library(s, Tab::Songs),
+        "liked" => select_library(s, Tab::Liked),
+        "playlists" => select_library(s, Tab::Playlists),
+        "podcasts" => select_library(s, Tab::Podcasts),
+        "LM" | "MPSPPLLIpuogIsAZQ" => open(s, Detail::Playlist(PlaylistId(kind.into()))),
+        "own" => {
+            let Rows::Playlist(p) = &mut s.browse.content.groups[0].rows else {
+                unreachable!()
+            };
+            p.summary.owned = true;
+            p.editable = true;
+        }
+        "plain" => s.browse.content.top = None,
+        "Songs" => select_filter(s, SearchFilter::Songs),
+        "Albums" => select_filter(s, SearchFilter::Albums),
+        "Artists" => select_filter(s, SearchFilter::Artists),
+        "Videos" => select_filter(s, SearchFilter::Videos),
+        "Playlists" => select_filter(s, SearchFilter::Playlists),
+        "releases" => {
+            open(s, Detail::Artist(ArtistId("artist".into())));
+            crate::probe::wait(s, perf_ready).unwrap();
+            let more = s.browse.content.groups[1].more.clone().unwrap();
+            open(s, more);
+        }
+        _ => unreachable!("{kind}"),
+    }
+    crate::probe::wait(s, perf_ready).unwrap();
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn search_keeps_even_an_empty_answer_but_never_an_unfinished_one() {
     let mut s = crate::probe::start("search", true).unwrap();
@@ -1862,6 +1897,10 @@ fn history_artist_releases_keep_the_selected_kind() {
     }
     let left = rt.scroll_offset_f64(&albums(&rt.state)).unwrap().0;
     assert!(left > 0.);
+    // At this width a whole 164 point cover and its gap advance together.
+    let strip = rt.presented(&albums(&rt.state)).unwrap().0;
+    assert_eq!((strip[2] + 20.) % 184., 0.);
+    assert!((left % 184.).abs() < 0.1, "album strip stopped at {left}");
     rt.click("browse-more-1");
     wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state).unwrap());
     assert_eq!(rt.state.browse.content.groups[0].rows.len(), 11);

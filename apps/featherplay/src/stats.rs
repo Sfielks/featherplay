@@ -44,6 +44,12 @@ pub(crate) struct Position {
 }
 
 impl Stats {
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn hold_count(&mut self, loading: bool) {
+        self.invalidate();
+        self.loading = loading;
+    }
+
     pub(crate) fn position(&self) -> Position {
         Position {
             ask: self.ask,

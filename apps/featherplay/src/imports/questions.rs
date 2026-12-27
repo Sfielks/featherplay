@@ -31,7 +31,7 @@ pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
     let line = text(&line, Type::Text, s.look.ink2)
         .wrap_anywhere()
         .max_lines(3)
-        .pt(6.);
+        .pt(crate::ui::tokens::space::PAGE_GAP);
     col().w_full().grow(1.).min_h(0.).child(
         crate::ui::scroll("import-page")
             .w_full()

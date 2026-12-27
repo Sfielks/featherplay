@@ -562,6 +562,11 @@ pub(crate) fn at_place(s: &State, place: &Place) -> bool {
     s.library_live() && showing_place(s, place)
 }
 
+/// A discography starts with a title. Other detail pages lead with artwork.
+pub(crate) fn titled(s: &State) -> bool {
+    matches!(s.browse.detail, Some(Detail::Releases(_)))
+}
+
 /// Liked songs, with either of its lists.
 pub(crate) fn showing_liked(s: &State) -> bool {
     s.library() == Page::List && liked_is_open(s)

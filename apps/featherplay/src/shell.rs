@@ -368,7 +368,7 @@ fn content(
 ) -> El {
     let width = column.width;
     match s.library() {
-        Page::Home | Page::Explore | Page::History => home::view(s, cx, column, gutter, under),
+        Page::Home | Page::Explore | Page::History => home::view(s, cx, column, under),
         Page::Library | Page::Search | Page::List => browse::view(s, cx, column, gutter),
         Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
@@ -718,6 +718,7 @@ fn lead(s: &State) -> f32 {
         | Page::Account
         | Page::Settings => class.title_lead(),
         Page::Home if home::titled(s) => class.title_lead(),
+        Page::List if browse::titled(s) => class.title_lead(),
         Page::Import if crate::imports::titled(s) => class.title_lead(),
         _ => class.lead(),
     }
@@ -742,22 +743,23 @@ fn library(
     let shelf = s.library() == Page::Library;
     let gutter = class.inset();
     let room = (available - 2. * gutter).max(1.);
-    let mut column = crate::stage::Column::new(room, scene, settings.is_some());
-    // When the sidebar folds with Up next it gives some of the panel's
-    // width back to Home. Size continuous shelves for the closed position.
-    let under = if home::runs_on(s) {
-        let back = if class == Class::Wide && !s.settings.sidebar_collapsed {
-            sidebar::FULL - rail
-        } else {
-            0.
-        };
-        (scene.push() - back).max(0.)
-    } else {
-        0.
+    let mut column = crate::stage::Column::new(room, scene, settings.is_some(), side.retreat);
+    // Measure tiles once, before Up next and the sidebar divide the window.
+    let closed = match class {
+        Class::Narrow => 0.,
+        Class::Medium => sidebar::RAIL,
+        _ if s.settings.sidebar_collapsed => sidebar::RAIL,
+        _ => sidebar::FULL,
     };
+    let under = (scene.clear() - (closed - rail)).max(0.);
     let top = chrome::HEIGHT;
     let main_height = (height - top - class.page_end()).max(1.);
     s.sidebar.inline.clear();
+    s.queue.page.clear();
+    let slides = |el| crate::stage::slide(s, scene, side.retreat, el);
+    // Keep a disappearing list beside its sheet for the entire slide.
+    let leaving =
+        side.rail == 0. && side.retreat > 0. && (scene.side().moving() || scene.next().moving());
     let fold = side.within(s);
     let over = || {
         let top = sidebar::head(s, &fold, side.over());
@@ -788,13 +790,13 @@ fn library(
     let mut view = col().w_full().h_full();
     if let Some(header) = settings {
         view = view
-            .child(sheet::view(s, rail, scene.size))
-            .children(side.ways(s, height))
-            .child(header.settings(s, side, available, gutter))
+            .child(slides(sheet::view(s, rail, scene.size)))
+            .children(side.ways(s, height, leaving).map(slides))
+            .child(slides(header.settings(s, side, available, gutter)))
             .child(el().h(top));
     } else if let Some(header) = header {
         view = view
-            .child(side.rides(s, sheet::view(s, rail, scene.size)))
+            .child(slides(side.rides(s, sheet::view(s, rail, scene.size))))
             .child(over())
             .child(header.view(s, &fold));
     } else {
@@ -804,8 +806,8 @@ fn library(
     if settings.is_some() {
         // Under a key of its own, or it goes on from the sidebar's ground.
         body = body.child(el().key("settings-rail").w(rail));
-    } else if rail > 0. {
-        body = body.child(side.inline(s, height - chrome::HEIGHT));
+    } else if rail > 0. || leaving {
+        body = body.child(slides(side.inline(s, height - chrome::HEIGHT, leaving)));
     }
     if header.is_some() {
         let picks: f32 = if crate::playlists::has_picks(s) {
@@ -826,12 +828,12 @@ fn library(
         .key("page-content")
         .live_offset(&s.rise.translation)
         .live_opacity(&s.rise.opacity)
-        .w(available + under)
+        .w(available)
         .h(tall)
         .shrink_by(0.)
         .px(gutter + column.inset)
         .child(inside);
-    let mut page = col().key("page-end").w(available + under).child(page);
+    let mut page = col().key("page-end").w(available).child(page);
     let mut ends = Vec::new();
     if header.is_none() {
         page = page.h(tall);
@@ -854,7 +856,7 @@ fn library(
                 rail
             };
             let ground = (!bare).then_some(s.look.ground);
-            let rides = |el| side.rides(s, el);
+            let rides = |el| slides(side.rides(s, el));
             ends = controls::page_end(scene.size, (left, top), ground, rides);
         }
     }

@@ -1,5 +1,4 @@
-//! What the panel of Up next covers: shelves run on behind it, every other page
-//! ends at its line, and nothing that can be pressed stays out of reach.
+//! A page ends at the panel of Up next, including its shelves.
 use featherplay_store::CardSize;
 use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
@@ -54,15 +53,20 @@ fn nothing_stays_out_of_reach_behind_up_next() {
         // Without an account its page has only words.
         let empty = fixed.is_empty() && shelves.is_empty();
         assert!(!empty || page == Page::Account, "{page:?} is empty");
-        hidden.extend(fixed.into_iter().filter(|(right, _)| *right > LINE));
+        hidden.extend(
+            fixed
+                .into_iter()
+                .chain(shelves)
+                .filter(|(right, _)| *right > LINE),
+        );
     }
     assert!(hidden.is_empty(), "behind the panel: {hidden:#?}");
 
     visit(&mut rt, Page::Home);
     let [_, shelf] = ends(&rt);
     assert!(
-        shelf.iter().any(|(right, _)| *right > LINE),
-        "the shelves end at the panel"
+        !shelf.is_empty() && shelf.iter().all(|(right, _)| *right <= LINE),
+        "a shelf ran under the panel"
     );
     // The arrow goes on until the last cover stands beside the panel.
     for _ in 0..20 {

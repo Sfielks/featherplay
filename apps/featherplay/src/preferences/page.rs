@@ -373,7 +373,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, (width, height): (f32, f32), g
         prefs.first.set(None);
         open_section(&f, section(tab), column).w(frame)
     };
-    const AFTER_TITLE: f32 = 30.;
+    const AFTER_TITLE: f32 = crate::ui::tokens::space::PAGE_GAP;
     let heading = super::frame::section_name(s, frame);
     // Keep the only way to switch sections in reach on a small screen.
     let (heading, gap) = if super::beside(s) {

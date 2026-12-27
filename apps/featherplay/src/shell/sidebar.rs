@@ -244,6 +244,8 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
 
 /// It is laid out for where it comes to rest.
 pub(super) struct Layout {
+    /// Space the card or panel needs from a list that disappears entirely.
+    pub retreat: f32,
     /// What the page leaves free for it.
     pub rail: f32,
     pub edge: f32,
@@ -278,14 +280,35 @@ impl Layout {
         // Up next beside the library.
         let next = scene.side();
         let (width, height) = scene.size;
+        let closed = if class <= Class::Medium { RAIL } else { FULL };
+        let sections = closed + super::SEARCH_INSET - class.inset();
+        let free = if class == Class::Medium {
+            crate::stage::next_at(width)
+        } else {
+            width - crate::scene::PANEL
+        };
+        let cramped = |free: f32| {
+            class == Class::Medium && free - RAIL - 2. * class.inset() < class.library()
+        };
+        let mut retreat = 0.;
+        if !hidden && !cramped(width) && cramped(free) {
+            retreat = RAIL;
+        }
         let ways = (!hidden && s.library() == Page::Settings).then(|| {
+            retreat = if !s.settings.sidebar_collapsed
+                && width >= preferences::LISTED
+                && free < preferences::LISTED
+            {
+                sections
+            } else {
+                0.
+            };
             let free = width - scene.clear();
             // The form, title and field begin where the ordinary search does.
             let list = if free < preferences::LISTED || s.settings.sidebar_collapsed {
                 0.
             } else {
-                let rail = if class <= Class::Medium { RAIL } else { FULL };
-                rail + super::SEARCH_INSET - class.inset()
+                sections
             };
             let room = preferences::Room::new(list, free, height);
             s.preferences.room.set(room);
@@ -297,8 +320,7 @@ impl Layout {
         // narrow end even the rail would squeeze the actions off Home.
         let small = class == Class::Narrow
             || ways.is_some_and(|(_, narrow)| narrow)
-            || class == Class::Medium
-                && width - scene.clear() - RAIL - 2. * class.inset() < class.library();
+            || cramped(width - scene.clear());
         // The page keeps its share of the width beside Up next.
         let tight = class == Class::Wide
             && ways.is_none()
@@ -345,6 +367,7 @@ impl Layout {
         let shown = ways.is_none() && (rail > 0. || overlay);
         let fold = f32::from(folds);
         Self {
+            retreat,
             rail,
             short,
             edge: if shown && !small { edge(fold) } else { 0. },
@@ -386,7 +409,17 @@ impl Layout {
         }
     }
 
-    pub(super) fn inline(&self, s: &State, height: f32) -> El {
+    pub(super) fn inline(&self, s: &State, height: f32, leaving: bool) -> El {
+        if leaving {
+            let fold = Fold::still(s, true);
+            return el()
+                .key("sidebar-slot")
+                .absolute(-self.retreat, 0.)
+                .size(self.retreat, height)
+                .child(navigation(s, &fold, height, self.foot, None, None))
+                .inert()
+                .a11y_hidden();
+        }
         if self.overlay {
             el().w(self.rail).h(height)
         } else {
@@ -415,9 +448,16 @@ impl Layout {
     }
 
     /// The sections of Settings, where they have the room.
-    pub(super) fn ways(&self, s: &State, height: f32) -> Option<El> {
-        self.ways
-            .then(|| preferences::sections(s, height, self.head, self.foot))
+    pub(super) fn ways(&self, s: &State, height: f32, leaving: bool) -> Option<El> {
+        (self.ways || leaving).then(|| {
+            let width = if leaving { self.retreat } else { self.rail };
+            let list = preferences::sections(s, height, self.head, self.foot, width);
+            if leaving {
+                list.absolute(-width, 0.).inert().a11y_hidden()
+            } else {
+                list
+            }
+        })
     }
 
     pub(super) fn drawer(&self, s: &State, width: f32, height: f32) -> Option<El> {
@@ -506,7 +546,6 @@ pub(crate) struct Fold<'a> {
 }
 
 impl<'a> Fold<'a> {
-    #[cfg(all(test, feature = "probe"))]
     pub fn still(s: &'a State, rail: bool) -> Self {
         let fold = f32::from(rail);
         let now = At {

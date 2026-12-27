@@ -7,6 +7,11 @@ use rune::{El, Family, TextStyle};
 use super::{font, look::Look};
 
 pub(crate) mod space {
+    /// From the page name to tabs or the first row, and below the tabs.
+    pub(crate) const PAGE_GAP: f32 = 14.;
+    /// A centred tab already has ten points on either side in a tool row.
+    pub(crate) const TOOL_GAP: f32 =
+        PAGE_GAP - (super::height::LIST_HEAD - super::height::TAB) * 0.5;
     /// How far a row's ground, and a tab's, reaches past the page's text.
     pub(crate) const ROW_REACH: f32 = 10.;
     pub(crate) const TAB_REACH: f32 = 12.;
@@ -17,6 +22,7 @@ pub(crate) mod space {
 
 /// Heights of the parts that are built once.
 pub(crate) mod height {
+    pub(crate) const PAGE_TITLE: f32 = 34.;
     pub(crate) const SONG: f32 = 56.;
     /// A song on an album: its number stands where the cover would.
     pub(crate) const ALBUM_SONG: f32 = 48.;
@@ -100,7 +106,7 @@ impl Type {
                 .tracking(tracking * size)
         };
         match self {
-            Self::PageTitle => title(28., 34., -0.02),
+            Self::PageTitle => title(28., height::PAGE_TITLE, -0.02),
             Self::SmallTitle => title(22., 27., -0.02),
             Self::SongTitle => title(26., 31., -0.02),
             Self::LongSongTitle => title(17., 22., -0.01),

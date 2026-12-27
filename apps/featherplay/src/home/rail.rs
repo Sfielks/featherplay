@@ -24,8 +24,6 @@ pub(super) struct Rail {
     pub columns: usize,
     pub per_page: usize,
     pub step: f32,
-    /// What it shows past its width fades out, where something stands beside it.
-    pub fades: bool,
     /// Every column is a page of its own, and it never stops between two.
     pub pages: bool,
     /// How far a card's ground goes past it, which the first one needs too.
@@ -233,15 +231,12 @@ impl Rail {
         let pos = offsets
             .entry(self.index)
             .or_insert_with(|| Position::new(self.step));
-        // Explore also settles on a whole column after a horizontal gesture.
-        if self.pages || s.home.tab != super::Tab::Feed {
-            if !matches!(action, Move::Wheel(_)) {
-                pos.turn(goal, now, duration == 0.);
-                return;
-            }
-            let page = pos.lands.map_or(previous, |(page, _)| page);
-            pos.lands = Some((page, now + duration + 0.12));
+        if !matches!(action, Move::Wheel(_)) {
+            pos.turn(goal, now, duration == 0.);
+            return;
         }
+        let page = pos.lands.map_or(previous, |(page, _)| page);
+        pos.lands = Some((page, now + duration + 0.12));
         pos.goal = goal;
         if duration == 0. || goal == pos.at {
             // Inside a column, successive touchpad deltas change neither
@@ -253,22 +248,14 @@ impl Rail {
             pos.glide = None;
             pos.place(goal);
         } else {
-            pos.glide = Some(match action {
-                Move::Page(_) | Move::To(_) => Travel::Page {
-                    from: pos.at,
-                    start: now,
-                },
-                Move::Wheel(_) => {
-                    // Carry the current velocity only between wheel steps.
-                    // Taking over a page slide starts at its displayed edge.
-                    let (mut curve, from) = match pos.glide.take() {
-                        Some(Travel::Wheel(curve)) => (curve, previous),
-                        _ => (crate::wheel::Glide::default(), pos.at),
-                    };
-                    curve.turn(f64::from(goal - from), now, duration);
-                    Travel::Wheel(curve)
-                }
-            });
+            // Carry the current velocity only between wheel steps.
+            // Taking over a page slide starts at its displayed edge.
+            let (mut curve, from) = match pos.glide.take() {
+                Some(Travel::Wheel(curve)) => (curve, previous),
+                _ => (crate::wheel::Glide::default(), pos.at),
+            };
+            curve.turn(f64::from(goal - from), now, duration);
+            pos.glide = Some(Travel::Wheel(curve));
         }
     }
 
@@ -290,7 +277,7 @@ impl Rail {
         let next = self.goal(pos.at, &Move::Wheel(-dx));
         let needs_layout = pos.glide.take().is_some() || !same_column(pos.at, next);
         let moved = next != pos.at;
-        if (self.pages || s.home.tab != super::Tab::Feed) && moved {
+        if moved {
             // `poll_rail` moves this on for as long as it is pulled.
             let page = pos.lands.map_or(pos.goal, |(page, _)| page);
             pos.lands = Some((page, 0.));
@@ -386,13 +373,11 @@ impl Rail {
         parts::felt(button.child(face.group_fill(t.selected())), 0.96)
     }
 
-    /// Keep a clipped Home preview at either end clickable, but only whole columns
-    /// in the keyboard order. Mount the path to the destination on input.
+    /// Only whole columns enter the keyboard order. Mount the path to the destination on input.
     pub(super) fn view(
         self,
         s: &State,
         width: f32,
-        bleed: f32,
         height: f32,
         heading: El,
         column: impl Fn(usize, bool) -> El,
@@ -408,11 +393,8 @@ impl Rail {
         if let Some(pos) = s.home.offsets.borrow_mut().get_mut(&self.index) {
             if pos.step != self.step || pos.goal > last || pos.at > last {
                 pos.step = self.step;
-                pos.goal = pos.goal.min(last);
-                if s.home.tab != super::Tab::Feed {
-                    pos.goal = pos.goal.round();
-                    pos.lands = None;
-                }
+                pos.goal = pos.goal.min(last).round();
+                pos.lands = None;
                 pos.glide = None;
                 pos.place(pos.goal);
             }
@@ -423,7 +405,7 @@ impl Rail {
         }
         // Rounding up both the span and the furthest offset covers every
         // partial column, including live wheel moves within the same column.
-        let visible = ((width + bleed) / self.step).ceil() as usize;
+        let visible = self.per_page;
         let start = at.min(goal).floor() as usize;
         let end = (at.max(goal).ceil() as usize + visible).min(self.columns);
         for i in start..end {
@@ -435,29 +417,19 @@ impl Rail {
             let x = left + i as f32 * self.step;
             strip = strip.child(column(i, whole).absolute(x, 0.));
         }
-        let wide = left + width + bleed + ring;
-        let mut window = row()
-            .size(wide, height + 2. * ring)
+        let window = row()
+            .size(width + 2. * left, height + 2. * ring)
             .pt(ring)
             .ml(-left)
             .my(-ring)
             .clip_soft(0.);
-        if self.fades {
-            window = window.mask_fade_x(0., bleed / wide);
-        }
         let mut block = rune::col()
             .key(format!("home-rail-{}", self.index))
-            .w(width + bleed)
+            .w(width)
             .child(heading)
             .child(window.child(strip));
         if last > 0. {
-            let held = ["prev", "next"].map(|id| s.holds(&format!("shelf-{id}-{}", self.index)));
             let arrows = row().key("shelf-arrows").absolute(width - 76., -4.);
-            let arrows = if s.home.tab != super::Tab::Feed || held.contains(&true) {
-                arrows
-            } else {
-                arrows.group_opacity(0., 1.)
-            };
             let arrows = arrows
                 .child(self.arrow(s, false, goal > EPS))
                 .child(self.arrow(s, true, goal < last - EPS));
@@ -487,7 +459,6 @@ mod tests {
             columns: 13,
             per_page: 4,
             step: 188.,
-            fades: false,
             pages: false,
             reach: 0.,
         };
@@ -530,9 +501,9 @@ mod tests {
         assert!(!focusable(&rt, "home-play-0-4"));
         assert!(!focusable(&rt, "shelf-prev-0"));
         assert!(focusable(&rt, "shelf-next-0"));
-        // Four whole cards and one clipped preview. The sixth is out of sight.
+        // The next page should start off screen, including the first caption.
         let keys = rt.elements().into_iter().filter_map(|e| e.key);
-        assert_eq!(keys.filter(|k| k.starts_with("home-card-0-")).count(), 5);
+        assert_eq!(keys.filter(|k| k.starts_with("home-card-0-")).count(), 4);
         rt.pointer_move(x, y);
         rt.wheel_event(
             WheelEvent::new(-60., 0.)
@@ -567,12 +538,20 @@ mod tests {
                 .notch(true)
                 .ticks(Some(-1.)),
         );
-        rt.frame(0.2);
-        assert!(rt.scroll_offset_f64("home-feed").unwrap().1 > 0.);
+        // Check the two axes before the horizontal release delay expires.
+        rt.frame(0.06);
         assert!((x - first(&rt) - 74.5).abs() < 0.1);
+        rt.frame(0.14);
+        assert!(rt.scroll_offset_f64("home-feed").unwrap().1 > 0.);
 
-        // A primary press stops physical-wheel motion even off the shelf.
+        // Once the touchpad rests, finish on a whole column.
         rt.frame(0.5);
+        rt.frame(0.5);
+        assert_eq!(rt.find("home-card-0-1").unwrap().0, x);
+        rt.click("shelf-prev-0");
+        rt.frame(0.5);
+        assert_eq!(first(&rt), x);
+        // A primary press stops physical-wheel motion even off the shelf.
         rt.wheel_event(
             WheelEvent::new(-60., 0.)
                 .at(x, y)
@@ -583,12 +562,17 @@ mod tests {
             rt.frame(0.015);
         }
         let frozen = first(&rt);
-        assert!((x - frozen - 100.75).abs() < 0.1);
+        assert!((x - frozen - 26.25).abs() < 0.1);
         rt.pointer_down(1., 1.);
         rt.frame(0.);
         rt.pointer_up(1., 1.);
         rt.frame(0.2);
         assert_eq!(first(&rt), frozen);
+        rt.frame(0.5);
+        rt.frame(0.5);
+        assert_eq!(rt.find("home-card-0-1").unwrap().0, x);
+        rt.click("shelf-prev-0");
+        rt.frame(0.5);
 
         // The pointer can cross into another shelf after Rune's 100 ms
         // lock expires but before the original 180 ms wheel glide lands.
@@ -620,8 +604,18 @@ mod tests {
                 .ticks_x(Some(3.))
                 .notch(true),
         );
-        rt.frame(0.2);
-        assert!((first(&rt) - frozen).abs() < 0.1);
+        rt.frame(0.09);
+        assert!(
+            first(&rt) > x - 180.,
+            "the reverse gesture did not move the shelf"
+        );
+        rt.frame(0.25);
+        rt.frame(0.5);
+        assert!(
+            (first(&rt) - x).abs() < 0.1,
+            "returned to {}, expected {x}",
+            first(&rt)
+        );
 
         // Four whole cards fit. Click again while the first page is in flight.
         rt.click("shelf-next-0");
@@ -647,8 +641,8 @@ mod tests {
             turn(&mut rt, x, y);
             rt.frame(0.02);
         }
-        assert!((rt.find("home-card-1-0").unwrap().0 - (x2 - 60.)).abs() < 0.1);
-        assert!((rt.find("home-card-0-4").unwrap().0 - (x - 60.)).abs() < 0.1);
+        assert_eq!(rt.find("home-card-1-1").unwrap().0, x2);
+        assert_eq!(rt.find("home-card-0-5").unwrap().0, x);
         rt.click("home-card-0-5");
         rt.frame(0.);
         assert_eq!(rt.state.page, crate::Page::List);
@@ -656,7 +650,7 @@ mod tests {
     }
 }
 
-/// What the pointer pressed has the focus, and is not to be lost from sight with it.
+/// A row action follows focus. A paging arrow stays visible even without it.
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
@@ -666,7 +660,16 @@ fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
         ("still-home", "shelf-next-"),
         ("still-playlist", "browse-like-0-0"),
     ] {
-        let s = crate::probe::start(page, true).unwrap();
+        let mut s = crate::probe::start(page, true).unwrap();
+        // Clicking an unfilled heart would pin it to the row even without focus.
+        let _ratings = if page == "still-playlist" {
+            let id = crate::browse::playlist(&s).unwrap().tracks[0].id.clone();
+            crate::menus::confirm_rating(&mut s, &id, featherplay_core::model::LikeStatus::Like);
+            // Hold the answer so the offline service can't undo the press.
+            Some(s.transport.capture_actions())
+        } else {
+            None
+        };
         let mut rt = crate::browse::tests::window(s, (1100., 1400.));
         rt.frame(0.25);
         let mut keys = rt.elements().into_iter().filter_map(|e| e.key);
@@ -688,7 +691,16 @@ fn a_button_that_only_shows_with_the_pointer_stays_while_it_has_the_focus() {
         let focus = rt.presented_focus_key().unwrap();
         assert_eq!(focus.split('-').next(), key.split('-').next());
         rt.update(|_, tx| tx.focus("settings", false));
-        assert_eq!(shown(&mut rt), 0., "{key} without it");
-        assert_eq!(rt.presented_focus_key(), Some("settings"));
+        let opacity = shown(&mut rt);
+        assert_eq!(rt.presented_focus_key().as_deref(), Some("settings"));
+        assert!(!rt.state.holds(key));
+        if page == "still-playlist" {
+            let track = &crate::browse::playlist(&rt.state).unwrap().tracks[0];
+            assert_eq!(
+                crate::menus::rating(&rt.state, track),
+                featherplay_core::model::LikeStatus::Indifferent
+            );
+        }
+        assert_eq!(opacity, f32::from(page == "still-home"), "{key} without it");
     }
 }

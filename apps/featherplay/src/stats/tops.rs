@@ -185,7 +185,10 @@ fn song_row(s: &State, width: f32, generation: u64, i: usize) -> El {
     }
     // The trailing number gives way to More on hover.
     let last = if narrow { &count } else { &time };
-    let last = body(t, last).color(t.dim).w(96.).align(Align::End);
+    let last = body(t, last)
+        .color(t.dim)
+        .w(120. - crate::ui::tokens::space::ROW_REACH)
+        .align(Align::End);
     let last = if pick.held(s) {
         last.opacity(0.)
     } else {
