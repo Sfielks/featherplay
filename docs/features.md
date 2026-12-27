@@ -52,6 +52,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   or large cards. **Show library as a list** in Settings > Look does the same
   (by [Sfielks](https://github.com/Sfielks),
   [#33](https://github.com/candygoogy/featherplay/pull/33)).
+- If Google asks for consent partway through a list, you can still use the rows that
+  loaded. Choose **Open in browser** to review your choices, then refresh the list.
 - In **Library > Podcasts**, open a saved show or look for **New episodes** and
   **Episodes for later** when available. Start an unfinished episode again to pick up
   where you left off on this PC.

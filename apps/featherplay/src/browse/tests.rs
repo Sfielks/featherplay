@@ -841,6 +841,35 @@ fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn consent_on_a_later_library_page_keeps_the_rows_and_browser_action() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for tab in [Tab::Playlists, Tab::All] {
+        let mut s = crate::probe::start("library", true).unwrap();
+        let rows = s.browse.content.groups[0].rows.len();
+        assert!(rows > 0);
+        select_library(&mut s, tab);
+        let (visit, source) = (s.browse.generation, s.source());
+        let mut short = Content::single(Rows::Cards(vec![]));
+        short.partial = true;
+        short.consent_required = true;
+        let (update, result) = if tab == Tab::All {
+            (
+                Update::Shelf(0, short),
+                Err(ApiError::Network("offline".into())),
+            )
+        } else {
+            (Update::Loaded(short), Ok(()))
+        };
+        receive(&mut s, visit, source.clone(), update);
+        receive(&mut s, visit, source, Update::End(result));
+        assert_eq!(s.browse.content.groups[0].rows.len(), rows);
+        let rt = still(s, (1100., 760.));
+        assert!(rt.find("review-consent").is_some(), "{tab:?}");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn session_check_offers_the_matching_library_action() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (error, title, action, label) in [

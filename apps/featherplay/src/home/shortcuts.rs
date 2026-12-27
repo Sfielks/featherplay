@@ -670,8 +670,11 @@ impl Home {
             })
             .collect();
         let complete = sc.refreshed[slot];
-        (complete || !rows.is_empty())
-            .then_some(featherplay_ytm::api::LibraryRead { rows, complete })
+        (complete || !rows.is_empty()).then_some(featherplay_ytm::api::LibraryRead {
+            rows,
+            complete,
+            error: None,
+        })
     }
 
     /// The account's own playlists, the likeliest for one more song first, at most this many,

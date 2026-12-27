@@ -274,7 +274,11 @@ fn partial_artist_replies_keep_unseen_rows_until_the_list_is_complete() {
             &mut s,
             slot,
             LibraryList::Artists,
-            LibraryRead { rows, complete },
+            LibraryRead {
+                rows,
+                complete,
+                error: None,
+            },
             std::time::Instant::now(),
         );
         let sc = &s.home.shortcuts;

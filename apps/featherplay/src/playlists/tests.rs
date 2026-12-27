@@ -415,15 +415,7 @@ fn add_keeps_known_destinations_while_asking_again() {
     assert_eq!(ids(&s), ["PLgarden"]);
     for (name, owned) in [("PLriver", true), ("PLgarden", false)] {
         let rows = vec![summary(name, owned)];
-        destinations_read(
-            &mut s,
-            revision,
-            asked,
-            Ok(LibraryRead {
-                rows,
-                complete: false,
-            }),
-        );
+        destinations_read(&mut s, revision, asked, Ok(LibraryRead::partial(rows)));
         if owned {
             assert_eq!(ids(&s), ["PLgarden", "PLriver"]);
             assert_eq!(s.playlists.revision, revision);

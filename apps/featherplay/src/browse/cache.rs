@@ -186,6 +186,7 @@ async fn track_list(
     });
     Ok(Content {
         partial: !result.complete,
+        consent_required: matches!(result.error, Some(ApiError::ConsentRequired)),
         cache: pending,
         ..Content::single(Rows::Tracks(shared))
     })
@@ -252,6 +253,7 @@ async fn list<T: Listed + Clone + DeserializeOwned + Serialize + Send + 'static>
     });
     Ok(Content {
         partial: !result.complete,
+        consent_required: matches!(result.error, Some(ApiError::ConsentRequired)),
         cache: pending,
         ..Content::single(rows(result.rows))
     })
@@ -291,10 +293,7 @@ pub(super) async fn through_disk(
         tab: Tab::Albums,
         read: false,
     };
-    let read = LibraryRead {
-        rows,
-        complete: true,
-    };
+    let read = LibraryRead::complete(rows);
     let visit: Visit<'_> = Some((cache, &mut |_| panic!("already showing a list")));
     let cards = |rows| data::cards(rows, HomeItem::Album);
     let mut list = list(visit, LibraryList::Albums, ready(Ok(read)), cards)
@@ -374,6 +373,7 @@ mod tests {
                     artist(if complete { "saved" } else { "partial" }),
                 ],
                 complete,
+                error: (!complete).then_some(ApiError::ConsentRequired),
             };
             let mut content = list(
                 Some((visit(false), &mut |_| panic!("already showing a list"))),
@@ -384,6 +384,7 @@ mod tests {
             .await
             .unwrap();
             assert!(!content.preview);
+            assert_eq!(content.consent_required, !complete);
             assert!(content.accept_cache(|data| browse.mend(Tab::Artists, data, complete)));
         }
         assert!(task::writes_done(Duration::from_secs(10)).await);

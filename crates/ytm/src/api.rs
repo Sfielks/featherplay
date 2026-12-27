@@ -96,6 +96,8 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a
 pub struct LibraryRead<T> {
     pub rows: T,
     pub complete: bool,
+    /// What stopped a continuation. A page limit has no service error.
+    pub error: Option<ApiError>,
 }
 
 impl<T> LibraryRead<T> {
@@ -103,13 +105,15 @@ impl<T> LibraryRead<T> {
         Self {
             rows,
             complete: true,
+            error: None,
         }
     }
 
-    fn partial(rows: T) -> Self {
+    pub fn partial(rows: T) -> Self {
         Self {
             rows,
             complete: false,
+            error: None,
         }
     }
 
@@ -117,6 +121,7 @@ impl<T> LibraryRead<T> {
         LibraryRead {
             rows: wrap(self.rows),
             complete: self.complete,
+            error: self.error,
         }
     }
 }
@@ -1409,7 +1414,10 @@ fn so_far<T>(
         pages + 1,
         items.len()
     );
-    Ok(LibraryRead::partial(items))
+    Ok(LibraryRead {
+        error: Some(e),
+        ..LibraryRead::partial(items)
+    })
 }
 
 /// A list longer than `MAX_PAGES` pages: said in the log, as it's cut there.
@@ -1519,6 +1527,11 @@ mod paging_tests {
         let read = so_far(rows.clone(), 1, net, "x").unwrap();
         assert_eq!(read.rows, rows);
         assert!(!read.complete);
+        let consent = so_far(rows.clone(), 1, ApiError::ConsentRequired, "x").unwrap();
+        assert_eq!(consent.rows, rows);
+        assert!(!consent.complete);
+        assert_eq!(consent.error, Some(ApiError::ConsentRequired));
+        assert_ne!(consent.error, read.error);
         assert!(matches!(
             so_far(rows, 1, ApiError::AuthExpired, "x"),
             Err(ApiError::AuthExpired)

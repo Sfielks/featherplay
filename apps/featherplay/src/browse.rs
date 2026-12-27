@@ -264,6 +264,18 @@ impl Order {
 }
 
 impl Browse {
+    /// Keep a continuation's advice even when we already have a longer list.
+    fn accept_rows(&mut self, data: &mut Content, tab: Option<Tab>) -> bool {
+        let fresh = !data.partial && !data.preview;
+        if !data.accept_cache(|data| tab.map_or_else(Vec::new, |tab| self.mend(tab, data, fresh))) {
+            return false;
+        }
+        if data.consent_required {
+            self.error = Some(ApiError::ConsentRequired);
+        }
+        true
+    }
+
     pub(crate) fn loading(&self) -> bool {
         self.task.is_some()
     }
@@ -1199,8 +1211,10 @@ fn start_shelves(s: &mut State, generation: u64, source: Arc<Source>) {
     s.browse.task = Some(task::boxed_on(&s.transport.runtime, async move {
         let mut result = Ok(());
         while let Some(read) = reads.join_next().await {
-            if let Ok(Err(error)) = read {
-                result = result.and(Err(error));
+            if let Ok(Err(error)) = read
+                && (result.is_ok() || matches!(error, ApiError::ConsentRequired))
+            {
+                result = Err(error);
             }
         }
         post.send(move |s: &mut State| receive(s, generation, source, Update::End(result)));
@@ -1322,10 +1336,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             let cached = data.preview;
             let complete = !data.partial;
             let tab = (library == Page::Library).then_some(b.tab);
-            let mend = |data: &mut Content| {
-                tab.map_or_else(Vec::new, |tab| b.mend(tab, data, complete && !cached))
-            };
-            if !data.accept_cache(mend) {
+            if !b.accept_rows(&mut data, tab) {
                 return;
             }
             if !cached {
@@ -1366,8 +1377,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         Update::Shelf(i, mut data) if active && b.content.all => {
             let (cached, complete) = (data.preview, !data.partial);
             let fresh = !cached || matches!(&*origin, Source::Unreachable);
-            let mend = |data: &mut Content| b.mend(Tab::SHELVES[i], data, complete && !cached);
-            if !data.accept_cache(mend) {
+            if !b.accept_rows(&mut data, Some(Tab::SHELVES[i])) {
                 return;
             }
             let Some(next) = data.groups.pop() else {
@@ -1470,7 +1480,13 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if active {
                 b.task = None;
                 b.tried = None;
-                b.error = result.err();
+                // A failed shelf must not hide another list's browser action.
+                if let Err(error) = result
+                    && (b.error.is_none()
+                        || matches!(error, ApiError::AuthExpired | ApiError::SignInRequired))
+                {
+                    b.error = Some(error);
+                }
                 if b.error.is_none()
                     && !b.content.partial
                     && !b.content.podcast

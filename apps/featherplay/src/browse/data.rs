@@ -39,6 +39,7 @@ pub(super) struct Content {
     pub releases: Option<Box<ReleaseGrid>>,
     pub podcast: bool,
     pub partial: bool,
+    pub consent_required: bool,
     /// The Library's All: a group for each kind.
     pub all: bool,
     pub dated: bool,
