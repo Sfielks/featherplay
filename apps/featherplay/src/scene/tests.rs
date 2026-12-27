@@ -1171,9 +1171,11 @@ fn what_has_the_focus_is_never_under_a_message() {
         settle(&mut rt);
         let list = super::list(&rt.state);
         let rest = |rt: &mut Runtime<State>| {
-            for _ in 0..10 {
-                rt.frame(FRAME);
-            }
+            // Start the movement, give its first step a normal frame, then
+            // advance to the same tenth frame. Only layout and focus are read.
+            rt.step_headless(FRAME);
+            rt.step_headless(FRAME);
+            rt.step_headless(8. * FRAME);
         };
         // However long it is, its button has its room.
         let bar = rt.presented("player-bar").unwrap().0[1];
