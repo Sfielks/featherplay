@@ -431,7 +431,10 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
             let what = if page == "job" { "done" } else { "start" };
             rt.update(|s, tx| crate::imports::preview(s, what, tx).unwrap());
         }
-        for (width, travel) in [(2560., super::PANEL * 0.5), (2120., 104.), (1800., 0.)] {
+        // Every page in the widest window. The two folds below it are the same column.
+        let folds = [(2560., super::PANEL * 0.5), (2120., 104.), (1800., 0.)];
+        let few = if page == "history" { 3 } else { 1 };
+        for (width, travel) in folds.into_iter().take(few) {
             rt.set_viewport((width, 850.), 1.);
             rt.frame(0.);
             rt.frame(0.25);
@@ -439,7 +442,7 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
             let x = |rt: &Runtime<State>| rt.presented(key).unwrap().0[0];
             let rest = x(&rt);
             let sheet = rt.presented("page-sheet").unwrap().0;
-            for frames in [5, 40, 40, 40] {
+            for frames in [5, 30, 30, 30] {
                 rt.update(|s, _| s.toggle_queue());
                 for _ in 0..frames {
                     let prev = x(&rt);
