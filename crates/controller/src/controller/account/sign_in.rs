@@ -36,7 +36,7 @@ fn clear_requested(paths: &Paths) -> io::Result<bool> {
     let path = marker(paths);
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Ok(meta) if !meta.is_file() || meta.len() == 0 => Ok(false),
+        Ok(meta) if !meta.is_file() || meta.len() != CLEAR.len() as u64 => Ok(false),
         Err(e) => Err(e),
         Ok(_) => Ok(featherplay_store::read_cache(&path, CLEAR.len())? == CLEAR),
     }
