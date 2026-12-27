@@ -65,18 +65,20 @@ fn main() -> std::process::ExitCode {
     #[cfg(not(feature = "probe"))]
     let result = launch::run();
     if let Err(message) = result {
-        log::error!("{message}");
-        featherplay_controller::diagnostics::flush();
-        #[allow(
-            clippy::print_stderr,
-            reason = "Report startup failures to the invoking shell"
-        )]
-        {
-            eprintln!("{message}");
-        }
+        failed(&message);
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[allow(
+    clippy::print_stderr,
+    reason = "Report startup failures to the invoking shell"
+)]
+fn failed(message: &str) {
+    log::error!("{message}");
+    featherplay_controller::diagnostics::flush();
+    eprintln!("{message}");
 }
 
 #[cfg(all(test, windows, target_env = "msvc"))]

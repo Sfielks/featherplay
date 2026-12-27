@@ -53,12 +53,19 @@ static LAST: Mutex<Option<Arc<Shutdown>>> = Mutex::new(None);
 #[cfg(any(test, not(feature = "probe")))]
 pub(crate) fn last() {
     let shutdown = LAST.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(Err(error)) = shutdown.map(|s| s.stop()) {
+    if let Some(Err(error)) = shutdown.as_ref().map(|s| s.stop()) {
         featherplay_controller::log!("{error}");
     }
-    // After Ctrl+C the controller ended before the window's own last saves.
+    // A controller that fell over ended before the window's own last saves.
     if !featherplay_controller::task::finish_writes(Duration::from_secs(3)) {
         featherplay_controller::log!("quit: saves still running; not waiting longer");
+    }
+    // Rune would end it with success, and `main` never hears of this.
+    #[cfg(not(feature = "probe"))]
+    if let Some(Err(error)) = shutdown.map(|s| s.startup.check()) {
+        crate::failed(&error);
+        rune::exit_deadline(Duration::from_secs(2));
+        std::process::exit(1);
     }
     featherplay_controller::diagnostics::flush();
 }

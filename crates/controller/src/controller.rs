@@ -103,6 +103,9 @@ use room_songs::Word;
 const FLUSH_SCROBBLES: Duration = Duration::from_secs(5 * 60);
 /// The longest quit waits for the saves still queued: a few small files, fsynced.
 const QUIT_WRITES: Duration = Duration::from_secs(3);
+/// How long a quit asked for elsewhere waits for the window, which has changes of its own to
+/// hand over first.
+const QUIT_WINDOW: Duration = Duration::from_secs(3);
 
 /// The rows on screen resolved ahead of a click at most (`Action::Prepare`), the top first.
 pub const PREPARE_ROWS: usize = 12;
@@ -262,7 +265,7 @@ impl Controller {
         Box::pin(Self::start_for_test(paths, ui, settings, resolver))
     }
 
-    /// Runs until Ctrl+C or `UiCommand::Quit`, then saves the session. Boxed as `start` is.
+    /// Runs until the window quits, then saves the session. Boxed as `start` is.
     #[inline(never)]
     pub fn run(self) -> Boxed<()> {
         Box::pin(self.run_here())
@@ -335,6 +338,7 @@ impl Controller {
         // A handler that couldn't be installed reports it once; it mustn't read as Ctrl+C
         // (a release build has no console to press it in).
         let mut ctrl_c_live = true;
+        let mut leave_by = None;
         loop {
             // Paused, idle or stopped, nothing wakes this loop but its inputs.
             let wanted = self.player.needs_ticks();
@@ -373,13 +377,19 @@ impl Controller {
             let words_at = words_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {
                 pressed = &mut ctrl_c, if ctrl_c_live => {
+                    ctrl_c_live = false;
                     if let Err(e) = pressed {
                         log!("Ctrl+C handler: {e}");
-                        ctrl_c_live = false;
                     } else {
                         log!("Ctrl+C");
-                        break;
+                        leave_by = Some(self.ask_window_to_quit());
                     }
+                }
+                _ = tokio::time::sleep_until(leave_by.unwrap_or_else(tokio::time::Instant::now)),
+                    if leave_by.is_some() =>
+                {
+                    log!("quit: the window didn't answer");
+                    break;
                 }
                 _ = tokio::time::sleep_until(tick_at), if ticking => {
                     self.timer_tick();
@@ -406,11 +416,15 @@ impl Controller {
                 Some(msg) = self.rx.recv() => self.message(msg),
                 cmd = self.ui.commands.recv() => {
                     // `None`: every sender is gone, so the UI has shut down.
-                    let cmd = cmd.unwrap_or(UiCommand::Quit);
+                    let Some(cmd) = cmd else {
+                        log!("the window is gone");
+                        break;
+                    };
                     log!("ui command {cmd:?}");
                     match cmd {
                         UiCommand::Show => (self.ui.events)(UiEvent::ShowWindow),
-                        UiCommand::Quit => break,
+                        UiCommand::Quit if leave_by.is_some() => {}
+                        UiCommand::Quit => leave_by = Some(self.ask_window_to_quit()),
                         other => self.api_command(other),
                     }
                 }
@@ -425,6 +439,11 @@ impl Controller {
             self.sleep_check();
         }
         self.quit().await;
+    }
+
+    fn ask_window_to_quit(&self) -> tokio::time::Instant {
+        (self.ui.events)(UiEvent::Quit);
+        tokio::time::Instant::now() + QUIT_WINDOW
     }
 
     async fn quit(&mut self) {

@@ -530,7 +530,8 @@ volume, the desktop lyrics' place and the window's place. Windows also calls it 
 whether it may shut down, and may call that off, so it stops nothing. `transport::last` runs
 only when the process ends. It has the controller quit in its own order (leave the room, the
 last play, the session, the queued writes) for at most 12 seconds, then waits for writes and
-the log. `Drop for State` does the same when Rune returns with an error. A second launch in
+the log. Ctrl+C and a desktop's Quit reach the controller first: it asks the window to quit
+(`UiEvent::Quit`) and goes on for up to 3 seconds, so the window's changes still arrive. `Drop for State` does the same when Rune returns with an error. A second launch in
 that time gets no answer, waits for the first to end and starts.
 
 ## How a click becomes sound

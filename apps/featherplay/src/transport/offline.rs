@@ -255,3 +255,22 @@ fn demo_playback_and_desktop_commands_wake_the_window() {
         mpsc::TryRecvError::Disconnected
     );
 }
+
+/// A desktop's Quit takes the way of Ctrl+C: the window's last change still arrives.
+#[test]
+fn a_quit_from_elsewhere_asks_the_window_first() {
+    use super::{Transport, UiCommand};
+
+    let transport = Transport::offline(Arc::new(|| {}), FixtureSet::Demo).unwrap();
+    let next = || {
+        let wait = Duration::from_secs(10);
+        transport.events.recv_timeout(wait).unwrap()
+    };
+    transport.commands.send(UiCommand::Quit).unwrap();
+    while !matches!(next(), UiEvent::Quit) {}
+    let (value, save, asked) = (0.37, true, 7);
+    let volume = Action::SetVolume { value, save, asked };
+    transport.actions.send(volume).unwrap();
+    while !matches!(next(), UiEvent::Player(p) if p.volume_asked == asked) {}
+    transport.stop().unwrap();
+}

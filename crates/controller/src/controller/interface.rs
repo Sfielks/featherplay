@@ -378,6 +378,9 @@ pub enum UiEvent {
     Unreachable,
     /// The tray icon or its menu asked for the window.
     ShowWindow,
+    /// Ctrl+C or a desktop's Quit. The window saves what it holds and answers with
+    /// `Action::Quit`.
+    Quit,
     /// Sign-in, session and Last.fm news for the account pages.
     AccountNotice(account::AccountEvent),
     /// The Discord connection, for Settings.

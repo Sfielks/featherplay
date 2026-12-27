@@ -1237,6 +1237,10 @@ impl State {
         let mut changed = starting;
         for i in 0..64 {
             match self.transport.events.try_recv() {
+                Ok(UiEvent::Quit) => {
+                    self.quit = true;
+                    break;
+                }
                 Ok(event) => {
                     self.event(event);
                     changed = true;
