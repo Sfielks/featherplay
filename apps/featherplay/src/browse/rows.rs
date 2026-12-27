@@ -516,9 +516,15 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
         },
         ..Default::default()
     };
+    let key = format!(
+        "browse-card-{}-{}-{}",
+        pick.group,
+        pick.index,
+        data::card_id(item)
+    );
     let button = list::card(
         &s.look,
-        Say::new("browse-card", &name),
+        Say::new(&key, &name),
         face,
         image.radius(frame.corner(size)),
         play,
@@ -528,7 +534,9 @@ fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
     .label(&label)
     .on_secondary_press(crate::menus::opener::secondary(menu))
     .on_press(move |s: &mut State| pick.activate(s, Action::Play));
-    super::watch_card(s, button, item)
+    // The virtual cell's key changes on every read. Keep the focus target
+    // inside it, as for songs, so Back can find the same result again.
+    el().w(size).child(super::watch_card(s, button, item))
 }
 
 fn song(s: &State, track: &Track, width: f32, pick: Pick) -> El {

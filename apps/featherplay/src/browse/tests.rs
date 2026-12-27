@@ -1636,6 +1636,77 @@ fn enter_opens_the_album_at_play_and_back_returns_to_the_result() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn back_from_a_search_card_opens_the_same_result_again() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (filter, header) in [
+        (SearchFilter::Albums, false),
+        (SearchFilter::Albums, true),
+        (SearchFilter::Artists, false),
+        (SearchFilter::Playlists, true),
+        (SearchFilter::All, false),
+    ] {
+        let mut s = crate::probe::start("search", true).unwrap();
+        select_filter(&mut s, filter);
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let item = s
+            .browse
+            .content
+            .groups
+            .iter()
+            .find_map(|g| match &g.rows {
+                Rows::Cards(items) => items.get(1),
+                _ => None,
+            })
+            .unwrap();
+        let name = data::card_name(item).to_owned();
+        let detail = ahead::behind(item).unwrap();
+        let mut rt = still(s, (1280., 900.));
+        rt.update(|_, tx| tx.focus("search-open", true));
+        rt.frame(0.);
+        let reached = (0..100).any(|_| {
+            type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE);
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.label.as_deref() == Some(&name))
+        });
+        assert!(reached, "{filter:?}: Tab did not reach {name}");
+        let key = rt.presented_focus_key().unwrap().to_owned();
+        type_key(&mut rt, rune::Key::Enter, rune::Mods::NONE);
+        assert!(
+            rt.state.browse.detail.as_ref() == Some(&detail),
+            "{filter:?}: {name}"
+        );
+        wait_for(&mut rt, "the page", |rt| !rt.state.browse.loading());
+        rt.frame(0.1);
+        if header {
+            rt.click("back");
+        } else {
+            for pressed in [true, false] {
+                let event = rune::WindowEvent::PointerButton {
+                    button: rune::PointerButton::Back,
+                    pressed,
+                    position: None,
+                    mods: rune::Mods::NONE,
+                };
+                rt.update(|s, tx| assert!(crate::wheel::anchor::event(s, &event, tx)));
+                rt.frame(0.);
+            }
+        }
+        for _ in 0..6 {
+            rt.step_headless(0.1);
+        }
+        assert_eq!(rt.state.page, Page::Search);
+        assert_eq!(rt.presented_focus_key(), Some(key.as_str()), "{filter:?}");
+        type_key(&mut rt, rune::Key::Enter, rune::Mods::NONE);
+        assert!(
+            rt.state.browse.detail.as_ref() == Some(&detail),
+            "{filter:?}, header {header}: {name}"
+        );
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_page_without_play_takes_focus_at_its_first_control() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = top_album();
