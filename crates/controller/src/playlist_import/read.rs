@@ -574,6 +574,14 @@ fn scheme(word: &str) -> Option<(&str, &str)> {
 /// Look for addresses before taking a filename or splitting an artist and title.
 fn network(text: &str) -> bool {
     let text = text.trim();
+    // A field may join the address to a title with punctuation and no space.
+    if ["://", r":\\"].iter().any(|mark| {
+        text.split(mark)
+            .skip(1)
+            .any(|rest| rest.starts_with(|c: char| !c.is_whitespace()))
+    }) {
+        return true;
+    }
     text.split_whitespace().any(|word| {
         let word = word.trim_start_matches(['"', '\'', '(', '[', '<']);
         word.strip_prefix("//")
@@ -581,12 +589,10 @@ fn network(text: &str) -> bool {
             .is_some_and(|host| {
                 !host.is_empty() && (word == text || host.contains(['.', '/', '\\', ':']))
             })
-            || scheme(word).is_some_and(|(name, rest)| {
-                rest.starts_with("//")
-                    || rest.starts_with(r"\\")
-                    || ["http", "https", "ftp", "rtsp", "spotify"]
-                        .iter()
-                        .any(|s| name.eq_ignore_ascii_case(s))
+            || scheme(word).is_some_and(|(name, _)| {
+                ["http", "https", "ftp", "rtsp", "spotify"]
+                    .iter()
+                    .any(|s| name.eq_ignore_ascii_case(s))
             })
     })
 }

@@ -25,7 +25,9 @@ for the released interface.
   name to YouTube Music search to find the photo, as it did in 0.11.1.
 - **Playlist imports** use signed-out YouTube Music searches for the songs in your file.
   Stream addresses are left out of searches and saved imports. A stream needs a song
-  title in the file. A local audio file can supply the title from its filename.
+  title in the file. Keep the title separate from the address. A title containing
+  a stream address is skipped, even if only punctuation separates them.
+  A local audio file can supply the title from its filename.
   When the service returns a playlist ID, the import keeps it along with the visibility
   and which songs were sent. If the reply is lost, featherplay can check a batch of
   songs only when it already has that ID.

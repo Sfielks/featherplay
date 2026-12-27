@@ -154,6 +154,19 @@ fn a_file_is_read_as_a_person_would() {
         let rows: Vec<String> = songs.map(row).collect();
         Some((rows.join("; "), got.left_out.count))
     };
+    // The two shrunk album names are text. A host after the marker makes an address.
+    for (album, expected) in [
+        ("🎵 //", "🎵 //"),
+        (r":\\", r":\\"),
+        ("://", "://"),
+        (r":\\A", ""),
+        ("://A", ""),
+        ("'//.", ""),
+    ] {
+        let csv = format!("Title,Artist,Album\nSong,Ana,{album}");
+        let got = read(csv.as_bytes(), "a.csv").unwrap();
+        assert_eq!(got.lists[0].songs[0].album, expected);
+    }
     let song = "Song | Ana |  |  |  | ";
     let long = "Song | Ana |  | 200 |  | ";
     #[rustfmt::skip]
@@ -217,7 +230,16 @@ fn a_file_is_read_as_a_person_would() {
 /// looks like a folder is made shorter on purpose, so none does.
 fn name() -> impl Strategy<Value = String> {
     "[ -~äé夜\u{1F3B5}]{0,12}".prop_map(|s| {
-        let s = s.replace(":/", ":").replace(":\\", ":");
+        // A single replacement can turn three slashes into an address with two.
+        // Generate ordinary names here. The address property covers both separators.
+        let mut s = s;
+        while s.contains(":/") || s.contains(":\\") || s.contains("//") || s.contains(r"\\") {
+            s = s
+                .replace(":/", ":")
+                .replace(":\\", ":")
+                .replace("//", "/")
+                .replace(r"\\", "\\");
+        }
         s.trim_start_matches(['/', '\\', '~', ' '])
             .trim()
             .to_owned()
@@ -248,7 +270,22 @@ proptest! {
         mark in prop::sample::select(vec!["?", "#", "&", "="]),
         token in "[a-zA-Z0-9]{1,32}",
         suffix in prop::sample::select(vec!["", ".mp3", ".mp3?ticket=abc", "#fragment"]),
+        punct in prop::sample::select(vec!["|", ",", "=", "(", "’"]),
     ) {
+        for marker in ["://", r":\\"] {
+            let url = format!("Song{punct}https{marker}radio.invalid/live?ticket=PRIVATE{token}");
+            for (file, body) in [
+                ("a.txt", format!("Ana - {url}\nAna - Other")),
+                ("a.csv", format!("Title,Artist\n\"{url}\",Ana\nOther,Ana")),
+                ("a.m3u", format!("#EXTM3U\n#EXTINF:30,Ana - {url}\npath\n#EXTINF:30,Ana - Other\npath")),
+            ] {
+                let got = read(body.as_bytes(), file).unwrap();
+                let job = featherplay_controller::playlist_import::Job::new(1, file, got, |_| true);
+                let words: Vec<_> = job.lists[0].songs.iter().map(|item| item.song.words()).collect();
+                prop_assert_eq!(words, ["Other Ana"], "{}", file);
+                prop_assert!(!serde_json::to_string(&job).unwrap().contains("PRIVATE"));
+            }
+        }
         let relative = format!("{path}part.ts{mark}PRIVATE{token}");
         for entry in [relative, format!("custom+1:PRIVATE{token}"), format!("PRIVATE{token}.aac\n#EXT-X-ENDLIST")] {
             let body = format!("#EXTM3U\n#EXTINF:10,\n{entry}\n#EXTINF:10,Ana - Song\n{entry}");
