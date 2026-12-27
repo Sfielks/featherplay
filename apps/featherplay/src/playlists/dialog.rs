@@ -17,7 +17,8 @@ use super::*;
 use crate::menus::{choice, frame, request};
 use crate::ui::{motion, muted, scroll};
 
-pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
+pub(crate) fn panel(s: &State, window: (f32, f32)) -> Option<El> {
+    let width = window.0;
     let d = s.playlists.dialog.as_ref()?;
     if !menus::current(s, &d.source) {
         return None;
@@ -34,7 +35,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                 frame(s, width, &s.tr("Playlist menu"), 144., actions)
             }
         }
-        Mode::Add(_) => destinations(s, width, d),
+        Mode::Add(_) => destinations(s, window, d),
         Mode::Delete(target) => {
             let revision = s.playlists.revision;
             let heading = tr!("Delete “{}”?", target.title);
@@ -308,7 +309,10 @@ const MOST: f32 = 344.;
 const LAST: f32 = 16.;
 const TICK: f32 = 18.;
 
-fn destinations(s: &State, width: f32, d: &Dialog) -> El {
+fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
+    const COVER: f32 = 56.;
+    const GAP: f32 = 14.;
+    const HEAD: f32 = frame_parts::PAD + COVER + GAP;
     // It is gone once the new one opens.
     let place = rune::memo::window_layout(NEW);
     let revision = s.playlists.revision;
@@ -399,14 +403,15 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
     let list = list.children(retries.then(|| retry(s))).children(advice);
     let list = col().w_full().shrink().min_h(0.).child(menu::guarded(list));
     let list = list.key("playlist-picks");
-    let list = motion::fits(list, (high + foot).min(MOST), s.wheel.reduced.get());
+    let high = (high + foot).min(MOST);
+    let list = motion::fits(list, high, s.wheel.reduced.get());
     let track = menus::picked_track(s);
     let songs: &[_] = match &d.mode {
         Mode::Add(songs) => songs,
         _ => &[],
     };
     let art = first_cover(songs);
-    let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
+    let picture = frame_parts::sleeve(s, art.as_deref(), COVER);
     let title = s.tr("Add to playlist");
     let detail = match track {
         Some(t) if t.artists.is_empty() => t.title.clone(),
@@ -434,13 +439,18 @@ fn destinations(s: &State, width: f32, d: &Dialog) -> El {
     } else {
         panel
     };
+    // Centre it once. Later rows grow down from there, even during the animation.
+    let first = *s.playlists.sheet.picker_height.get_or_init(|| high);
+    let x = ((width - frame_parts::wide(width)) * 0.5).round();
+    let y = ((s.wheel.bar_top.get() - HEAD - first) * 0.5)
+        .round()
+        .max(crate::chrome::BELOW);
     panel
-        .max_h(438.)
-        .shrink()
-        .min_h(0.)
+        .absolute(x, y)
+        .max_h((height - y - 8.).clamp(0., HEAD + MOST))
         .px(12.)
         .pb(0.)
-        .gap(14.)
+        .gap(GAP)
         .clip_rounded(frame_parts::CORNER)
         .child(
             row()

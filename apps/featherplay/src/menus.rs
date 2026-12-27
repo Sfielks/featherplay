@@ -824,7 +824,8 @@ pub(crate) fn shortcuts(s: &State) -> impl Iterator<Item = (String, String, bool
     .map(|(keys, does, playing)| (s.tr(keys), s.tr(does), playing))
 }
 
-pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
+pub(crate) fn panel(s: &State, window: (f32, f32)) -> Option<El> {
+    let width = window.0;
     if s.menus.shortcuts {
         use crate::ui::parts::{dialog, keys, slots};
         use crate::ui::tokens::Type;
@@ -873,7 +874,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
         }
         return Some(frame(s, width, &s.tr("Keyboard shortcuts"), 520., list));
     }
-    album_actions::panel(s, width).or_else(|| playlists::panel(s, width))
+    album_actions::panel(s, width).or_else(|| playlists::panel(s, window))
 }
 
 #[derive(Clone, Copy)]

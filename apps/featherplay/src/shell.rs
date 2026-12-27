@@ -1009,7 +1009,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         (None, Some(question))
     } else {
         let popup = menus::popup(s, (width, height));
-        (popup, menus::panel(s, width))
+        (popup, menus::panel(s, (width, height)))
     };
     if menus::popup_open(s) && popup.is_some() {
         chrome::hits(s, &[(0., width)]);

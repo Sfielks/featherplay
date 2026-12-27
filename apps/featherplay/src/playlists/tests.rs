@@ -6,6 +6,102 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    rt.settle_all();
+    rt.frame(0.);
+    let revision = rt.state.playlists.revision;
+    let key = format!("destination-{revision}-1");
+    let before = rt.presented(&key).unwrap().0;
+    let (x, y) = rt.find(&key).unwrap();
+    rt.pointer_move(x, y);
+    rt.update(|s, _| {
+        destinations_read(
+            s,
+            revision,
+            std::time::Instant::now(),
+            Err(featherplay_ytm::ApiError::ConsentRequired),
+        );
+    });
+    rt.settle_all();
+    rt.frame(0.);
+    let after = rt.presented(&key).unwrap().0;
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert!(
+        written(&rt.state, "PL2").is_empty(),
+        "{before:?} to {after:?}"
+    );
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
+    assert_eq!(before, after);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn the_picker_grows_below_new_playlist_and_scrolls_to_the_last_choices() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (size, reduced) in [
+        ((1100., 760.), false),
+        ((480., 400.), false),
+        ((480., 400.), true),
+    ] {
+        let mut s = crate::probe::start("playlist", true).unwrap();
+        s.settings.language = "pt-BR".into();
+        crate::i18n::Language::new(&s.settings);
+        let song = s.browse_visible_song(0).unwrap().clone();
+        let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.set_system_reduced_motion(reduced);
+        rt.update(|s, _| {
+            add(s, s.source(), vec![song]);
+            s.playlists.revision += 1;
+            s.playlists.dialog.as_mut().unwrap().library = None;
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let revision = rt.state.playlists.revision;
+        let new = rt.presented("destination-new").unwrap().0;
+        for count in [3, 100] {
+            rt.update(|s, _| {
+                let rows = (0..count)
+                    .map(|i| summary(&format!("PL{i}"), true))
+                    .collect();
+                let mut read = LibraryRead::partial(rows);
+                read.error = Some(featherplay_ytm::ApiError::AuthExpired);
+                destinations_read(s, revision, std::time::Instant::now(), Ok(read));
+            });
+            for _ in 0..15 {
+                rt.frame(0.02);
+                assert_eq!(rt.presented("destination-new").unwrap().0, new);
+            }
+        }
+        let last = format!("destination-{revision}-99");
+        for (key, focus) in [
+            (Key::End, "playlist-help"),
+            (Key::Up, "playlist-retry"),
+            (Key::Up, last.as_str()),
+            (Key::Tab, "playlist-retry"),
+            (Key::Down, "playlist-help"),
+        ] {
+            crate::probe::press(&mut rt, key);
+            rt.settle_all();
+            rt.frame(0.);
+            assert_eq!(rt.presented_focus_key(), Some(focus));
+            let [_, top, _, high] = rt.presented("playlist-destinations").unwrap().0;
+            let [_, y, _, h] = rt.presented(focus).unwrap().0;
+            assert!(
+                y >= top && y + h <= top + high,
+                "{focus} at {y} + {h} in {top} + {high}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_partial_playlist_picker_offers_consent() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
