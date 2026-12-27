@@ -313,7 +313,7 @@ fn chooses(s: &State) -> Option<String> {
 
 /// The colours of the box, and of its foot.
 fn colours(s: &mut State) -> (Tone, rune::Color) {
-    if let Some(new) = Toned::song(s, s.quick.song.as_ref(), Kind::Foot) {
+    if let Some(new) = Toned::song(s, s.quick.song.as_ref(), Kind::Mini) {
         s.quick.song = Some(new);
     }
     (Tone::flat(&s.theme.for_overlay()), foot(s))

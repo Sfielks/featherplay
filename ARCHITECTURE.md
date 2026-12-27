@@ -370,9 +370,9 @@ Under `apps/featherplay/src/`, start with these modules.
   (`State::look`), made from the `Theme` of `ui/theme.rs` and moved until they can be read,
   and the edge and shadow of every raised surface (`Depth`: `low`, `lift`, `pop`, `front`, `held`).
   `ui/light.rs` turns a cover into the song's light, with the lightness of the theme and
-  the hue of the record. When the whole cover is grey, the bar, Up next, the band
-  on Home, the song page (including full screen) and Mini keep the hue of a
-  custom theme's ground.
+  the hue of the record. When the whole cover is grey, everything lit by it
+  (`light::bar`: the bar, Up next, the band on Home, the song page, Mini, the desktop
+  lyrics, the foot of Quick search) keeps the hue of a custom theme's ground.
   `ui/size.rs` has what changes with the width of the window.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
   those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is

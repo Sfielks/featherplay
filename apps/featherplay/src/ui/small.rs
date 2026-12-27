@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rune::{Color, El, LiveShape, Shape, ShapeGradient, TextStyle, canvas_live, el};
 
-use super::light::{Cells, Change, SIDE, cast};
+use super::light::{self, Cells, Change, SIDE, cast};
 use super::look::{Look, laid};
 use super::motion::Tick;
 use super::theme::{Theme, readable_at};
@@ -22,8 +22,6 @@ pub(crate) const RISE: f32 = 8.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Mini,
-    /// The current song at the foot of Quick search.
-    Foot,
     /// The desktop lyrics.
     Strip,
 }
@@ -32,8 +30,8 @@ impl Kind {
     /// How much of the song's colour lies on the plain ground.
     fn share(self, dark: bool) -> f32 {
         match (self, dark) {
-            (Self::Mini | Self::Foot, true) => 0.82,
-            (Self::Mini | Self::Foot, false) => 0.66,
+            (Self::Mini, true) => 0.82,
+            (Self::Mini, false) => 0.66,
             (Self::Strip, true) => 0.76,
             (Self::Strip, false) => 0.58,
         }
@@ -82,9 +80,9 @@ impl Tone {
             };
         };
         let dark = band.dark();
-        let field = match (kind, cover) {
-            (Kind::Mini, Some(cells)) => super::light::bar(cells, band),
-            _ => cast(cover, band),
+        let field = match cover {
+            Some(cells) => light::bar(cells, band),
+            None => cast(None, band),
         };
         // The part of the light that the player bar lies on.
         let [l, a, b] = mean(&field[SIDE * (SIDE - 3)..]);
@@ -472,7 +470,7 @@ mod tests {
             );
             let look = Look::new(&t);
             let cover = [[0.5, 0., 0.]; SIDE * SIDE];
-            let light = crate::ui::light::bar(&cover, look.light.band.unwrap());
+            let light = light::bar(&cover, look.light.band.unwrap());
             let [l, a, b] = mean(&light[SIDE * (SIDE - 3)..]);
             let l = if t.dark {
                 l - 0.025
@@ -485,14 +483,6 @@ mod tests {
                 mini.ground,
                 laid(look.bar, tint.alpha(Kind::Mini.share(t.dark)))
             );
-            assert_ne!(mini.ground, Tone::new(&t, Some(&cover), Kind::Foot).ground);
-            let colour = [[0.5, 0.1, 0.]; SIDE * SIDE];
-            for other in [Some(&colour), None] {
-                assert_eq!(
-                    Tone::new(&t, other, Kind::Mini),
-                    Tone::new(&t, other, Kind::Foot)
-                );
-            }
         }
     }
 
@@ -522,7 +512,7 @@ mod tests {
                     }
                 }
                 for cover in covers.map(cells).iter().map(Some).chain([None]) {
-                    for kind in [Kind::Mini, Kind::Strip, Kind::Foot] {
+                    for kind in [Kind::Mini, Kind::Strip] {
                         let tone = Tone::new(&theme, cover, kind);
                         for behind in [Color::BLACK, Color::WHITE] {
                             let ground = laid(behind, tone.ground.alpha(tone.solid));

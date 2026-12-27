@@ -227,8 +227,8 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
     field(cover, band, [0.; 2])
 }
 
-/// The bar, Up next, the song page and Mini keep the theme's hue when
-/// the entire cover falls below the threshold for colour.
+/// The same with the theme's hue when the entire cover falls below the
+/// threshold for colour.
 pub(crate) fn bar(cover: &Cells, band: Band) -> Cells {
     field(Some(cover), band, band.neutral)
 }
