@@ -206,7 +206,7 @@ fn demo_playback_and_desktop_commands_wake_the_window() {
     use super::{Transport, UiCommand};
 
     let (wake, wakes) = mpsc::channel();
-    let mut transport = Transport::offline(
+    let transport = Transport::offline(
         Arc::new(move || {
             let _ = wake.send(());
         }),

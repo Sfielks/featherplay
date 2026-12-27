@@ -106,7 +106,9 @@ impl Mailbox {
             session_end::Show {
                 message,
                 on_show: Box::new(move |ask| {
-                    ui.upgrade().is_some_and(|ui| ui.send(Request::Open(ask)))
+                    // One that is closing has no window left to show: the new launch
+                    // waits for its end and starts.
+                    !rune::quitting() && ui.upgrade().is_some_and(|ui| ui.send(Request::Open(ask)))
                 }),
             }
         });

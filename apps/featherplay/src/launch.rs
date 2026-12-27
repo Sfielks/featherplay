@@ -151,6 +151,8 @@ fn player(launch: Launch) -> Result<(), String> {
 
     let quiet = launch.autostart && launch.ask == Ask::Show && launch.options.play.is_none();
     let transport = Transport::start(launch.options, wake)?;
+    transport.end_last();
+    rune::fast_exit(crate::transport::last);
     let startup = transport.startup.clone();
     let mut state = State::new(transport, waker);
     state.desktop = desktop;

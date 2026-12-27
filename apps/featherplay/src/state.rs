@@ -931,20 +931,30 @@ impl State {
         (self.post.wake)();
     }
 
-    /// Rune calls this for every final exit, including a session end.
-    /// A fast exit can skip Drop or destroy the sign-in frame before it.
+    /// Rune calls this when a quit starts, and never drops the state after it. Windows also
+    /// starts one to ask whether it may shut down, and can call that off: only save here.
+    /// `transport::last` stops the player.
     pub(crate) fn on_quit(&mut self) {
-        crate::imports::finish(self);
+        self.save_last();
         #[cfg(all(windows, not(feature = "probe")))]
         self.account.cancel();
         #[cfg(all(target_os = "macos", not(feature = "probe")))]
         {
-            crate::placement::flush(self);
             desktop::stop(self);
             if let Err(e) = self.transport.stop() {
                 featherplay_controller::log!("{e}");
             }
             featherplay_controller::diagnostics::flush();
+        }
+    }
+
+    fn save_last(&mut self) {
+        crate::imports::finish(self);
+        controls::flush_volume(self);
+        #[cfg(not(feature = "probe"))]
+        {
+            lyrics::flush_place(self);
+            crate::placement::flush(self);
         }
     }
 
@@ -1543,15 +1553,9 @@ impl Drop for State {
     fn drop(&mut self) {
         // A runtime can also be dropped without a quit event.
         if !rune::quitting() {
-            crate::imports::finish(self);
+            self.save_last();
         }
         self.keep_awake.release();
-        controls::flush_volume(self);
-        #[cfg(not(feature = "probe"))]
-        {
-            lyrics::flush_place(self);
-            crate::placement::flush(self);
-        }
         desktop::stop(self);
         if let Err(error) = self.transport.stop() {
             featherplay_controller::log!("{error}");

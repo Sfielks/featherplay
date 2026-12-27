@@ -514,6 +514,17 @@ Under `apps/featherplay/src/`, start with these modules.
   Solid, the page's own ground is on screen before Windows takes the material away. Each
   change writes how long it took to the log.
 
+## How the app closes
+
+Rune hides the windows, runs `State::on_quit`, then `transport::last`, and ends the process
+without dropping anything. `on_quit` hands over what only the window holds: an import, the
+volume, the desktop lyrics' place and the window's place. Windows also calls it to ask
+whether it may shut down, and may call that off, so it stops nothing. `transport::last` runs
+only when the process ends. It has the controller quit in its own order (leave the room, the
+last play, the session, the queued writes) for at most 12 seconds, then waits for writes and
+the log. `Drop for State` does the same when Rune returns with an error. A second launch in
+that time gets no answer, waits for the first to end and starts.
+
 ## How a click becomes sound
 
 Here is what happens when you click a song row, from the page to the speakers.
@@ -835,11 +846,6 @@ once the window has its device (`renderer::once_drawn`), so both use one. A
 visible secondary view can still need progress updates. `unseen.rs` writes a line of figures
 about the app's memory to the log as the graphics go, and another once the window has been
 out of sight for a minute.
-Rune's quit hook calls `State::on_quit`. It queues a whole save for imports with
-failed or outstanding edits before shutdown, with the same fallback in `State::drop`
-when the runtime ends without a quit event. Shutdown flushes placement and stops
-desktop services. `Transport::stop` queues Quit
-behind pending changes on the actions channel and waits for the controller to finish.
 
 The queue and browse views use Rune's virtual rows and grids
 (`apps/featherplay/src/queue/panel.rs`, `apps/featherplay/src/browse/rows.rs`). They

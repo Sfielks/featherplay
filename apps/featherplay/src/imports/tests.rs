@@ -1000,10 +1000,15 @@ fn closing_retries_an_edit_even_if_the_writer_has_not_seen_it() {
             rt.frame(0.1);
             assert!(rt.state.said().is_some());
             assert!(matches!(rt.request_close(), rune::CloseResponse::Close));
-            drop(rt);
+            assert_eq!(
+                rt.request_quit(rune::QuitReason::User),
+                rune::QuitResponse::Quit
+            );
         }
-        drain();
         drop(held);
+        // The process ends here: nothing is dropped, and nothing waits after it.
+        rt.state.transport.end_last();
+        crate::transport::last();
         let loaded = Job::load_all(folder.path()).0;
         assert!(
             matches!(loaded[0].lists[0].songs[0].state, Answer::LeftOut(_)),

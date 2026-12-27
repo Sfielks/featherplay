@@ -1,5 +1,5 @@
 //! The controller future stays on its own thread. The window drains events on wake.
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -31,7 +31,36 @@ pub(crate) struct Transport {
     pub catalog: Catalog,
     pub runtime: Handle,
     pub startup: Startup,
-    shutdown: Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>,
+    shutdown: Arc<Shutdown>,
+}
+
+type Running = (oneshot::Sender<()>, mpsc::Receiver<()>);
+
+/// Ends the controller once, whoever asks first.
+struct Shutdown {
+    startup: Startup,
+    actions: UnboundedSender<Action>,
+    running: Mutex<Option<Running>>,
+}
+
+/// What `last` ends: Rune gives it no state.
+#[cfg(any(test, not(feature = "probe")))]
+static LAST: Mutex<Option<Arc<Shutdown>>> = Mutex::new(None);
+
+/// The last step of a quit, with the windows gone. Rune then ends the process without
+/// running a destructor. Unlike `App::on_quit` it never runs for a Windows shutdown that
+/// is called off, after which the player goes on.
+#[cfg(any(test, not(feature = "probe")))]
+pub(crate) fn last() {
+    let shutdown = LAST.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(Err(error)) = shutdown.map(|s| s.stop()) {
+        featherplay_controller::log!("{error}");
+    }
+    // After Ctrl+C the controller ended before the window's own last saves.
+    if !featherplay_controller::task::finish_writes(Duration::from_secs(3)) {
+        featherplay_controller::log!("quit: saves still running; not waiting longer");
+    }
+    featherplay_controller::diagnostics::flush();
 }
 
 // Ready, cancellation and the watchdog compete for one decision. A driver
@@ -219,6 +248,11 @@ impl Transport {
                 let _ = finished.send(());
             })
             .map_err(|e| e.to_string())?;
+        let shutdown = Arc::new(Shutdown {
+            startup: startup.clone(),
+            actions: actions.clone(),
+            running: Mutex::new(Some((cancel, done))),
+        });
         Ok(Self {
             #[cfg(all(test, feature = "probe"))]
             controller_actions: actions.clone(),
@@ -229,7 +263,7 @@ impl Transport {
             catalog,
             runtime,
             startup,
-            shutdown: Some((cancel, done)),
+            shutdown,
         })
     }
 
@@ -246,16 +280,31 @@ impl Transport {
         self.actions.clone_from(&self.controller_actions);
     }
 
-    pub fn stop(&mut self) -> Result<(), &'static str> {
-        let Some((cancel, done)) = self.shutdown.take() else {
+    /// Has `last` end this one.
+    #[cfg(any(test, not(feature = "probe")))]
+    pub fn end_last(&self) {
+        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.shutdown.clone());
+    }
+
+    pub fn stop(&self) -> Result<(), &'static str> {
+        self.shutdown.stop()
+    }
+}
+
+impl Shutdown {
+    fn stop(&self) -> Result<(), &'static str> {
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some((cancel, done)) = running else {
             return Ok(());
         };
         let _ = self.startup.0.set(Outcome::Cancelled);
         let _ = cancel.send(());
         let timeout = if matches!(self.startup.0.get(), Some(Outcome::Ready(_))) {
             // Keep the command channel open so Quit follows pending settings on actions.
-            #[cfg(all(test, feature = "probe"))]
-            self.restore_actions();
             let _ = self.actions.send(Action::Quit);
             QUIT
         } else {
@@ -306,7 +355,7 @@ mod tests {
             start_in_tray: true,
             ..Default::default()
         };
-        let mut transport = Transport::launch(
+        let transport = Transport::launch(
             settings,
             Arc::new(|| {}),
             Arc::new(move || send.send(()).unwrap()),
@@ -335,7 +384,7 @@ mod tests {
     #[test]
     fn shutdown_cancels_pending_startup_without_waiting_for_the_deadline() {
         let (send, entered) = mpsc::channel();
-        let mut transport = Transport::launch(
+        let transport = Transport::launch(
             Settings::default(),
             Arc::new(|| {}),
             Arc::new(|| {}),

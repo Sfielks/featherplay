@@ -104,6 +104,15 @@ pub async fn writes_done(limit: std::time::Duration) -> bool {
     matches!(tokio::time::timeout(limit, rx).await, Ok(Ok(())))
 }
 
+/// `writes_done` for the end of the process, when no runtime is left to wait on.
+pub fn finish_writes(limit: std::time::Duration) -> bool {
+    let (tx, rx) = mpsc::channel();
+    write_in_order(move || {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(limit).is_ok()
+}
+
 /// `write_in_order`, compiled once rather than for each save.
 fn write_boxed(write: Write) {
     static WRITER: OnceLock<Option<Sender<Write>>> = OnceLock::new();
