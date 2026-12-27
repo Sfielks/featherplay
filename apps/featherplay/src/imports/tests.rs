@@ -15,6 +15,45 @@ use crate::playlists::copy::Book;
 
 type Shared = Arc<Mutex<Book>>;
 
+#[test]
+fn the_probe_reads_and_appends_only_to_the_requested_playlist() {
+    use crate::playlists::copy::Service;
+    use featherplay_controller::playlist_write::Account;
+    use featherplay_core::model::PlaylistId;
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let book = Book {
+        made: vec![
+            (
+                "Mix".into(),
+                PlaylistPrivacy::Public,
+                vec![TrackId("X".into())],
+            ),
+            (
+                "Mix".into(),
+                PlaylistPrivacy::Private,
+                vec![TrackId("Y".into())],
+            ),
+        ],
+        ..Default::default()
+    };
+    let (rt, book) = library(book, folder.path());
+    let service = Service::new(&rt.state, &rt.state.source());
+    rt.state.transport.runtime.block_on(async {
+        let first = PlaylistId("PLcopy1".into());
+        service
+            .append(&first, &[TrackId("Z".into())])
+            .await
+            .unwrap();
+        let listed = service.songs(&first).await.unwrap();
+        assert_eq!(
+            listed.0,
+            [Some(TrackId("X".into())), Some(TrackId("Z".into()))]
+        );
+        assert_eq!(book.lock().unwrap().made[1].2, [TrackId("Y".into())]);
+    });
+}
+
 /// The library, an account that writes down what it gets, and where imports are kept.
 fn library(book: Book, folder: &Path) -> (Runtime<State>, Shared) {
     let mut s = crate::probe::start("library", true).unwrap();

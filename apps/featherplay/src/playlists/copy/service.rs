@@ -74,20 +74,27 @@ impl Book {
         Ok(())
     }
 
-    fn append(&mut self, songs: &[TrackId]) -> Result<usize, ApiError> {
+    fn at(list: &PlaylistId) -> Option<usize> {
+        list.0
+            .strip_prefix("PLcopy")?
+            .parse::<usize>()
+            .ok()?
+            .checked_sub(1)
+    }
+
+    fn append(&mut self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
         self.write()?;
-        let most = self.most.unwrap_or(usize::MAX);
-        if let Some(last) = self.made.last_mut() {
-            if last.2.len() + songs.len() > most {
-                return Err(ApiError::Network("API error code 400".into()));
-            }
-            last.2.extend_from_slice(songs);
+        let at = Self::at(list).ok_or(ApiError::NotFound)?;
+        let target = self.made.get_mut(at).ok_or(ApiError::NotFound)?;
+        if target.2.len() + songs.len() > self.most.unwrap_or(usize::MAX) {
+            return Err(ApiError::Network("API error code 400".into()));
         }
+        target.2.extend_from_slice(songs);
         Ok(songs.len())
     }
 
-    fn songs(&self) -> Option<Listed> {
-        let songs = self.made.last()?.2.iter().enumerate();
+    fn songs(&self, list: &PlaylistId) -> Option<Listed> {
+        let songs = self.made.get(Self::at(list)?)?.2.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));
         Some(Listed(songs.map(|(_, song)| Some(song.clone())).collect()))
     }
@@ -137,7 +144,7 @@ impl Account for Service {
 
     async fn append(&self, list: &PlaylistId, songs: &[TrackId]) -> Result<usize, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some(answer) = self.pretend(|book| book.append(songs)).await {
+        if let Some(answer) = self.pretend(|book| book.append(list, songs)).await {
             return answer;
         }
         self.source.append_to_playlist(list, songs).await
@@ -145,7 +152,7 @@ impl Account for Service {
 
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
         #[cfg(feature = "probe")]
-        if let Some((songs, mute)) = self.pretend(|book| (book.songs(), book.mute)).await {
+        if let Some((songs, mute)) = self.pretend(|book| (book.songs(list), book.mute)).await {
             return match mute {
                 true => Err(ApiError::Network("no answer".into())),
                 false => songs.ok_or(ApiError::NotFound),
