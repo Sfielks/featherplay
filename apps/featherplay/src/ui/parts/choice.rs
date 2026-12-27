@@ -643,13 +643,14 @@ fn the_names_stand_still_while_the_knob_goes_gives_and_is_dragged() {
     const FRAME: f64 = 1. / 60.;
     const ALL: [CardSize; 3] = [Compact, Standard, Large];
     fn view(s: &State, _: &mut Cx<State>) -> El {
+        let names = ["On", "As the system has it", "Off"];
         let of = Answers {
             label: "It",
             key: "it",
-            names: &["On", "As the system has it", "Off"],
+            names: &names,
             keys: &|i| format!("it-{i}"),
             chosen: ALL.iter().position(|one| *one == s.settings.card_size),
-            room: Room::UpTo(260.),
+            room: Room::UpTo(answer_width(&names)),
             can: Can::Yes,
         };
         let pick = |s: &mut State, _: &mut Tx, i: usize| s.settings.card_size = ALL[i];
@@ -698,6 +699,7 @@ fn the_names_stand_still_while_the_knob_goes_gives_and_is_dragged() {
         rt.frame(0.);
     };
     let at = [0, 1, 2].map(|i| place(&rt, &format!("it-{i}")));
+    assert!(at[0][1] <= at[1][0] && at[1][1] <= at[2][0], "{at:?}");
     assert_eq!(knob(&rt), at[0]);
 
     // Held, it gives a little towards the one that is pressed, and let go outside it goes back.
