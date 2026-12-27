@@ -54,6 +54,8 @@ impl Places {
     pub(super) fn new(window: f32) -> Self {
         // Cover, space before the title and clearance before the clock.
         const INSETS: f32 = 114.;
+        // A long name stops here in a large window, and its help has all of it.
+        const NAMES: f32 = 400.;
         let class = Class::of(window);
         let width = (window - 2. * class.bar_gap()).max(1.);
         let line = match class {
@@ -67,7 +69,7 @@ impl Places {
         let side = (width - line) * 0.5;
         let name = match class {
             Class::Narrow => width - 268.,
-            _ => side - INSETS,
+            _ => (side - INSETS).min(NAMES),
         };
         Self {
             class,

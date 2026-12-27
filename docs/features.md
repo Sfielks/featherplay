@@ -230,8 +230,8 @@ rest** again to continue with that visibility.
   it shows **Room details** so you can get back to the room.
 - Click the cover or the title in the player bar, or press `F`, for **Now playing**.
   Point at the song to see where to click, including when the cover has moved up
-  to the page. Click an artist's name to visit their page. **More** holds controls
-  that don't fit in the bar.
+  to the page. If a long name is cut short, pointing at it shows all of it. Click an
+  artist's name to visit their page. **More** holds controls that don't fit in the bar.
   The list you started shows which song is loading, playing or paused. If a song appears
   twice, the playlist marks just the copy you started when it can tell them apart.
   Use **Pause** and **Play** on that page to pause and resume the song.

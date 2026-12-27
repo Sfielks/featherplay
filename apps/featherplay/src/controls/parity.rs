@@ -178,6 +178,7 @@ fn the_song_highlight_and_target_fit_both_names_with_the_page_open_or_closed() {
             let target = rect(&rt, "bar-current");
             // The names slide towards the arrow, the edge stays at rest.
             let [_, y, w, h] = rect(&rt, "bar-title");
+            assert!(width < 800. || w <= 400., "{width}: {w}");
             let edge = start + w + 10.;
             let over = y + h * 0.5;
             rt.pointer_move(edge - 5., over);

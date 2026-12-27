@@ -75,7 +75,8 @@ Notable changes to featherplay, newest first. The format follows
 ### Playback and lyrics
 
 - Point at the song in the player bar to see where to click. The highlight
-  follows the cover and names, even with **Now playing** open.
+  follows the cover and names, even with **Now playing** open. Long names stop
+  well before the buttons in a wide window. Point at them to read all of it.
 - Hiding **Lyrics** now hides the line under the song title too. If no lyrics
   turn up, open **More** on the song's page to choose a match or try again.
 - **Exit full screen** at the top left brings the song back into the window.
