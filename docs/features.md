@@ -199,7 +199,8 @@ rest** again to continue with that visibility.
 
 ## Listen
 
-- Click the cover in the player bar or press `F` for **Now playing**. Click an artist's name
+- With nothing playing, **Find music** in the player bar puts you in the search field.
+- Click the cover or the title in the player bar, or press `F`, for **Now playing**. Click an artist's name
   in the bar to visit their page. **More** holds controls that don't fit in the bar.
   The list you started shows which song is loading, playing or paused. If a song appears
   twice, the playlist marks just the copy you started when it can tell them apart.
@@ -342,7 +343,7 @@ All off until you turn them on, except Match song volumes.
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
 - Left-click the tray icon for the mini player. It has **Shuffle** and **Repeat**, as
-  does the tray menu. Turn on **Mini player lyrics** in Settings > Lyrics for synced lines.
+  does the tray menu. With nothing playing it shows **Open featherplay**. Turn on **Mini player lyrics** in Settings > Lyrics for synced lines.
   On Windows, press **Keep on top** and drag the mini player where you want it to open.
   It remembers this across restarts. Drop it near its usual corner to reset its position.
   On Linux, choose a corner under Settings > General > **Mini player opens at**
