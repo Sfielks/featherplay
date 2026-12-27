@@ -769,6 +769,35 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
         visible(&rt, "sidebar-delete"),
         "Delete after programmatic focus"
     );
+    // A press on the part of a row that shows doesn't move it away.
+    rt.update(|_, tx| tx.focus("sidebar-play", true));
+    let [left, top, wide, high] = rt.presented("sidebar-menu-rows").unwrap().0;
+    let foot = top + high;
+    let cut = |rt: &Runtime<State>| {
+        let [_, y, _, h] = rt.presented("sidebar-delete").unwrap().0;
+        (y < foot - 6. && y + h > foot + 6.).then_some(y)
+    };
+    let row = (0..60).find_map(|_| {
+        rt.wheel(left + wide * 0.5, top + high * 0.5, -7.);
+        rt.frame(0.);
+        rt.frame(0.);
+        cut(&rt)
+    });
+    let at = (left + wide * 0.5, (row.unwrap() + foot) * 0.5);
+    rt.pointer_move(at.0, at.1);
+    rt.pointer_down(at.0, at.1);
+    rt.frame(0.);
+    rt.frame(0.);
+    assert_eq!(cut(&rt), row, "the row moved under the pointer");
+    rt.pointer_up(at.0, at.1);
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
+    crate::probe::press(&mut rt, Key::Escape);
+    rt.set_viewport((1280., 800.), 1.);
+    rt.frame(0.);
+    open(&mut rt, first);
+    rt.update(|_, tx| tx.focus("sidebar-delete", true));
+    rt.frame(0.);
     crate::probe::press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
     crate::probe::press(&mut rt, Key::Escape);

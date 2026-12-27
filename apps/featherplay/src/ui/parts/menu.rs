@@ -84,7 +84,8 @@ pub(crate) fn scrolling(mut panel: El) -> El {
         }));
         let list = key.clone();
         row.chain_on_focus_change(move |_: &mut State, focused, tx| {
-            if focused {
+            // Under a pointer the row must stay where it was pressed.
+            if focused && tx.focus_visible() {
                 reveal(&list, tx);
             } else {
                 tx.live_only();
