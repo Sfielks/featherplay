@@ -131,6 +131,21 @@ pub struct Made {
 }
 
 impl Made {
+    /// Bounds used by check, write_rest and the import's two parallel vectors.
+    pub(crate) fn valid(&self, songs: usize) -> bool {
+        !self.id.0.is_empty()
+            && self.known <= self.sent
+            && self.sent <= songs
+            && self.open <= ADD.min(songs - self.sent)
+            && (self.open == 0 || self.has.is_some())
+            && self.has.is_none_or(|n| n <= usize::MAX - MOST)
+            && self.missing.windows(2).all(|pair| pair[0] < pair[1])
+            && self
+                .missing
+                .iter()
+                .all(|i| (self.known..self.sent).contains(i))
+    }
+
     fn new(id: PlaylistId, sent: usize) -> Self {
         Self {
             id,

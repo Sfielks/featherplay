@@ -2,7 +2,8 @@
 //! its playlists are written. It outlives its page and the app, as one file per import and
 //! one beside it for what came after that was written.
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId, VideoType};
@@ -492,9 +493,19 @@ impl Save {
     pub fn write(&self, config: &Path) -> std::io::Result<bool> {
         match self {
             Self::Whole(job) => {
-                featherplay_store::write_json(&Job::path(job.id, config), &**job)?;
+                // Prepare a fresh journal before publishing its generation. Until the
+                // rename succeeds the old base still needs every line of its own.
+                let path = Job::path(job.id, config);
+                if featherplay_store::is_held(&path) {
+                    return Err(ErrorKind::WouldBlock.into());
+                }
+                fs::create_dir_all(config.join(FOLDER))?;
                 let beside = Job::beside(job.id, job.saves, config);
-                std::fs::File::create(&beside)?;
+                File::create_new(&beside)?;
+                if let Err(e) = featherplay_store::write_json(&path, &**job) {
+                    _ = fs::remove_file(beside);
+                    return Err(e);
+                }
                 Job::drop_beside(job.id, Some(job.saves), config);
                 Ok(false)
             }
@@ -620,94 +631,128 @@ impl Job {
         }
     }
 
-    /// Reads what was written beside it, up to a line that was cut off.
-    fn catch_up(&mut self, config: &Path) {
-        let beside = Self::beside(self.id, self.saves, config);
-        let Ok(bytes) = std::fs::read(&beside) else {
-            // The app went between the two files.
-            _ = std::fs::File::create(&beside);
-            return;
+    /// Keep the pair untouched on read errors, unknown versions and bad records.
+    fn load(id: u64, config: &Path) -> io::Result<Self> {
+        let invalid = || io::Error::from(ErrorKind::InvalidData);
+        let mut job: Self = serde_json::from_slice(&fs::read(Self::path(id, config))?)?;
+        if job.version != VERSION || job.id != id || id == u64::MAX || job.saves == u64::MAX {
+            return Err(invalid());
+        }
+        let beside = Self::beside(id, job.saves, config);
+        let bytes = match fs::read(&beside) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                job.check()?;
+                File::create_new(beside)?;
+                return Ok(job);
+            }
+            Err(e) => return Err(e),
         };
-        let lines = bytes.split_inclusive(|byte| *byte == b'\n');
         let mut whole = 0;
-        for line in lines {
-            let part = serde_json::from_slice(line).ok();
-            let Some(part) = part.filter(|_| line.ends_with(b"\n")) else {
-                break;
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let part = match serde_json::from_slice(line) {
+                Ok(part) => part,
+                Err(e) if e.is_eof() && !line.ends_with(b"\n") => break,
+                Err(e) => return Err(e.into()),
             };
-            whole += line.len();
             match part {
                 Part::Song(list, at, item) => {
-                    let wish = self.lists.get_mut(list);
-                    if let Some(there) = wish.and_then(|wish| wish.songs.get_mut(at)) {
-                        *there = item;
-                    }
+                    let wish = job.lists.get_mut(list).ok_or_else(invalid)?;
+                    *wish.songs.get_mut(at).ok_or_else(invalid)? = item;
                 }
-                Part::List(list, wish) => {
-                    if let Some(there) = self.lists.get_mut(list) {
-                        *there = wish;
-                    }
-                }
+                Part::List(list, wish) => *job.lists.get_mut(list).ok_or_else(invalid)? = wish,
+            }
+            whole += line.len();
+        }
+        job.check()?;
+        if whole < bytes.len() {
+            File::options()
+                .write(true)
+                .open(beside)?
+                .set_len(whole as u64)?;
+        } else if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            // A whole record whose newline alone was lost.
+            File::options()
+                .append(true)
+                .open(beside)?
+                .write_all(b"\n")?;
+        }
+        Ok(job)
+    }
+
+    fn check(&self) -> io::Result<()> {
+        let valid = |list: &Wish| {
+            if list.songs.is_empty() {
+                return false;
+            }
+            let Some(w) = &list.writing else { return true };
+            let n = w.new.songs.len();
+            let mut seen = HashSet::new();
+            n <= MOST
+                && n == w.places.len()
+                && w.places
+                    .iter()
+                    .all(|&at| at < list.songs.len() && seen.insert(at))
+                && w.made.as_ref().is_none_or(|made| made.valid(n))
+        };
+        if self.lists.is_empty() || !self.lists.iter().all(valid) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(())
+    }
+
+    pub fn remove(id: u64, config: &Path) -> io::Result<()> {
+        match fs::remove_file(Self::path(id, config)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        Self::drop_beside(id, None, config);
+        Ok(())
+    }
+
+    /// A partial clear must leave every surviving base with its journal.
+    pub fn remove_all(config: &Path) -> io::Result<()> {
+        let path = config.join(FOLDER);
+        let folder = match fs::read_dir(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            other => other?,
+        };
+        for file in folder {
+            let file = file?.path();
+            if file.extension().is_some_and(|ext| ext == "json") {
+                fs::remove_file(file)?;
             }
         }
-        // Whatever comes next begins a line of its own.
-        if whole < bytes.len()
-            && let Ok(file) = std::fs::OpenOptions::new().write(true).open(&beside)
-        {
-            _ = file.set_len(whole as u64);
-        }
+        fs::remove_dir_all(path)
     }
 
-    pub fn remove(id: u64, config: &Path) {
-        Self::drop_beside(id, None, config);
-        if let Err(e) = featherplay_store::remove_file(&Self::path(id, config)) {
-            log!("import: its file stays: {e}");
-        }
-    }
-
-    /// All of them, with those that were put aside.
-    pub fn remove_all(config: &Path) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(config.join(FOLDER)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
-    }
-
-    /// Every import that was kept, the newest first, and how many could not be read. Those
-    /// are put aside.
+    /// The newest first, and how many could not be read. Retry those next start.
     pub fn load_all(config: &Path) -> (Vec<Self>, usize) {
-        let Ok(folder) = std::fs::read_dir(config.join(FOLDER)) else {
-            return (Vec::new(), 0);
+        let folder = match fs::read_dir(config.join(FOLDER)) {
+            Ok(folder) => folder,
+            Err(e) => return (Vec::new(), usize::from(e.kind() != ErrorKind::NotFound)),
         };
-        let ids = folder.flatten().filter_map(|file| {
-            let name = file.file_name();
-            name.to_str()?.strip_suffix(".json")?.parse::<u64>().ok()
-        });
-        let mut ids: Vec<u64> = ids.collect();
-        ids.sort_unstable_by(|a, b| b.cmp(a));
+        let mut jobs = Vec::new();
         let mut bad = 0;
-        let jobs = ids.into_iter().filter_map(|id| {
-            let job = featherplay_store::read_or_set_aside(&Self::path(id, config), |bytes| {
-                let mut job: Self = serde_json::from_slice(bytes)
-                    .map_err(|e| format!("line {}, column {}", e.line(), e.column()))?;
-                job.id = id;
-                job.catch_up(config);
-                job.checked()
-            });
-            bad += usize::from(job.is_none());
-            job
-        });
-        (jobs.collect(), bad)
-    }
-
-    fn checked(self) -> Result<Self, String> {
-        if self.version != VERSION {
-            return Err(format!("version {}", self.version));
+        for file in folder {
+            let Ok(file) = file else {
+                bad += 1;
+                continue;
+            };
+            let name = file.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".json")?.parse().ok())
+            else {
+                continue;
+            };
+            match Self::load(id, config) {
+                Ok(job) => jobs.push(job),
+                Err(_) => bad += 1,
+            }
         }
-        if self.lists.is_empty() || self.lists.iter().any(|list| list.songs.is_empty()) {
-            return Err("a playlist without songs".into());
-        }
-        Ok(self)
+        jobs.sort_unstable_by_key(|job| std::cmp::Reverse(job.id));
+        (jobs, bad)
     }
 }
 

@@ -2474,8 +2474,8 @@ msgid "This page didn't update"
 msgstr ""
 
 #: src/imports.rs:366
-msgid "{n} import couldn't be read. Its file was put aside."
-msgid_plural "{n} imports couldn't be read. Their files were put aside."
+msgid "{n} import couldn't be read. Restart featherplay to try again."
+msgid_plural "{n} imports couldn't be read. Restart featherplay to try again."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -8599,4 +8599,7 @@ msgid "{} on {}: {}:1"
 msgstr ""
 
 msgid "Network address"
+msgstr ""
+
+msgid "Couldn't remove the import. Close any program using its files and try again."
 msgstr ""

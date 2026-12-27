@@ -2475,10 +2475,10 @@ msgid "This page didn't update"
 msgstr "[This page didn't update]"
 
 #: src/imports.rs:366
-msgid "{n} import couldn't be read. Its file was put aside."
-msgid_plural "{n} imports couldn't be read. Their files were put aside."
-msgstr[0] "[{n} import couldn't be read. Its file was put aside.]"
-msgstr[1] "[{n} imports couldn't be read. Their files were put aside.]"
+msgid "{n} import couldn't be read. Restart featherplay to try again."
+msgid_plural "{n} imports couldn't be read. Restart featherplay to try again."
+msgstr[0] "[{n} import couldn't be read. Restart featherplay to try again.]"
+msgstr[1] "[{n} imports couldn't be read. Restart featherplay to try again.]"
 
 #: src/imports.rs:570 src/imports/page.rs:857
 msgid "{} songs found"
@@ -8601,3 +8601,6 @@ msgstr "[{} on {}: {}:1]"
 
 msgid "Network address"
 msgstr "[Network address]"
+
+msgid "Couldn't remove the import. Close any program using its files and try again."
+msgstr "[Couldn't remove the import. Close any program using its files and try again.]"

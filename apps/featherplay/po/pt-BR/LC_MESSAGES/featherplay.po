@@ -3018,13 +3018,12 @@ msgid "This page didn't update"
 msgstr "Esta página não foi atualizada"
 
 #: src/imports.rs:366
-msgid "{n} import couldn't be read. Its file was put aside."
-msgid_plural "{n} imports couldn't be read. Their files were put aside."
+msgid "{n} import couldn't be read. Restart featherplay to try again."
+msgid_plural "{n} imports couldn't be read. Restart featherplay to try again."
 msgstr[0] ""
-"Não foi possível ler {n} importação. O arquivo dela foi guardado à parte."
+"Não foi possível ler {n} importação. Reinicie o featherplay para tentar de novo."
 msgstr[1] ""
-"Não foi possível ler {n} importações. Os arquivos delas foram guardados à "
-"parte."
+"Não foi possível ler {n} importações. Reinicie o featherplay para tentar de novo."
 
 #: src/imports.rs:570 src/imports/page.rs:857
 msgid "{} songs found"
@@ -12062,3 +12061,6 @@ msgstr "{} sobre {}: {}:1"
 
 msgid "Network address"
 msgstr "Endereço de rede"
+
+msgid "Couldn't remove the import. Close any program using its files and try again."
+msgstr "Não foi possível remover a importação. Feche os programas que estão usando os arquivos e tente de novo."

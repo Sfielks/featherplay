@@ -1,12 +1,12 @@
 //! Playlists out of a file of another service. The file is read here, its songs are looked
 //! for one after another, a person answers the doubtful ones, and then the playlist is made.
 //! An import outlives its page and the app: `playlist_import::Job`, one file for each.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{Action, Aside, UiEvent};
-use featherplay_controller::playlist_import::{Item, Job, Step, Wish, search};
+use featherplay_controller::playlist_import::{Item, Job, Save, Step, Wish, search};
 use featherplay_controller::task;
 use featherplay_core::{tr, trn};
 use featherplay_ytm::ApiError;
@@ -113,8 +113,8 @@ pub(crate) struct Imports {
     /// Since when what the search found isn't on the disk, and its places.
     unsaved: Option<(Instant, Vec<usize>)>,
     /// Those that are written whole the next time: something of them wasn't kept, or what is
-    /// beside them grew too long.
-    whole: Arc<Mutex<HashSet<u64>>>,
+    /// beside them grew too long. True on failure, so already queued parts wait for a whole save.
+    whole: Arc<Mutex<HashMap<u64, bool>>>,
     /// The playlists that were read in vain since the last chance.
     looked: HashSet<(u64, usize)>,
     loaded: bool,
@@ -364,8 +364,8 @@ pub(crate) fn load(s: &mut State) {
             learn(s);
             if bad > 0 {
                 s.notice(trn!(
-                    "{n} import couldn't be read. Its file was put aside."
-                        | "{n} imports couldn't be read. Their files were put aside." % bad
+                    "{n} import couldn't be read. Restart featherplay to try again."
+                        | "{n} imports couldn't be read. Restart featherplay to try again." % bad
                 ));
             }
         });
@@ -404,24 +404,30 @@ fn save_then(s: &mut State, id: u64, what: Unkept, then: impl FnOnce(bool) + Sen
         return then(true);
     };
     let what = match what {
-        _ if lock(&again).remove(&id) => job.whole(),
+        _ if lock(&again).contains_key(&id) => job.whole(),
         Unkept::All => job.whole(),
         Unkept::List(list) => job.list(list),
         Unkept::Songs(list, places) => job.songs(list, &places),
     };
     task::write_in_order(move || {
+        // A part may already be queued for a base that failed to land.
+        if matches!(what, Save::Parts { .. }) && lock(&again).get(&id) == Some(&true) {
+            return then(false);
+        }
         let kept = what.write(&folder);
         if let Err(e) = &kept {
             log::warn!("an import wasn't kept: {:?}", e.kind());
         }
-        if !matches!(kept, Ok(false)) {
-            lock(&again).insert(id);
+        if matches!(kept, Ok(false)) {
+            lock(&again).remove(&id);
+        } else {
+            lock(&again).insert(id, kept.is_err());
         }
         then(kept.is_ok());
     });
 }
 
-fn lock(ids: &Mutex<HashSet<u64>>) -> std::sync::MutexGuard<'_, HashSet<u64>> {
+fn lock(ids: &Mutex<HashMap<u64, bool>>) -> std::sync::MutexGuard<'_, HashMap<u64, bool>> {
     ids.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -595,11 +601,43 @@ fn remove(s: &mut State, id: u64) {
     let Some(at) = s.imports.jobs.iter().position(|job| job.id == id) else {
         return;
     };
-    let job = s.imports.jobs.remove(at);
-    forget(s, id);
+    forget(s, at, true);
     if s.library() == Page::Import {
         s.navigate(Page::Library);
         s.imports.shows = Shows::Start;
+    }
+}
+
+/// The row is out of reach while the writer finishes. Only a successful removal offers Undo.
+fn forget(s: &mut State, at: usize, manual: bool) {
+    let job = s.imports.jobs.remove(at);
+    let clears = s.imports.clears;
+    let Some(folder) = folder(s) else {
+        return removed(s, job, at, manual, true);
+    };
+    let post = s.post();
+    task::write_in_order(move || {
+        let result = Job::remove(job.id, &folder);
+        post.send(move |s| {
+            if s.imports.clears == clears && s.imports.job(job.id).is_none() {
+                removed(s, job, at, manual, result.is_ok());
+            }
+        });
+    });
+}
+
+fn removed(s: &mut State, job: Job, at: usize, manual: bool, ok: bool) {
+    let id = job.id;
+    if !ok {
+        s.imports.jobs.insert(at.min(s.imports.jobs.len()), job);
+        s.notice(tr!(
+            "Couldn't remove the import. Close any program using its files and try again."
+        ));
+        return;
+    }
+    lock(&s.imports.whole).remove(&id);
+    if !manual {
+        return;
     }
     let covers: Vec<_> = job.lists[0]
         .songs
@@ -651,31 +689,21 @@ pub(crate) fn clear(s: &mut State) {
     });
 }
 
-/// Its file goes.
-fn forget(s: &State, id: u64) {
-    if let Some(folder) = folder(s) {
-        task::write_in_order(move || Job::remove(id, &folder));
-    }
-}
-
 /// Once all of it is in the library there is nothing to keep.
 fn tidy(s: &mut State) {
     let page = (s.library() == Page::Import).then_some(s.imports.shows);
     let done = |job: &Job| job.finished() && page != Some(Shows::Job(job.id));
-    let ids: Vec<_> = s
-        .imports
-        .jobs
-        .iter()
-        .filter(|j| done(j))
-        .map(|j| j.id)
-        .collect();
-    for id in ids {
+    for at in (0..s.imports.jobs.len()).rev() {
+        let job = &s.imports.jobs[at];
+        if !done(job) {
+            continue;
+        }
+        let id = job.id;
         // The names of its songs can still be looked up.
         if s.imports.run.take_if(|run| run.job == id).is_some() {
             s.imports.unsaved = None;
         }
-        s.imports.jobs.retain(|job| job.id != id);
-        forget(s, id);
+        forget(s, at, false);
     }
 }
 

@@ -482,6 +482,39 @@ fn a_song_that_is_found_comes_up_in_its_row() {
     assert_eq!(ink(&rt), Some(1.));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_failed_removal_restores_the_row_then_a_success_can_be_undone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    let runtime = rt.state.transport.runtime.clone();
+    let written = || assert!(runtime.block_on(task::writes_done(Duration::from_secs(10))));
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        save(s, 7, Unkept::All);
+    });
+    written();
+    let path = folder.path().join("imports/7.json");
+    let held = std::fs::File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&path)
+        .unwrap();
+    rt.update(|s, _| remove(s, 7));
+    until(&mut rt, |s| s.imports.job(7).is_some());
+    drop(held);
+    rt.update(|s, _| remove(s, 7));
+    written();
+    rt.frame(0.1);
+    assert!(!path.exists());
+    press(&mut rt, "notice-act");
+    until(&mut rt, |s| s.imports.job(7).is_some());
+    written();
+    assert_eq!(Job::load_all(folder.path()).0.len(), 1);
+}
+
 /// A sign-out that clears leaves nothing of what a person brought, on the disk either, and
 /// nothing that was under way brings it back.
 #[test]
@@ -500,6 +533,12 @@ fn a_clearing_sign_out_takes_the_imports_along() {
         let id = s.imports.jobs[0].id;
         save(s, id, Unkept::All);
         remove(s, id);
+    });
+    // Both previews use id 7. Let the removal finish before reusing it.
+    written();
+    rt.frame(0.1);
+    assert!(rt.find("notice-act").is_some());
+    rt.update(|s, tx| {
         preview(s, "begins", tx).unwrap();
         let id = s.imports.jobs[0].id;
         save(s, id, Unkept::All);
