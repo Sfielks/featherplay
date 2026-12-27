@@ -951,6 +951,80 @@ fn the_title_and_the_timing_strip_stay_in_the_window() {
 }
 
 #[test]
+fn answers_during_a_line_change_keep_the_sung_words_on_the_page_and_in_mini() {
+    use featherplay_store::ReduceMotion;
+    let _scope = HeadlessScopeGuard::enter();
+    for mini in [false, true] {
+        for reduced in [false, true] {
+            let mut s = crate::probe::start("still-lyrics", true).unwrap();
+            s.settings.reduce_motion = if reduced {
+                ReduceMotion::On
+            } else {
+                ReduceMotion::Off
+            };
+            s.settings.lyrics_translation = true;
+            s.settings.nowplaying_side_open = false;
+            s.player.as_mut().unwrap().playing = false;
+            let mut rt = if mini {
+                s.hidden = true;
+                s.settings.mini_lyrics = true;
+                crate::mini::toggle(&mut s);
+                crate::mini::runtime(s)
+            } else {
+                with_lines(s, (1100., 760.))
+            };
+            rt.update(|s, _| motion::long_lines(s));
+            let top = |rt: &Runtime<State>| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.text.as_deref() == Some("Verse 11"))
+                    .unwrap()
+                    .rect[1]
+            };
+            for ms in [20, 100, 300] {
+                rt.update(|s, tx| {
+                    s.position_ms = 10_000;
+                    s.lyrics.extra.translated = Default::default();
+                    s.lyrics.extra.revision += 1;
+                    tx.request_poll();
+                });
+                arrive(&mut rt);
+                rt.update(|s, tx| {
+                    s.position_ms = 12_000;
+                    tx.request_poll();
+                });
+                rt.frame(0.);
+                let start = top(&rt);
+                rt.frame(ms as f64 / 1000.);
+                let before = top(&rt);
+                let context = format!("mini={mini}, reduced={reduced}, {ms} ms");
+                assert!(
+                    reduced || before < start,
+                    "{context}: no travel from {start} to {before}"
+                );
+                rt.update(|s, tx| {
+                    s.lyrics.extra.translated = vec![Some("Meaning".into()); 40].into();
+                    s.lyrics.extra.revision += 1;
+                    tx.request_poll();
+                });
+                rt.frame(0.);
+                let after = top(&rt);
+                assert!(
+                    (before - after).abs() < 0.1,
+                    "{context}: {before} -> {after}"
+                );
+                arrive(&mut rt);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.text.as_deref() == Some("Meaning"))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn the_mini_player_glows_when_the_page_does() {
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-lyrics", true).unwrap();

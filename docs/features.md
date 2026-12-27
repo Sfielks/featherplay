@@ -201,7 +201,9 @@ rest** again to continue with that visibility.
   a pronunciation that fits the whole line. Replies with their own times stay separate.
   In plain lyrics and files with word timings, featherplay keeps every line.
   Translations in the lyrics also stay on their own lines. **Translate** asks Google
-  Translate for the lyrics in your chosen language.
+  Translate for the lyrics in your chosen language. When you change languages,
+  the previous translation stays while you wait. If it disappears because the
+  new translation failed, choose **Try again** on the message.
   Copying and setting times keep the original lines, including uncertain replies.
 - If LRCLIB is down, featherplay shows the song's own lyrics when available. If YouTube
   Music returns plain lyrics or says it has none, keeping the lyrics view open lets

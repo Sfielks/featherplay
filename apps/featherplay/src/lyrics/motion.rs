@@ -332,6 +332,18 @@ impl Follow {
 
     fn place(&mut self, target: Target, tx: &mut Tx) {
         let old = self.target.replace(target);
+        // Reveal works relative to the destination. Move both ends of a
+        // running glide by the layout change so the voice and every delayed
+        // neighbour keep their current position and remaining travel.
+        if let Some(glide) = &mut self.glide
+            && old.is_some_and(|o| o.active == target.active && o.height == target.height)
+            && !target.reduced
+            && self.reveal.get_mut().left.moving()
+        {
+            glide.from += target.y - glide.to;
+            glide.to = target.y;
+            return self.step(tx);
+        }
         let travel = (target.y - self.offset).abs();
         // Mount, resize, decoration changes and jumps of a viewport or
         // more land immediately. A resume can move within the same line.
@@ -593,6 +605,53 @@ mod tests {
                     .find(|e| e.key.as_deref() == Some(key))
                     .unwrap();
                 assert_eq!(button.accessible_name, Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn a_translation_keeps_each_line_in_place_during_a_glide() {
+        let _scope = HeadlessScopeGuard::enter();
+        for reduced in [false, true] {
+            for (ms, later_only) in [(20, false), (100, false), (300, false), (100, true)] {
+                let mut rt = runtime::<true>();
+                rt.set_system_reduced_motion(reduced);
+                rt.frame(0.6);
+                let tops = |rt: &Runtime<State>| {
+                    let rows = rt.elements();
+                    [11, 12, 14].map(|i| {
+                        let text = format!("Verse {i}");
+                        rows.iter()
+                            .find(|e| e.text.as_ref() == Some(&text))
+                            .unwrap()
+                            .rect[1]
+                    })
+                };
+                rt.update(|s, _| s.position_ms = 12_000);
+                rt.frame(0.);
+                rt.frame(ms as f64 / 1000.);
+                let before = tops(&rt);
+                if later_only {
+                    rt.update(|s, _| {
+                        let extra = &mut s.lyrics.extra;
+                        extra.translated = (0..40)
+                            .map(|i| (i > 11).then(|| format!("Meaning {i}")))
+                            .collect();
+                        extra.revision += 1;
+                    });
+                    rt.frame(0.);
+                } else {
+                    additions(&mut rt, false, true);
+                }
+                for (i, (a, b)) in before.into_iter().zip(tops(&rt)).enumerate() {
+                    if !reduced || i == 0 {
+                        assert!((a - b).abs() < 0.1, "{ms} ms, row {i}: {a} -> {b}");
+                    }
+                }
+                for _ in 0..40 {
+                    rt.frame(1. / 60.);
+                }
+                assert_eq!(rt.wake_deadline(), None);
             }
         }
     }

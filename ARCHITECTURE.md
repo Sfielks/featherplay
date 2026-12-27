@@ -243,7 +243,9 @@ Under `apps/featherplay/src/`, start with these modules.
   each timed line with its visible reading and translation, in that order.
   When those rows arrive, the side tab keeps the sung words or the line being read
   in place. As on the page, the other lines move from their old positions while
-  new text fades in. Reduced motion keeps only the fade.
+  new text fades in. During a line change, `Follow::place` shifts both ends of
+  the glide by the change in layout. The sung line and its neighbours keep their
+  positions and finish on time. Reduced motion keeps only the fade.
   `lyrics/lookup.rs` asks for the words. For LRCLIB's line-timed LRC and YouTube Music's
   timed lines, `crates/lyrics/src/parallel.rs` checks for Japanese or Korean readings
   in Latin letters. Four different pairs must
@@ -256,10 +258,11 @@ Under `apps/featherplay/src/`, start with these modules.
   runs or at fixed edges. Korean requires every syllable to match. A reading stays
   with its sheet by line number and takes precedence over remote romanization.
   Translate uses the sung lines, including any translations in the file. The two
-  options have separate requests and cache answers by text. A language change keeps
-  the last translation while waiting. A failure clears that fallback and offers
-  Try again on the message card; without a fallback nothing is said. The reading stays. Words that show stay
-  until better ones come (`Lyrics::stays`).
+  options have separate requests and cache answers by text. A change of translation
+  language keeps the last translation while waiting. A failure clears it and offers
+  Try again only if at least one translated line had words. Changing the app
+  language dismisses that message. The reading stays. Words that show stay until
+  better ones come (`Lyrics::stays`).
 - `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for
   the width of the window, and what has no place there is in More (`controls/more.rs`), in one

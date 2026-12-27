@@ -858,7 +858,13 @@ fn answered(
         extra.laid = None;
     } else if kind.is_some() {
         // The last language was useful only while the new one was on its way.
-        let fell_back = extra.said.is_some() && extra.said != kind;
+        let fell_back = extra.said.is_some()
+            && extra.said != kind
+            && extra
+                .translated
+                .iter()
+                .flatten()
+                .any(|text| !text.trim().is_empty());
         extra.said = None;
         extra.laid = None;
         // Its lines vanish. A song that had none would say so at every song
@@ -1188,6 +1194,65 @@ mod tests {
         assert!(!already_in_target(None, "en"));
     }
 
+    #[cfg(feature = "probe")]
+    fn asks(s: &mut State, kind: Language) -> u64 {
+        let job = task::boxed_on(&s.transport.runtime, std::future::pending());
+        let extra = &mut s.lyrics.extra;
+        extra.count += 1;
+        extra.jobs.insert(kind, (extra.count, Some(Job(job))));
+        extra.count
+    }
+
+    #[cfg(feature = "probe")]
+    fn failed_switch(previous: Option<&str>) -> State {
+        let mut s = crate::probe::start("mini-player", true).unwrap();
+        s.settings.mini_lyrics = true;
+        s.settings.lyrics = true;
+        s.settings.lyrics_translation = true;
+        s.settings.lyrics_translation_target = "en".into();
+        crate::lyrics::sync(&mut s);
+        let sheet = Sheet {
+            lines: lines(0),
+            ..Sheet::default()
+        };
+        crate::lyrics::install(&mut s, Arc::new(sheet), true);
+        answer(&mut s, Some("en"), |_| previous.map(str::to_owned));
+        s.settings.lyrics_translation_target = "pt-BR".into();
+        decorate(&mut s);
+        assert_eq!(s.lyrics.extra.translated[0].as_deref(), previous);
+        let target = Some("pt-BR");
+        let id = asks(&mut s, target);
+        answered(&mut s, id, target, &[], None);
+        s
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_blank_previous_translation_does_not_raise_a_failure_card() {
+        for blank in [None, Some("  ")] {
+            let s = failed_switch(blank);
+            assert!(s.said().is_none());
+            assert!(matches!(
+                s.lyrics.extra.jobs.get(&Some("pt-BR")),
+                Some((_, None))
+            ));
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn changing_the_app_language_retires_the_translation_failure_card() {
+        let mut s = failed_switch(Some("English"));
+        assert!(s.said().unwrap().contains("translate"));
+        let change = featherplay_controller::controller::Change::Language("pt-BR".into());
+        assert!(crate::preferences::save(&mut s, change));
+        assert!(s.said().is_none());
+        assert!(matches!(
+            s.lyrics.extra.jobs.get(&Some("pt-BR")),
+            Some((_, None))
+        ));
+    }
+
     /// The two have nothing to do with each other, and nothing that was answered
     /// goes away or is asked for twice.
     #[cfg(feature = "probe")]
@@ -1217,13 +1282,6 @@ mod tests {
         install(&mut s, sheet(&first), true);
         let song = s.lyrics.request.as_ref().unwrap().id.clone();
         let (en, pt) = (Some("en"), Some("pt-BR"));
-        let asks = |s: &mut State, kind: Language| {
-            let job = task::boxed_on(&s.transport.runtime, std::future::pending());
-            let extra = &mut s.lyrics.extra;
-            extra.count += 1;
-            extra.jobs.insert(kind, (extra.count, Some(Job(job))));
-            extra.count
-        };
         let runs = |s: &State| {
             let jobs = &s.lyrics.extra.jobs;
             [None, en, pt].map(|kind| jobs.get(&kind).is_some_and(|job| job.1.is_some()))

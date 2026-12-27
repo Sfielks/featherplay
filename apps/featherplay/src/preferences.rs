@@ -401,6 +401,7 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         #[cfg(all(target_os = "linux", not(feature = "probe")))]
         Change::SystemTitleBar(_) => crate::renderer::request_title_bar(s),
         Change::Language(_) => {
+            s.withdraw_of(crate::messages::Topic::Translation);
             crate::i18n::Language::new(&s.settings);
             if !s.preferences.search.text.is_empty() {
                 page::found_enough(s);
