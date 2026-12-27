@@ -451,6 +451,7 @@ fn reconcile(s: &mut State, identity: Option<&str>, alias: &HashMap<String, Stri
     let sc = &mut s.home.shortcuts;
     sc.artists.extend(alias.clone());
     canonical_keys(alias, &mut sc.demo_pins);
+    canonical_keys(alias, &mut sc.learned.hidden);
     sc.stored.canonicalize(alias);
     for entries in [
         &mut sc.learned.played,
@@ -575,6 +576,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
     let shortcuts = &mut s.home.shortcuts;
     shortcuts.learned.note(entry.clone());
     note(&mut shortcuts.visits, entry.clone());
+    let hidden = shortcuts.learned.hidden.clone();
     if let Some((cache, key)) = storage(s, &source) {
         // A play can precede Home's first cache read. Merge it with the saved
         // record in the same ordered job as the write, using this login's permit.
@@ -582,7 +584,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
             save_visit(&cache, &key, LibraryList::Recent, entry.clone());
             let played = entry.key();
             if save_visit(&cache, &key, LibraryList::Played, entry) {
-                save_hidden(&cache, &key, &[played], false);
+                save_hidden(&cache, &key, &[played], hidden);
             }
         });
     }
@@ -1698,20 +1700,24 @@ fn change(s: &mut State, entry: Entry, command: Command) {
     change_all(s, vec![entry], command, None);
 }
 
-/// Keep counted plays that reached the disk while the menu was open.
-fn save_hidden(cache: &LibraryCache, identity: &str, keys: &[String], hide: bool) {
+/// Bring along hides whose save failed. Only this run's hides come from
+/// the window, since a counted play may have removed an older one on disk.
+fn save_hidden(cache: &LibraryCache, identity: &str, show: &[String], held: Vec<String>) {
     update(
         cache,
         identity,
         LibraryList::Hidden,
         |hidden: &mut Vec<String>| {
             let before = hidden.len();
-            hidden.retain(|h| !keys.contains(h));
-            if hide {
-                hidden.insert(0, keys[0].clone());
-                hidden.truncate(200);
+            hidden.retain(|h| !show.contains(h));
+            if hidden.starts_with(&held) {
+                return before != hidden.len();
             }
-            hide || before != hidden.len()
+            let keys: HashSet<_> = held.iter().collect();
+            hidden.retain(|h| !keys.contains(h));
+            hidden.splice(..0, held);
+            hidden.truncate(200);
+            true
         },
     );
 }
@@ -1726,13 +1732,14 @@ fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(Libra
     };
     let shown = take(&mut sc.shown);
     let learned = take(&mut sc.learned.played);
-    let hidden = &mut sc.stored.record.hidden;
-    hidden.retain(|key| !entry.is(key));
-    hidden.insert(0, entry.key());
-    hidden.truncate(200);
+    for hidden in [&mut sc.stored.record.hidden, &mut sc.learned.hidden] {
+        hidden.retain(|key| !entry.is(key));
+        hidden.insert(0, entry.key());
+        hidden.truncate(200);
+    }
     if let Some((cache, identity)) = backing.clone() {
-        let key = entry.key();
-        task::write_in_order(move || save_hidden(&cache, &identity, &[key], true));
+        let held = sc.learned.hidden.clone();
+        task::write_in_order(move || save_hidden(&cache, &identity, &[], held));
     }
     refresh(s);
     let message = messages::of_card(s, &entry.item(), tr!("Removed from Shortcuts"));
@@ -1748,6 +1755,7 @@ fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(Libra
             return;
         }
         hidden.retain(|key| !entry.is(key));
+        sc.learned.hidden.retain(|key| !entry.is(key));
         for (rows, at) in [(&mut sc.shown, shown), (&mut sc.learned.played, learned)] {
             if let Some(at) = at
                 && !rows.iter().any(|e| e.same(&entry))
@@ -1758,7 +1766,8 @@ fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(Libra
         }
         if let Some((cache, identity)) = backing.clone() {
             let key = entry.key();
-            task::write_in_order(move || save_hidden(&cache, &identity, &[key], false));
+            let held = sc.learned.hidden.clone();
+            task::write_in_order(move || save_hidden(&cache, &identity, &[key], held));
         }
         refresh(s);
     }));
@@ -1869,16 +1878,18 @@ fn change_all(
     }
     if command == Pin {
         sc.stored.record.hidden.retain(|h| !keys.contains(h));
+        sc.learned.hidden.retain(|h| !keys.contains(h));
     }
     if let Some((cache, identity)) = backing
         && matches!(command, Pin | Unpin)
         && first.is_some()
     {
         let (entries, held) = (entries.clone(), sc.stored.pinned.clone());
+        let hidden = sc.learned.hidden.clone();
         task::write_in_order(move || {
             save_pins(&cache, &identity, held, &keys, &entries, command);
             if command == Pin {
-                save_hidden(&cache, &identity, &keys, false);
+                save_hidden(&cache, &identity, &keys, hidden);
             }
         });
     }
@@ -1915,7 +1926,7 @@ pub(crate) fn forget(s: &mut State) {
     }
     let sc = &mut s.home.shortcuts;
     sc.shown.clear();
-    sc.learned.played.clear();
+    sc.learned = Record::default();
     sc.stored.record.played.clear();
     sc.stored.record.hidden.clear();
     if let Some((cache, identity)) = storage(s, &s.source()) {
@@ -2023,6 +2034,25 @@ mod tests {
         assert!(sc.tiles[1].0.same(&album(2)));
         assert!(sc.learned.played[0].same(&album(2)));
         assert!(saved().is_empty());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let remove = |s: &mut State, n| {
+                hide(s, album(n), s.source(), Some((cache.clone(), "2".into())));
+                assert!(runtime.block_on(task::writes_done(std::time::Duration::from_secs(10))));
+            };
+            remove(&mut rt.state, 7);
+            let held = std::fs::File::options()
+                .read(true)
+                .share_mode(6)
+                .open(dir.path().join("cache/library/2/hidden.json"))
+                .unwrap();
+            remove(&mut rt.state, 8);
+            drop(held);
+            remove(&mut rt.state, 9);
+            assert_eq!(saved(), ["album:9", "album:8", "album:7"]);
+        }
     }
 
     #[test]
