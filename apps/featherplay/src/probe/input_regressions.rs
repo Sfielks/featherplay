@@ -62,6 +62,40 @@ mod native {
     }
 
     #[test]
+    fn recorder_keeps_keypad_and_number_row_separate() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = start("settings/Keyboard", true).unwrap();
+        s.preferences.wayland = Some(false);
+        s.settings.hotkeys = Some(featherplay_store::Hotkeys {
+            play_pause: "Ctrl+Alt+Space".into(),
+            next: "Ctrl+Alt+Right".into(),
+            previous: "Ctrl+1".into(),
+        });
+        let mut rt = reduced(s, (1280., 800.));
+        rt.update(|_, tx| tx.focus("pref-Next", true));
+        rt.frame(0.5);
+        press(&mut rt, Key::Enter);
+        chord(&mut rt, Held::CONTROL, KeyCode::Digit1, "1", "1");
+        assert_eq!(
+            rt.state.settings.hotkeys.as_ref().unwrap().next,
+            "Ctrl+Alt+Right"
+        );
+        chord(&mut rt, Held::CONTROL, KeyCode::Numpad1, "1", "1");
+        let keys = rt.state.settings.hotkeys.as_ref().unwrap();
+        assert_eq!(keys.next, "Ctrl+Numpad1");
+        assert_eq!(keys.previous, "Ctrl+1");
+        rt.click("preferences-tab-0");
+        rt.frame(0.5);
+        rt.click("preferences-tab-7");
+        rt.frame(0.5);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Numpad1") && !e.text_cut)
+        );
+    }
+
+    #[test]
     fn uk_zoom_keys_go_through_the_window_mapper() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = reduced(start("still-home", true).unwrap(), (1100., 800.));

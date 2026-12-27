@@ -673,29 +673,40 @@ pub(super) fn valid_keys(keys: Option<&Hotkeys>, quick: Option<&str>) -> bool {
 
 /// A press with its modifiers, as the settings write it. `base` is what the key
 /// types on its own, which Alt and Shift may turn into something else.
-fn typed(event: &KeyEvent, base: Option<char>) -> Option<String> {
+fn typed(
+    event: &KeyEvent,
+    base: Option<char>,
+    physical: Option<rune::PhysicalKeyCode>,
+) -> Option<String> {
     let letter = |c: char| match c {
         ' ' => "Space".to_owned(),
         c => c.to_uppercase().collect(),
     };
-    let key = match &event.key {
-        Key::Text(text) => letter(base.or_else(|| text.chars().next())?),
-        Key::Command(c) => letter(base.unwrap_or(*c)),
-        Key::Function(n) => format!("F{n}"),
-        key @ (Key::Left
-        | Key::Right
-        | Key::Up
-        | Key::Down
-        | Key::Home
-        | Key::End
-        | Key::PageUp
-        | Key::PageDown
-        | Key::Insert
-        | Key::Delete
-        | Key::Enter
-        | Key::Backspace
-        | Key::Tab) => format!("{key:?}"),
-        _ => return None,
+    let keypad = physical
+        .and_then(rune::dom_code)
+        .filter(|code| code.starts_with("Numpad"));
+    let key = if let Some(key) = keypad {
+        key.to_owned()
+    } else {
+        match &event.key {
+            Key::Text(text) => letter(base.or_else(|| text.chars().next())?),
+            Key::Command(c) => letter(base.unwrap_or(*c)),
+            Key::Function(n) => format!("F{n}"),
+            key @ (Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Insert
+            | Key::Delete
+            | Key::Enter
+            | Key::Backspace
+            | Key::Tab) => format!("{key:?}"),
+            _ => return None,
+        }
     };
     let m = event.mods;
     let mut all = String::new();
@@ -859,7 +870,7 @@ impl Keys {
                 return false;
             }
             _ => {
-                if let Some(text) = typed(event, tx.key_base()) {
+                if let Some(text) = typed(event, tx.key_base(), tx.physical_key()) {
                     self.set(s, text);
                 }
             }
@@ -966,6 +977,18 @@ mod tests {
         for key in ["K", "Alt+F4", "ctrl+alt+space"] {
             assert!(!valid_keys(Some(&keys), Some(key)));
         }
+        for digit in '0'..='9' {
+            let key = format!("Numpad{digit}");
+            let event = KeyEvent {
+                key: Key::Command(digit),
+                mods: Mods::CTRL,
+            };
+            let text = typed(&event, Some(digit), rune::physical_key_from_dom(&key)).unwrap();
+            assert_eq!(text, format!("Ctrl+{key}"));
+            assert_eq!(drawn(&text), text);
+            assert!(parse_hotkey(&text).is_ok());
+            assert!(!same_hotkey(&text, &format!("Ctrl+{digit}")));
+        }
     }
 
     #[test]
@@ -988,7 +1011,7 @@ mod tests {
             (Key::Function(9), None, ctrl_alt, "Ctrl+Alt+F9"),
             (Key::Left, None, ctrl_alt, "Ctrl+Alt+Left"),
         ] {
-            let text = typed(&KeyEvent { key, mods }, base).unwrap();
+            let text = typed(&KeyEvent { key, mods }, base, None).unwrap();
             assert_eq!(text, expected);
             assert!(parse_hotkey(&text).is_ok(), "{text}");
         }
