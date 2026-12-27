@@ -247,6 +247,59 @@ pub fn backdrop(h: Handle, backdrop: Option<Backdrop>) -> Result<(), String> {
     Ok(())
 }
 
+/// Rune sets the backdrop itself. Ask Windows to round this overlay only while
+/// there is a material under it. A solid overlay draws its own rounded edge.
+pub fn overlay_corners(name: &str) {
+    use windows::Win32::Graphics::Dwm::{
+        DWMSBT_AUTO, DWMSBT_MAINWINDOW, DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW,
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_ROUND,
+        DwmGetWindowAttribute,
+    };
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowThreadProcessId, WS_EX_TOOLWINDOW,
+    };
+    use windows::core::HSTRING;
+
+    // Rune gives an overlay its name as title, but no HWND in its callbacks.
+    // Only touch tool windows of the calling thread, even during a handover.
+    let title = HSTRING::from(name);
+    let mut after = None;
+    // SAFETY: a live title and window handles returned by FindWindowExW. DWM
+    // writes one DWM_SYSTEMBACKDROP_TYPE. Older builds refuse the attribute.
+    unsafe {
+        while let Ok(hwnd) = FindWindowExW(None, after, None, &title) {
+            after = Some(hwnd);
+            if GetWindowThreadProcessId(hwnd, None) != GetCurrentThreadId()
+                || !WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32)
+                    .contains(WS_EX_TOOLWINDOW)
+            {
+                continue;
+            }
+            let mut material = DWMSBT_AUTO;
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                (&raw mut material).cast(),
+                size_of_val(&material) as u32,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let preference = match material {
+                DWMSBT_MAINWINDOW | DWMSBT_TABBEDWINDOW | DWMSBT_TRANSIENTWINDOW => DWMWCP_ROUND,
+                _ => DWMWCP_DEFAULT,
+            };
+            let _ = set(
+                Handle::from_hwnd(hwnd),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &preference,
+            );
+        }
+    }
+}
+
 /// Runs the window's frame through its whole client area, or keeps it out of it. Whatever is
 /// see-through there then shows the material that DWM draws in the frame.
 pub fn frame_inside(h: Handle, on: bool) -> Result<(), String> {
@@ -1065,6 +1118,75 @@ mod tests {
             );
         }
         assert_eq!(glass(true, u32::MAX).bottom, i32::MAX);
+    }
+
+    #[test]
+    fn only_the_popup_asks_for_round_corners_while_it_has_a_backdrop() {
+        use windows::Win32::Graphics::Dwm::{
+            DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_MAINWINDOW, DWMSBT_NONE,
+            DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_ROUND, DwmGetWindowAttribute,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+        use windows::core::w;
+
+        if !crate::supports(crate::Feature::Backdrop) {
+            return;
+        }
+        // SAFETY: two windows of this thread, never shown. The attribute writes
+        // one corner preference into a buffer of that type.
+        unsafe {
+            let make = |style| {
+                CreateWindowExW(
+                    style,
+                    w!("STATIC"),
+                    w!("featherplay corners test"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    160,
+                    80,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let popup = make(WS_EX_TOOLWINDOW);
+            let other = make(WINDOW_EX_STYLE(0));
+            let corners = |hwnd| {
+                let mut value = DWM_WINDOW_CORNER_PREFERENCE::default();
+                DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    (&raw mut value).cast(),
+                    size_of_val(&value) as u32,
+                )
+                .unwrap();
+                value
+            };
+            let material = |hwnd, kind| {
+                set(Handle::from_hwnd(hwnd), DWMWA_SYSTEMBACKDROP_TYPE, &kind).unwrap();
+            };
+            material(other, DWMSBT_MAINWINDOW);
+            for (kind, want) in [
+                (DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND),
+                (DWMSBT_NONE, DWMWCP_DEFAULT),
+                (DWMSBT_MAINWINDOW, DWMWCP_ROUND),
+                (DWMSBT_TABBEDWINDOW, DWMWCP_ROUND),
+                (DWMSBT_AUTO, DWMWCP_DEFAULT),
+            ] {
+                material(popup, kind);
+                overlay_corners("featherplay corners test");
+                assert_eq!(corners(popup), want, "{kind:?}");
+                assert_eq!(corners(other), DWMWCP_DEFAULT);
+            }
+            DestroyWindow(popup).unwrap();
+            DestroyWindow(other).unwrap();
+        }
     }
 
     #[test]

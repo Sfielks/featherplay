@@ -567,7 +567,10 @@ fn spawn_overlay(s: &State, handle: AppHandle<State>) -> OverlayHandle<Panel> {
                     });
                 }
             });
-        (spec, Panel::new(app, post, pressed))
+        (
+            crate::frosted::corners(spec),
+            Panel::new(app, post, pressed),
+        )
     })
 }
 

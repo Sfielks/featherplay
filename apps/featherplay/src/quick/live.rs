@@ -273,7 +273,7 @@ pub(crate) fn pressed(s: &mut State, main_focused: bool) {
         let mut input = Input::default();
         input.replace(frame.rows.clone());
         (
-            spec,
+            crate::frosted::corners(spec),
             Panel {
                 opening,
                 post,
