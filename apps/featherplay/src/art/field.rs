@@ -4,12 +4,13 @@
 use image::{GenericImageView, Rgba, imageops};
 use rune::{Color, El, Pixels, el};
 
-use crate::ui::light::{Cells, SIDE};
+use crate::ui::light::{Cells, GREY, SIDE};
 
 pub(super) const BYTES: usize = SIDE * SIDE * 4 * 2;
 
 pub(crate) struct Field {
     pub mean: Color,
+    pub grey: bool,
     pub pixels: Pixels,
 }
 
@@ -112,6 +113,8 @@ fn rgb([r, g, b]: [f32; 3]) -> Color {
 pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field; 2] {
     let n = SIDE as u32;
     let lab = cells(cover);
+    // Opposite colours can average to grey. The bar checks every patch.
+    let grey = lab.iter().all(|&[_, a, b]| a.hypot(b) <= GREY);
     [true, false].map(|dark| {
         let mut bytes = Vec::with_capacity(SIDE * SIDE * 4);
         let mut sum = [0.; 3];
@@ -131,8 +134,21 @@ pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field;
             bytes.extend(toned.map(|v| byte(v * 255.)));
         }
         Field {
+            grey,
             mean: rgb(sum.map(|v| v * 255. / (16. * 20.))),
             pixels: Pixels::from_rgba(n, n, bytes),
         }
     })
+}
+
+#[test]
+fn a_coloured_corner_counts_even_on_a_grey_sleeve() {
+    let mut image = image::RgbaImage::from_pixel(24, 24, Rgba([128, 128, 128, 255]));
+    assert!(fields(&image).iter().all(|field| field.grey));
+    for y in 0..4 {
+        for x in 0..4 {
+            image.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+        }
+    }
+    assert!(fields(&image).iter().all(|field| !field.grey));
 }

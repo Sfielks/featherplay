@@ -6,6 +6,8 @@ use rune::Color;
 use super::theme::contrast;
 
 pub(crate) const SIDE: usize = 24;
+/// Below this chroma a patch casts no colour.
+pub(crate) const GREY: f32 = 0.008;
 
 /// Fixed noise for rounding a smooth field to bytes. Both arguments of the
 /// fractional parts are non-negative and well below 2^24.
@@ -126,6 +128,15 @@ impl Change {
 }
 
 impl Band {
+    /// Keep a monochrome sleeve's lightness on Home, using the same hue as the bar.
+    pub(crate) fn tint_grey(self, ground: Color) -> Color {
+        let [a, b] = self.neutral;
+        if a.hypot(b) < 1e-4 {
+            return ground;
+        }
+        Color::from_oklab_mapped([ground.to_oklab()[0], a, b, 1.])
+    }
+
     pub(crate) fn dark(&self) -> bool {
         self.dark
     }
@@ -214,7 +225,6 @@ pub(crate) fn bar(cover: &Cells, band: Band) -> Cells {
 }
 
 fn field(cover: Option<&Cells>, band: Band, grey: [f32; 2]) -> Cells {
-    const GREY: f32 = 0.008;
     let mut out = [[band.none, 0., 0.]; SIDE * SIDE];
     let Some(cover) = cover else {
         return out;

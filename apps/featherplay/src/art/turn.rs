@@ -173,6 +173,7 @@ fn blend(s: &State, turn: &Turn, amount: f32) -> Option<Frame> {
     Some(Frame {
         field: Field {
             mean: first.mean.mix(last.mean, amount),
+            grey: first.grey && last.grey,
             pixels,
         },
         dominant: a.dominant.mix(b.dominant, amount),

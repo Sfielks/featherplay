@@ -11,6 +11,7 @@ use featherplay_ytm::HomeItem;
 use rune::{Color, El, Family, TextStyle, col, el, row};
 
 use super::{origin, shelves, shortcuts};
+use crate::ui::light::Band;
 use crate::ui::look::laid;
 use crate::ui::parts::pop::Aimed as _;
 use crate::ui::tokens::{radius, space};
@@ -51,7 +52,7 @@ pub(super) fn top(s: &State, width: f32, under: f32) -> Option<El> {
     Some(group)
 }
 
-fn surface(t: &Theme, colour: Option<Color>) -> (Color, Color) {
+fn surface(t: &Theme, colour: Option<Color>, grey: Option<Band>) -> (Color, Color) {
     if t.high_contrast {
         return (t.panel, t.dim);
     }
@@ -68,6 +69,7 @@ fn surface(t: &Theme, colour: Option<Color>) -> (Color, Color) {
     } else {
         tint(l.clamp(0.89, 0.92), chroma.min(0.035))
     };
+    let ground = grey.map_or(ground, |band| band.tint_grey(ground));
     if contrast(ground, t.text) < 4.5 {
         return (t.panel, t.dim);
     }
@@ -84,6 +86,38 @@ fn surface(t: &Theme, colour: Option<Color>) -> (Color, Color) {
 }
 
 #[test]
+fn a_monochrome_cover_keeps_the_home_band_in_theme() {
+    use featherplay_store::{ColourTheme, Settings};
+
+    let cover = Some(Color::srgb(0x808080));
+    for colour_theme in ColourTheme::ALL {
+        let settings = Settings {
+            colour_theme,
+            ..Settings::default()
+        };
+        for dark in [true, false] {
+            let t = Theme::new(&settings, dark);
+            let band = crate::ui::look::Look::new(&t).light.band;
+            let (ground, ink) = surface(&t, cover, band);
+            assert!(
+                contrast(ground, laid(ground, ink)) >= 4.5,
+                "{colour_theme:?}"
+            );
+            if colour_theme == ColourTheme::Default {
+                assert_eq!((ground, ink), surface(&t, cover, None));
+            } else if matches!(
+                colour_theme,
+                ColourTheme::CatppuccinMocha | ColourTheme::CatppuccinLatte
+            ) {
+                let [_, a, b, _] = t.bg.to_oklab();
+                let [_, x, y, _] = ground.to_oklab();
+                assert!(a * x + b * y > 0.5 * (a * a + b * b), "{colour_theme:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_small_type_on_the_playing_card_can_be_read() {
     use featherplay_store::{ColourTheme, Settings};
 
@@ -95,7 +129,7 @@ fn the_small_type_on_the_playing_card_can_be_read() {
         for dark in [true, false] {
             let theme = Theme::new(&settings, dark);
             for colour in [None, Some(0xff1744), Some(0x0080ff), Some(0xffffff)] {
-                let (ground, ink) = surface(&theme, colour.map(Color::srgb));
+                let (ground, ink) = surface(&theme, colour.map(Color::srgb), None);
                 let ratio = contrast(ground, laid(ground, ink));
                 assert!(ratio >= 4.5, "{colour_theme:?} {colour:?}: {ratio}");
             }
@@ -184,7 +218,8 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         (shelves::artwork(s, item, size, Some(0.)), name, by, field)
     };
     let image = crate::controls::home_cover(s, image, size);
-    let (bg, secondary) = surface(t, field.map(|f| f.mean));
+    let band = s.look.light.band;
+    let (bg, secondary) = surface(t, field.map(|f| f.mean), field.filter(|f| f.grey).and(band));
     let edge = t.overlay(0.078, 0.102);
     let mut card = el()
         .size(width, size)
@@ -205,7 +240,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
             card = card.child(strip.key("home-field").inert().a11y_hidden());
             continue;
         }
-        let (bg, _) = surface(t, Some(field.mean));
+        let (bg, _) = surface(t, Some(field.mean), band.filter(|_| field.grey));
         let mut layer = el()
             .absolute(0., 0.)
             .size(width, size)
