@@ -469,39 +469,44 @@ fn artist_pages(cache: &LibraryCache, key: &str) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn save<T: Serialize>(cache: &LibraryCache, key: &str, list: LibraryList, value: &T, what: &str) {
-    if let Err(e) = cache.save(key, list, value) {
-        log::warn!("saving {what}: {}", e.kind());
+fn update<T: Default + serde::de::DeserializeOwned + Serialize>(
+    cache: &LibraryCache,
+    key: &str,
+    list: LibraryList,
+    change: impl FnOnce(&mut T) -> bool,
+) -> bool {
+    if let Err(e) = cache.update(key, list, change) {
+        log::warn!("updating {list:?}: {}", e.kind());
+        return false;
     }
+    true
 }
 
 /// Saves the lists that `change` says it changed.
-fn amend(cache: &LibraryCache, key: &str, what: &str, change: impl Fn(&mut Vec<Entry>) -> bool) {
+fn amend(cache: &LibraryCache, key: &str, change: impl Fn(&mut Vec<Entry>) -> bool) {
     for list in [
         LibraryList::Played,
         LibraryList::Recent,
         LibraryList::Pinned,
     ] {
-        if let Some(mut entries) = cache.load(key, list)
-            && change(&mut entries)
-        {
-            save(cache, key, list, &entries, what);
-        }
+        update(cache, key, list, &change);
     }
 }
 
 fn save_artist_page(cache: &LibraryCache, key: &str, alias: &HashMap<String, String>) {
-    let mut pages = artist_pages(cache, key);
-    pages.extend(alias.clone());
-    save(cache, key, LibraryList::ArtistPages, &pages, "artist pages");
-    amend(cache, key, "the artist page", |entries| {
-        canonical_entries(alias, entries)
+    update(
+        cache,
+        key,
+        LibraryList::ArtistPages,
+        |pages: &mut HashMap<String, String>| {
+            pages.extend(alias.clone());
+            true
+        },
+    );
+    amend(cache, key, |entries| canonical_entries(alias, entries));
+    update(cache, key, LibraryList::Hidden, |keys| {
+        canonical_keys(alias, keys)
     });
-    if let Some(mut keys) = cache.load(key, LibraryList::Hidden)
-        && canonical_keys(alias, &mut keys)
-    {
-        save(cache, key, LibraryList::Hidden, &keys, "hidden artists");
-    }
 }
 
 pub(crate) fn opened(s: &mut State, item: &HomeItem) {
@@ -516,15 +521,16 @@ pub(crate) fn opened(s: &mut State, item: &HomeItem) {
     note(&mut s.home.shortcuts.visits, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
         task::write_in_order(move || {
-            save_visit(&cache, &key, entry);
+            save_visit(&cache, &key, LibraryList::Recent, entry);
         });
     }
 }
 
-fn save_visit(cache: &LibraryCache, key: &str, entry: Entry) {
-    let mut recent = cache.load(key, LibraryList::Recent).unwrap_or_default();
-    note(&mut recent, entry);
-    save(cache, key, LibraryList::Recent, &recent, "recent pages");
+fn save_visit(cache: &LibraryCache, key: &str, list: LibraryList, entry: Entry) -> bool {
+    update(cache, key, list, |entries| {
+        note(entries, entry);
+        true
+    })
 }
 
 pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) {
@@ -573,16 +579,10 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         // A play can precede Home's first cache read. Merge it with the saved
         // record in the same ordered job as the write, using this login's permit.
         task::write_in_order(move || {
-            save_visit(&cache, &key, entry.clone());
-            let mut record = Record::load(&cache, &key);
-            let hidden = record.hidden.len();
-            record.note(entry);
-            if let Err(e) = cache.save(&key, LibraryList::Played, &record.played) {
-                log::warn!("saving Home suggestions: {}", e.kind());
-            } else if hidden != record.hidden.len()
-                && let Err(e) = cache.save(&key, LibraryList::Hidden, &record.hidden)
-            {
-                log::warn!("saving hidden Home suggestions: {}", e.kind());
+            save_visit(&cache, &key, LibraryList::Recent, entry.clone());
+            let played = entry.key();
+            if save_visit(&cache, &key, LibraryList::Played, entry) {
+                save_hidden(&cache, &key, &[played], false);
             }
         });
     }
@@ -615,9 +615,7 @@ pub(crate) fn artist_pictured(s: &mut State, id: &ArtistId, photo: &str) {
     if let Some((cache, key)) = storage(s, &source) {
         let photo = photo.to_owned();
         task::write_in_order(move || {
-            amend(&cache, &key, "an artist's picture", |entries| {
-                picture(entries, &id, &photo)
-            });
+            amend(&cache, &key, |entries| picture(entries, &id, &photo));
         });
     }
 }
@@ -638,10 +636,7 @@ pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
     note(&mut s.home.shortcuts.filled, entry.clone());
     if let Some((cache, key)) = storage(s, &source) {
         task::write_in_order(move || {
-            let list = LibraryList::Filled;
-            let mut all = cache.load(&key, list).unwrap_or_default();
-            note(&mut all, entry);
-            save(&cache, &key, list, &all, "the playlists added to");
+            save_visit(&cache, &key, LibraryList::Filled, entry);
         });
     }
 }
@@ -1705,14 +1700,20 @@ fn change(s: &mut State, entry: Entry, command: Command) {
 
 /// Keep counted plays that reached the disk while the menu was open.
 fn save_hidden(cache: &LibraryCache, identity: &str, keys: &[String], hide: bool) {
-    let list = LibraryList::Hidden;
-    let mut hidden: Vec<String> = cache.load(identity, list).unwrap_or_default();
-    hidden.retain(|h| !keys.contains(h));
-    if hide {
-        hidden.insert(0, keys[0].clone());
-        hidden.truncate(200);
-    }
-    save(cache, identity, list, &hidden, "hidden Home suggestions");
+    update(
+        cache,
+        identity,
+        LibraryList::Hidden,
+        |hidden: &mut Vec<String>| {
+            let before = hidden.len();
+            hidden.retain(|h| !keys.contains(h));
+            if hide {
+                hidden.insert(0, keys[0].clone());
+                hidden.truncate(200);
+            }
+            hide || before != hidden.len()
+        },
+    );
 }
 
 fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(LibraryCache, String)>) {
@@ -1761,6 +1762,14 @@ fn hide(s: &mut State, entry: Entry, source: Arc<Source>, backing: Option<(Libra
         }
         refresh(s);
     }));
+}
+
+fn change_pins(pinned: &mut Vec<Entry>, keys: &[String], entries: &[Entry], command: Command) {
+    let these: HashSet<_> = keys.iter().filter_map(|key| key.split_once(':')).collect();
+    pinned.retain(|p| !these.contains(&(Entry::tag(p.kind), p.id.as_str())));
+    if command == Command::Pin {
+        pinned.extend(entries.iter().cloned());
+    }
 }
 
 /// One save for all of them. A new pin is the first one. With `to`, which can
@@ -1838,12 +1847,7 @@ fn change_all(
     }
     let sc = &mut s.home.shortcuts;
     if matches!(command, Pin | Unpin) {
-        let these: HashSet<_> = keys.iter().filter_map(|key| key.split_once(':')).collect();
-        let kept = |p: &Entry| !these.contains(&(Entry::tag(p.kind), p.id.as_str()));
-        sc.stored.pinned.retain(kept);
-        if command == Pin {
-            sc.stored.pinned.extend(entries.iter().cloned());
-        }
+        change_pins(&mut sc.stored.pinned, &keys, &entries, command);
     }
     if command == Pin {
         sc.stored.record.hidden.retain(|h| !keys.contains(h));
@@ -1852,9 +1856,12 @@ fn change_all(
         && matches!(command, Pin | Unpin)
         && first.is_some()
     {
-        let pinned = sc.stored.pinned.clone();
+        let entries = entries.clone();
         task::write_in_order(move || {
-            save(&cache, &identity, LibraryList::Pinned, &pinned, "Home pins");
+            update(&cache, &identity, LibraryList::Pinned, |pinned| {
+                change_pins(pinned, &keys, &entries, command);
+                true
+            });
             if command == Pin {
                 save_hidden(&cache, &identity, &keys, false);
             }
@@ -1914,6 +1921,35 @@ mod tests {
 
     fn album(id: u8) -> Entry {
         Entry::new(Kind::Album, id.to_string(), format!("Album {id}"))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_visit_cannot_replace_recent_when_only_reads_are_blocked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let home = std::path::PathBuf::from(std::env::var_os("FEATHERPLAY_HOME").unwrap());
+        assert!(home.is_absolute());
+        std::fs::create_dir_all(&home).unwrap();
+        let dir = home.join(format!("held-recent-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let paths = featherplay_store::Paths::from_home(&dir);
+        let cache = LibraryCache::new(&paths);
+        let visit = |n| save_visit(&cache, "2", LibraryList::Recent, album(n));
+        visit(1);
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(6)
+            .open(paths.cache.join("library/2/recent.json"))
+            .unwrap();
+        visit(2);
+        drop(held);
+        visit(3);
+        let recent = Stored::load(&cache, "2").recent;
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            recent.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["3", "1"]
+        );
     }
 
     #[cfg(feature = "probe")]
@@ -2290,7 +2326,12 @@ mod tests {
                 .all(|(e, _)| e.id != "3" && e.id != "6")
         );
         s.settings.shortcut_suggestions = true;
-        save_visit(&cache, "2", s.home.shortcuts.visits[0].clone());
+        save_visit(
+            &cache,
+            "2",
+            LibraryList::Recent,
+            s.home.shortcuts.visits[0].clone(),
+        );
         let again = Stored::load(&cache, "2");
         assert_eq!(again.recent[0].id, "3");
         assert_eq!(again.record.played[0].id, "7");

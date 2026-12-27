@@ -156,23 +156,55 @@ impl LibraryCache {
     }
 
     /// The list last saved for `identity`, else what an older version kept in its place
-    /// (`LibraryList::older_file_name`). Missing, unreadable or from an older format: `None`.
+    /// (`LibraryList::older_file_name`). For display only. Use `update` to edit a list.
     pub fn load<T: DeserializeOwned>(&self, identity: &str, list: LibraryList) -> Option<T> {
+        self.read(identity, list).ok().flatten()
+    }
+
+    fn read<T: DeserializeOwned>(
+        &self,
+        identity: &str,
+        list: LibraryList,
+    ) -> io::Result<Option<T>> {
         let active = self.active.read_or_recover();
         if !*active {
-            return None;
+            return Ok(None);
         }
         let read = |file: PathBuf| atomic::read_cache(&file, list.max_bytes());
-        let bytes = read(self.file(identity, list))
-            .or_else(|e| match list.older_file_name() {
-                Some(older) if e.kind() == io::ErrorKind::NotFound => {
-                    read(self.dir.join(dir_name(identity)).join(older))
-                }
-                _ => Err(e),
-            })
-            .ok()?;
+        let bytes = read(self.file(identity, list)).or_else(|e| match list.older_file_name() {
+            Some(older) if e.kind() == io::ErrorKind::NotFound => {
+                read(self.dir.join(dir_name(identity)).join(older))
+            }
+            _ => Err(e),
+        });
         drop(active);
-        serde_json::from_slice(&bytes).ok()
+        match bytes {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// On the ordered writer, edit the last saved list. Only a missing or damaged
+    /// list starts empty. A failed read leaves the file alone for the next edit.
+    pub fn update<T: Default + DeserializeOwned + Serialize>(
+        &self,
+        identity: &str,
+        list: LibraryList,
+        change: impl FnOnce(&mut T) -> bool,
+    ) -> io::Result<()> {
+        let mut value = self.read(identity, list)?.unwrap_or_default();
+        if change(&mut value) {
+            self.save(identity, list, &value)?;
+        }
+        Ok(())
     }
 
     /// Replaces the list saved for `identity` (atomically, so a crash leaves the old one; a

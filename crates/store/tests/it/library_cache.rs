@@ -178,9 +178,14 @@ fn a_guests_picks_outlive_restarts_and_accounts() {
     for bytes in [large, b"[{ not json".to_vec()] {
         fs::write(&file, bytes).expect("write");
         assert_eq!(read(), None);
+        guest()
+            .update("", LibraryList::Picked, |picks: &mut Vec<Track>| {
+                picks.push(track("c"));
+                true
+            })
+            .expect("save again");
+        assert_eq!(read(), Some(vec![track("c")]));
     }
-    save(&["c"]).expect("save again");
-    assert_eq!(read(), Some(vec![track("c")]));
 }
 
 /// A song's library tokens go in its cached row and come back with it (the song menu offers

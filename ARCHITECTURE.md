@@ -954,6 +954,10 @@ is allowed. Another app's entry whose `Exec` or `TryExec` names the AppImage
 fixed, and `identity::desktop_entry` gives its name to MPRIS and notifications. The windows
 carry `APP_ID` through `rune::set_app_id` in `apps/featherplay/src/launch.rs`.
 
+Edits to local lists run through `LibraryCache::update` on the ordered writer.
+A missing or damaged file starts empty. If a read fails for another reason,
+that edit leaves the file alone and the next edit reads it again.
+
 Quick search keeps the guest's five picks in `{cache}/guest/`, separate from each
 identity's `picked.json`. Older versions shared `{cache}/quick-search.json` across logins
 and kept it through sign-out. It has no owner, so the app leaves it untouched and never

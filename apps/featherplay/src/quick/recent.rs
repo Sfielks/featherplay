@@ -83,11 +83,7 @@ pub(super) fn read(s: &mut State) {
 }
 
 fn took(s: &mut State, kept: Kept) {
-    let new = !s.quick.recent.picks.is_empty();
     s.quick.recent.merge(kept);
-    if new {
-        keep(s);
-    }
     let waits = |session: &super::Session| session.rows.status == Status::Reading;
     if s.quick.session.as_ref().is_some_and(waits) {
         let rows = Rows::recent(&s.quick.recent);
@@ -98,24 +94,19 @@ fn took(s: &mut State, kept: Kept) {
 pub(super) fn add(s: &mut State, pick: SuggestedResult) {
     let recent = &mut s.quick.recent;
     recent.picks.retain(|r| id(&r.item) != id(&pick.item));
-    recent.picks.insert(0, pick);
+    recent.picks.insert(0, pick.clone());
     recent.picks.truncate(RESULTS);
-    // What is on the disk is still to come under it.
-    if !recent.reading() {
-        keep(s);
-    }
-}
-
-fn keep(s: &State) {
     let Some((cache, key)) = place(s) else {
         return;
     };
-    let picks = s.quick.recent.picks.iter();
-    let picks: Kept = picks
-        .map(|r| (r.item.clone(), r.subtitle.clone()))
-        .collect();
+    // The first read may still be pending or may have failed.
     task::write_in_order(move || {
-        if let Err(e) = cache.save(&key, LibraryList::Picked, &picks) {
+        if let Err(e) = cache.update(&key, LibraryList::Picked, |picks: &mut Kept| {
+            picks.retain(|(item, _)| id(item) != id(&pick.item));
+            picks.insert(0, (pick.item, pick.subtitle));
+            picks.truncate(RESULTS);
+            true
+        }) {
             log::warn!("saving Quick search picks: {}", e.kind());
         }
     });
