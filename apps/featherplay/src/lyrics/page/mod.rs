@@ -126,10 +126,10 @@ impl Inks {
     /// pronunciation takes the colour of the unsung words as the voice starts.
     pub(crate) fn line(&self, k: f32, sung: f32, reading: f32, paired: f32) -> [Color; 3] {
         let line = self.at(k);
-        let base = line.mix(self.ahead, paired).mix(self.quiet, reading);
+        let base = line.mix(self.ahead, paired).mix(self.near, reading);
         [
             base.mix(self.voice, sung),
-            line.mix(self.quiet, paired.max(reading))
+            line.mix(self.near, paired.max(reading))
                 .mix(self.ahead, sung),
             line.mix(self.read, sung.max(reading)),
         ]

@@ -474,6 +474,22 @@ pub(crate) struct OnLight {
     pub order: Option<Color>,
 }
 
+/// Keep the unsung words at least 6:1 against the hardest background, with
+/// room for rounding. A theme with little contrast spends what is left on
+/// the voice. If the two inks coincide the words get an underline.
+pub(crate) fn lyric_inks(voice: Color, second: Color, ground: Color) -> [Color; 3] {
+    let dark = contrast(Color::WHITE, ground) > contrast(Color::BLACK, ground);
+    let [_, a, b, _] = second.to_oklab();
+    let at = |l, floor| {
+        let ink = Color::from_oklab_mapped([l, a, b, 1.]);
+        readable_at(floor, ink, dark, &[ground])
+    };
+    let ahead = at(if dark { 0.74 } else { 0.45 }, 6.15);
+    let near = at(if dark { 0.69 } else { 0.49 }, 4.7);
+    let voice = readable_at(contrast(ahead, ground) * 1.9, voice, dark, &[ground]);
+    [voice, ahead, near]
+}
+
 struct Alphas {
     hair: f32,
     tone: f32,

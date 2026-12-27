@@ -247,7 +247,8 @@ rest** again to continue with that visibility.
   YouTube Music's too. If only the original's timing is available, you can still read the words
   or use **Sync by tapping**.
 - **Lyrics timed by the word** in Settings > Lyrics (**Word by word** in **More**, off by default)
-  highlights each word or syllable as it's sung. Turning it on lets featherplay ask
+  highlights each word or syllable as it's sung. The words ahead stay a little dimmer
+  so you can follow the voice. Turning it on lets featherplay ask
   Lyrictified and Unison for word timings. LRCLIB can supply them too. Lyrics can update
   as those services answer. Where possible, featherplay checks the words against
   the song's lines.

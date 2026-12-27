@@ -320,6 +320,21 @@ impl Ground {
         out.into()
     }
 
+    /// The lightest patch on a dark page, or the darkest on a light one.
+    pub(super) fn hardest(&self, dark: bool) -> Color {
+        self.cells
+            .iter()
+            .map(|&[l, a, b]| Color::from_oklab_mapped([l, a, b, 1.]))
+            .reduce(|worst, c| {
+                if (c.luminance() > worst.luminance()) == dark {
+                    c
+                } else {
+                    worst
+                }
+            })
+            .unwrap()
+    }
+
     /// The lowest contrast an ink has anywhere on it.
     #[cfg(test)]
     pub(super) fn least(&self, ink: Color) -> f32 {

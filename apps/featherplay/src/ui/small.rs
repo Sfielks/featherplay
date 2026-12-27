@@ -48,6 +48,7 @@ impl Kind {
 pub(crate) struct Tone {
     pub ground: Color,
     pub inks: [Color; 3],
+    pub lyrics: [Color; 3],
     /// The hue of the song's own colour, for what is on.
     song: [f32; 2],
     /// How solid the ground is over the desktop's material.
@@ -75,6 +76,7 @@ impl Tone {
             return Self {
                 ground: look.ground,
                 inks: [look.ink; 3],
+                lyrics: [look.ink; 3],
                 song: [0.; 2],
                 solid: 1.,
             };
@@ -120,6 +122,7 @@ impl Tone {
         Self {
             ground,
             inks: inks.map(|ink| readable_at(4.5, ink, dark, &grounds)),
+            lyrics: super::look::lyric_inks(inks[0], inks[1], grounds[usize::from(dark)]),
             song: cover.map_or([0.; 2], |cells| own(cells, dark)),
             solid,
         }
@@ -132,6 +135,7 @@ impl Tone {
             return Self {
                 ground: look.ground,
                 inks: [look.ink; 3],
+                lyrics: [look.ink; 3],
                 song: [0.; 2],
                 solid: 1.,
             };
@@ -155,6 +159,7 @@ impl Tone {
         Self {
             ground,
             inks: inks.map(|ink| readable_at(4.5, ink, dark, &grounds)),
+            lyrics: inks,
             song: [0.; 2],
             solid,
         }
@@ -475,6 +480,7 @@ mod tests {
         let tone = |rgb| Tone {
             ground: Color::srgb(rgb),
             inks: [Color::WHITE; 3],
+            lyrics: [Color::WHITE; 3],
             song: [0.; 2],
             solid: 1.,
         };
@@ -559,6 +565,12 @@ mod tests {
                         let tone = Tone::new(&theme, cover, kind);
                         for behind in [Color::BLACK, Color::WHITE] {
                             let ground = laid(behind, tone.ground.alpha(tone.solid));
+                            let [voice, ahead, next] = tone.lyrics;
+                            if !theme.themed && !theme.high_contrast {
+                                assert!(contrast(ahead, ground) >= 6.);
+                                assert!(contrast(voice, ahead) >= 1.65);
+                            }
+                            assert!(contrast(ahead, ground) >= contrast(next, ground));
                             for ink in tone.inks {
                                 let found = contrast(ink, ground);
                                 assert!(found >= 4.5, "{colour_theme:?} {dark}: {found}");

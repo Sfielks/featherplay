@@ -40,7 +40,6 @@ fn syllable_runtime() -> Runtime<State> {
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.lyrics_effects = false;
     s.lyrics.show(timed_sheet(&[("MMMMMMMM", 0, 2000)]), true);
-    s.look.light.ink = rune::Color::srgb(0xff0000);
     s.position_ms = 400;
     let size = (720., 540.);
     let mut spec = rune::AppSpec::without_init("lyrics", size, |s: &State, cx| {
@@ -88,7 +87,7 @@ fn contrast_takes_the_glow_and_lift_off_the_same_side_line_and_gives_them_back()
     assert!(pixels(&mut rt) == lit, "the saved choice did not return");
 }
 
-fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
+fn sung_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
     rt.update(|s, _| s.position_ms = ms);
     rt.frame(0.);
     rt.capture_subtree_pixels("lyric-0")
@@ -97,7 +96,7 @@ fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
         .as_chunks::<4>()
         .0
         .iter()
-        .filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60 && p[3] > 128)
+        .filter(|p| p[0] > 235 && p[1] > 235 && p[2] > 235 && p[3] > 128)
         .count()
 }
 
@@ -105,17 +104,17 @@ fn red_pixels(rt: &mut Runtime<State>, ms: u64) -> usize {
 fn a_syllable_sweeps_in_the_lyrics() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = syllable_runtime();
-    let mut red = |ms| red_pixels(&mut rt, ms);
-    assert_eq!(red(0), 0);
-    let early = red(400);
-    let late = red(1600);
-    let end = red(2000);
+    let mut sung = |ms| sung_pixels(&mut rt, ms);
+    assert_eq!(sung(0), 0);
+    let early = sung(400);
+    let late = sung(1600);
+    let end = sung(2000);
     assert!(
         early > 0 && early < late && late < end,
         "{early} {late} {end}"
     );
-    assert_eq!(red(2300), end);
-    assert_eq!(red(400), early);
+    assert_eq!(sung(2300), end);
+    assert_eq!(sung(400), early);
 }
 
 #[test]
@@ -130,18 +129,18 @@ fn syllable_sweep_replaces_the_clip_and_handles_overlaps_gaps_and_instant_words(
     });
     rt.frame(0.);
     rt.frame(0.);
-    assert_eq!(red_pixels(&mut rt, 200), 0);
+    assert_eq!(sung_pixels(&mut rt, 200), 0);
     assert_eq!(
         rt.state.lyrics.sweep.sample(Duration::ZERO),
         Some(Duration::from_millis(200))
     );
-    let second = red_pixels(&mut rt, 500);
-    let both = red_pixels(&mut rt, 850);
-    let first = red_pixels(&mut rt, 1150);
-    let gap = red_pixels(&mut rt, 1800);
+    let second = sung_pixels(&mut rt, 500);
+    let both = sung_pixels(&mut rt, 850);
+    let first = sung_pixels(&mut rt, 1150);
+    let gap = sung_pixels(&mut rt, 1800);
     assert!(0 < second && second < both && both < first && first < gap);
-    assert_eq!(red_pixels(&mut rt, 1899), gap);
-    assert!(red_pixels(&mut rt, 1900) > gap);
+    assert_eq!(sung_pixels(&mut rt, 1899), gap);
+    assert!(sung_pixels(&mut rt, 1900) > gap);
 }
 
 #[test]

@@ -444,7 +444,7 @@ impl Moves {
                 reduced: frame.reduced,
                 note,
                 tools: self.tools.value(),
-                inks: frame.tone.inks,
+                inks: frame.tone.lyrics,
             };
             dirty |= self.single.poll(&stage, tx);
         }
@@ -511,7 +511,7 @@ impl Frame {
             .absolute(0., 0.)
             .size(w, h)
             .live_offset(&way)
-            .child(moves.single.view(h, self.tone.inks));
+            .child(moves.single.view(h, self.tone.lyrics));
         if !self.locked && (moves.tools.open() || moves.tools.moving()) {
             inside = inside.child(self.tools::<T>(moves, &at, h));
         }

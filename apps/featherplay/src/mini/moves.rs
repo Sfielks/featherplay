@@ -270,7 +270,7 @@ impl Moves {
             self.page.show(lines.body());
             self.made = Some(lines.clone());
         }
-        let [ink, ink2, ink3] = frame.tone.inks;
+        let [ink, ink2, ink3] = frame.tone.lyrics;
         let forced = frame.theme.high_contrast || frame.theme.system;
         let halo = if frame.theme.dark {
             [ink.alpha(0.42), ink2.alpha(0.64)]
@@ -282,10 +282,10 @@ impl Moves {
             name: ink,
             pale: !frame.theme.dark,
             ahead: ink2,
-            near: ink2,
+            near: ink3,
             soft: ink3,
             softer: ink3,
-            read: ink2,
+            read: ink3,
             quiet: ink2,
             halo: (!forced).then_some(halo),
         };

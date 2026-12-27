@@ -82,16 +82,21 @@ pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
         };
     }
     if t.themed {
-        let far = |k: f32| on.ink2.mix(on.ink3, k);
+        let [voice, ahead, near] = ui::look::lyric_inks(on.ink, on.ink2, on.hardest);
+        let far = if ui::contrast(on.ink3, on.hardest) < ui::contrast(near, on.hardest) {
+            on.ink3
+        } else {
+            near
+        };
         return Inks {
             pale: !t.dark,
-            voice: on.ink,
+            voice,
             name: on.ink,
-            ahead: on.ink2,
-            near: on.ink2,
-            soft: far(0.6),
-            softer: far(1.),
-            read: on.ink2,
+            ahead,
+            near,
+            soft: near.mix(far, 0.6),
+            softer: far,
+            read: near,
             quiet: on.ink2,
             halo: Some(if t.dark {
                 [0.42, 0.64].map(|k| on.ink.alpha(k))
@@ -101,37 +106,34 @@ pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
         };
     }
     let ink = |[l, c]: [f32; 2]| ground.ink(l, c);
-    let [voice, ahead, near, soft, softer, read, quiet] = if t.dark {
+    let [name, second, soft, softer, quiet] = if t.dark {
         [
             [1., 0.],
-            [0.86, 0.028],
-            [0.775, 0.034],
+            [0.74, 0.028],
             [0.635, 0.042],
             [0.558, 0.05],
-            [0.765, 0.034],
             [0.815, 0.026],
         ]
     } else {
         [
             [0.19, 0.03],
-            [0.39, 0.05],
-            [0.465, 0.052],
+            [0.45, 0.05],
             [0.545, 0.052],
             [0.615, 0.052],
-            [0.465, 0.052],
             [0.42, 0.035],
         ]
     }
     .map(ink);
+    let [voice, ahead, near] = ui::look::lyric_inks(name, second, ground.hardest(t.dark));
     Inks {
         pale: !t.dark,
         voice,
-        name: voice,
+        name,
         ahead,
         near,
         soft,
         softer,
-        read,
+        read: near,
         quiet,
         halo: Some(if t.dark {
             [ink([0.93, 0.07]).alpha(0.42), ink([0.8, 0.12]).alpha(0.64)]

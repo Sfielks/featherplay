@@ -47,6 +47,10 @@ fn every_ink_can_be_read_on_every_cover() {
             for (name, cover) in &covers {
                 let ground = Ground::new(cover.as_ref(), &t, &look);
                 let inks = inks(&ground, &t, &look);
+                if !t.high_contrast && colour_theme != ColourTheme::Custom {
+                    let ratio = ground.least(inks.ahead);
+                    assert!(ratio >= 6., "{name} {colour_theme:?}, dark {dark}: {ratio}");
+                }
                 let mut last = None;
                 for (paired, k) in [(0., 1.), (0., 2.), (1., 1.)] {
                     for ink in inks.line(k, 0., 0., paired) {
@@ -67,6 +71,11 @@ fn every_ink_can_be_read_on_every_cover() {
         for (name, cover) in &covers {
             let ground = Ground::new(cover.as_ref(), &t, &look);
             let inks = inks(&ground, &t, &look);
+            assert!(
+                ui::contrast(inks.voice, inks.ahead) >= 1.65,
+                "sung and unsung on {name}, dark {dark}"
+            );
+            assert!(ground.least(inks.ahead) >= ground.least(inks.near));
             for paired in [0., 1.] {
                 for (sung, reading) in [(1., 0.), (0., 1.), (1., 1.)] {
                     let [voice, ahead, translation] = inks.line(-4., sung, reading, paired);

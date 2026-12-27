@@ -160,6 +160,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     // Clip changes are live. Only reduced motion uses whole-word steps.
     let reduced = cx.is_reduced_motion();
     let sung = reduced.then(|| l.sung(active, s.position_ms));
+    let panel = crate::frosted::lifted(s);
     l.sweep.sample(Duration::from_millis(s.position_ms));
     let height = if lines.is_empty() {
         0.
@@ -182,7 +183,13 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         lines.is_empty(),
         (effects, s.settings.tooltips, s.theme.hover_held),
         featherplay_core::i18n::selected(),
-        [look.light.ink, look.light.ink2, look.tone, s.theme.hover],
+        [
+            look.light.ink,
+            look.light.ink2,
+            look.tone,
+            s.theme.hover,
+            panel,
+        ],
     );
     let list = if lines.is_empty() {
         scroll(LIST)
@@ -192,7 +199,13 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
         motion::track(s, cx, crate::wheel::listen(list, LIST), anchor)
     };
     let rows = rune::memo(BODY, version, || {
-        let rows = lyric_rows(s, size, (active, anchor), height, reduced, effects);
+        let ink = look.light;
+        let words = if ink.band.is_none() {
+            [ink.ink, ink.ink2, ink.ink2]
+        } else {
+            crate::ui::look::lyric_inks(ink.ink, ink.ink2, crate::ui::look::laid(panel, look.tone))
+        };
+        let rows = lyric_rows(s, size, (active, anchor), height, reduced, effects, words);
         crate::queue::in_list(s, LIST, rows)
     });
     page = page.child(list.w_full().child(rows));
@@ -224,6 +237,7 @@ fn lyric_rows(
     height: f32,
     reduced: bool,
     effects: bool,
+    words: [Color; 3],
 ) -> El {
     let l = &s.lyrics;
     let ink = s.look.light;
@@ -243,7 +257,8 @@ fn lyric_rows(
                 .color(ink.ink)
                 .wrap()
                 .min_h(size);
-            let item = decorated(s, size, additions(&rows, i), line, i)
+            let colours = [ink.ink2.mix(ink.ink, 0.25), ink.ink2];
+            let item = decorated(s, size, additions(&rows, i), line, i, colours)
                 .px(INSET)
                 .key(format!("lyric-{i}"));
             list = list.child(l.follow.placed(item, i));
@@ -262,8 +277,8 @@ fn lyric_rows(
                 additions(&rows, i),
                 size,
                 (active, anchor),
-                reduced,
-                effects,
+                (reduced, effects),
+                words,
             )
         };
         if !reduced {
@@ -457,27 +472,21 @@ fn lyric(
     shown: [Option<&str>; 2],
     size: f32,
     (active, anchor): (Option<usize>, Option<usize>),
-    reduced: bool,
-    effects: bool,
+    (reduced, effects): (bool, bool),
+    [voice, ahead, near]: [Color; 3],
 ) -> El {
     let t = &s.theme;
     let look = &s.look;
-    let ink = look.light;
     let l = &s.lyrics;
     let current = active == Some(index);
     let value = l.lines()[index].text.as_str();
-    let ahead = if shown.iter().any(Option::is_some) {
-        ink.ink2.mix(ink.ink, 0.25)
-    } else {
-        ink.ink2
-    };
     let mut line = text(value)
         .font(lyric_font(size, 700.).lh(size * 1.4))
-        .color(if current { ink.ink } else { ahead })
+        .color(if current { voice } else { near })
         .wrap();
     if current {
         if effects {
-            line = line.text_shadow(0., 0., 8., ink.ink.alpha(0.22));
+            line = line.text_shadow(0., 0., 8., voice.alpha(0.22));
         }
         if let Some(parts) = l
             .sheet
@@ -488,7 +497,7 @@ fn lyric(
             let position = Duration::from_millis(s.position_ms);
             line = l.sweep.highlight(
                 line.color(ahead),
-                ink.ink,
+                voice,
                 parts,
                 l.timing,
                 position,
@@ -510,7 +519,15 @@ fn lyric(
     } else {
         line
     };
-    let mut group = decorated(s, size, shown, line, index).a11y_hidden();
+    let mut group = decorated(
+        s,
+        size,
+        shown,
+        line,
+        index,
+        [if current { ahead } else { near }, near],
+    )
+    .a11y_hidden();
     if !reduced {
         group = l.follow.lift(group, index, active, effects);
     }
@@ -539,10 +556,15 @@ fn additions(rows: &[lookup::Rows; 2], index: usize) -> [Option<&str>; 2] {
     })
 }
 
-fn decorated(s: &State, size: f32, shown: [Option<&str>; 2], line: El, index: usize) -> El {
+fn decorated(
+    s: &State,
+    size: f32,
+    shown: [Option<&str>; 2],
+    line: El,
+    index: usize,
+    colours: [Color; 2],
+) -> El {
     let mut group = col().grow(1.).min_w(0.).gap(2.).child(line.w_full());
-    let ink = s.look.light;
-    let colours = [ink.ink2.mix(ink.ink, 0.25), ink.ink2];
     for (k, ((value, style), colour)) in shown
         .into_iter()
         .zip(super::page::additions(size))
