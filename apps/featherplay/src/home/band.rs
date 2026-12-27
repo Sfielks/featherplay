@@ -19,6 +19,9 @@ use crate::ui::{
 };
 use crate::{Page, State, art, browse, menus, playlists, queue, quick};
 
+mod edge;
+pub(super) use edge::Edge;
+
 const GAP: f32 = 24.;
 
 pub(super) fn top(s: &State, width: f32, under: f32) -> Option<El> {
@@ -195,6 +198,13 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
         .filter(|_| layers.peek().is_none())
         .map(|field| (field, None));
     for (field, moving) in rest.into_iter().chain(layers) {
+        if moving.is_none()
+            && art::next_turn(s).is_none()
+            && let Some(strip) = s.home.band_edge.view(&field.pixels, bg, width, size)
+        {
+            card = card.child(strip.key("home-field").inert().a11y_hidden());
+            continue;
+        }
         let (bg, _) = surface(t, Some(field.mean));
         let mut layer = el()
             .absolute(0., 0.)
@@ -215,12 +225,7 @@ fn hero(s: &State, width: f32, narrowest: f32, queue: bool) -> Option<El> {
                     .size(width - size, size)
                     .linear_gradient(
                         FRAC_PI_2,
-                        [
-                            (0., bg.alpha(0.4)),
-                            (at(106.), bg.alpha(0.74)),
-                            (at(296.), bg.alpha(0.94)),
-                            (at(476.), bg),
-                        ],
+                        edge::FADE.map(|(d, alpha)| (at(d), bg.alpha(alpha))),
                     ),
             ),
         );

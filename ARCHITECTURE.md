@@ -215,7 +215,10 @@ Under `apps/featherplay/src/`, start with these modules.
   light and moves the rest without building a view. With reduced motion everything stands at
   one of its ends and only `scene.rs`'s `veil` dissolves.
 - Home uses the bar's artist links and shortens the album title beside the year
-  while at least 48 points remain. Home and the song page share the release lookup
+  while at least 48 points remain. At rest, `home/band/edge.rs` draws the fade
+  beside the cover once, with the song page's fixed noise before rounding.
+  While covers change, the small field and gradient move together as before.
+  Home and the song page share the release lookup
   in `controls/now_playing.rs`.
   It keeps the year and single status by album, and Home's portrait by artist, with one
   request in flight per kind. Only the song page asks for a missing album. A music video's song version

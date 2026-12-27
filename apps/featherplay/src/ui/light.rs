@@ -7,6 +7,14 @@ use super::theme::contrast;
 
 pub(crate) const SIDE: usize = 24;
 
+/// Fixed noise for rounding a smooth field to bytes. Both arguments of the
+/// fractional parts are non-negative and well below 2^24.
+pub(crate) fn noise(t: f32) -> f32 {
+    let n = t - (t as i32) as f32;
+    let u = 52.982_918 * n;
+    u - (u as i32) as f32
+}
+
 /// OKLab, row by row. In a cover the first row is its top. In a light it is
 /// the top of the room, and the last one lies on the player bar.
 pub(crate) type Cells = [[f32; 3]; SIDE * SIDE];

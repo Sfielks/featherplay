@@ -395,12 +395,7 @@ fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2]) -> Vec<u8> {
         let (pixels, _) = row.as_chunks_mut::<4>();
         for (&(from, kx, x_term), px) in across.iter().zip(pixels) {
             let (a, b) = (line[from], line[from + 1]);
-            // Non-negative values well below 2^24: truncating via `as i32` matches
-            // `f32::fract()` bit-for-bit without calling libm `truncf`.
-            let t = x_term + y_term;
-            let n = t - (t as i32) as f32;
-            let u = 52.982_918 * n;
-            let noise = u - (u as i32) as f32;
+            let noise = crate::ui::light::noise(x_term + y_term);
             *px = [
                 (mix(a[0], b[0], kx) + noise) as u8,
                 (mix(a[1], b[1], kx) + noise) as u8,

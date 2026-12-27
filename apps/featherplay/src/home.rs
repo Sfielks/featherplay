@@ -115,6 +115,7 @@ pub(crate) struct Home {
     rail_rest: Option<f64>,
     wheel_rail: Option<rail::Rail>,
     shortcuts: shortcuts::Shortcuts,
+    band_edge: band::Edge,
     sidebar_started: bool,
 }
 
@@ -297,6 +298,9 @@ pub(crate) fn close_menus(s: &mut State) {
 }
 
 pub(crate) fn enter(s: &mut State, page: Page, explore: Option<Tab>) {
+    if page != Page::Home {
+        s.home.band_edge = band::Edge::default();
+    }
     if s.home
         .origin
         .as_ref()
