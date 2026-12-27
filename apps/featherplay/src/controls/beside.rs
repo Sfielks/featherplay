@@ -67,7 +67,7 @@ impl Line {
             let lead = words::failure_width(s, trouble, room).min(room);
             return Self { told, lead, spots };
         }
-        // A status in place of the artist sets the width of the song's target too.
+        // A status in place of the artist can take the whole second line.
         if narrow && let Some(word) = told.words.iter().find(|word| word.loud) {
             let lead = wide(&word.text, Type::Time).min(room);
             return Self { told, lead, spots };

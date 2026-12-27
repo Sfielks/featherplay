@@ -78,6 +78,74 @@ fn an_empty_bar_finds_music_without_choosing_a_song() {
 }
 
 #[test]
+fn the_space_beside_a_short_title_opens_the_song_but_its_links_and_neighbours_do_not() {
+    use featherplay_core::model::{ArtistId, ArtistRef};
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [480., 799., 800., 985., 1040., 1100., 1568., 2560.] {
+        let mut rt = window(width);
+        let mut player = rt.state.player.clone().unwrap();
+        let track = player.current.as_mut().unwrap();
+        track.title = "Idol".into();
+        let id = ArtistId("band".into());
+        track.artists = vec![ArtistRef {
+            name: "YOASOBI".into(),
+            id: Some(id.clone()),
+        }];
+        let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+        let mut long = player.clone();
+        long.current.as_mut().unwrap().title = "Long ".repeat(80);
+        report(&mut rt, UiEvent::Player(long));
+        let target = rect(&rt, "bar-current");
+        report(&mut rt, UiEvent::Player(player));
+        assert_eq!(rect(&rt, "bar-current"), target);
+        let mut actions = rt.state.transport.capture_actions();
+        let [x, y, w, h] = rect(&rt, "bar-title");
+        let beside = x + w + 48.;
+        let click = |rt: &mut Runtime<State>, x, y| {
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.2);
+        };
+        click(&mut rt, beside, y + h * 0.5);
+        assert!(
+            rt.state.page.is_stage(),
+            "{width} at {beside} in {target:?}"
+        );
+        assert_eq!(rect(&rt, "bar-current"), target);
+        click(&mut rt, beside, y + h * 0.5);
+        assert_eq!(rt.state.page, crate::Page::Home);
+        let key = if width < 800. {
+            "play"
+        } else if width < 1040. {
+            "shuffle"
+        } else {
+            "like"
+        };
+        let [left, top, _, high] = rect(&rt, key);
+        assert!(target[0] + target[2] + 6. <= left);
+        click(&mut rt, left - 3., top + high * 0.5);
+        assert_eq!(
+            rt.state.page,
+            crate::Page::Home,
+            "gap at {width} {key} {left}"
+        );
+        assert!(sent(&mut actions).is_empty());
+        click(&mut rt, left + 2., top + high * 0.5);
+        assert_eq!(rt.state.page, crate::Page::Home);
+        assert!(!sent(&mut actions).is_empty(), "{key} at {width}");
+        let [artist, _, length, _] = rect(&rt, "bar-artist");
+        assert!(artist + length < beside);
+        rt.click("bar-artist");
+        assert!(crate::browse::showing_place(&rt.state, &Place::Artist(id)));
+        rt.secondary_down(beside, y + h * 0.5);
+        rt.secondary_up(beside, y + h * 0.5);
+        rt.frame(0.2);
+        assert!(rt.find("actions-panel").is_some());
+    }
+}
+
+#[test]
 fn short_credits_show_every_letter() {
     use featherplay_core::model::ArtistRef;
     let _scope = HeadlessScopeGuard::enter();
@@ -792,9 +860,7 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                 let at = rt.presented(key);
                 let [x, y, w, h] = at.unwrap_or_else(|| panic!("no {key} at {width}")).0;
                 match key {
-                    // The song's target is as long as its name, and the line
-                    // gives its times the room they take.
-                    "bar-current" => [x, y, 0., h],
+                    // The line gives its times the room they take.
                     "seek" => [x + w * 0.5, y, 0., h],
                     _ => [x, y, w, h],
                 }

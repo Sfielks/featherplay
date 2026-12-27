@@ -712,7 +712,7 @@ fn empty(s: &State, p: &Places) -> El {
         )
 }
 
-/// One target from the cover to the end of the name.
+/// The whole song column opens the page, including the space after a short name.
 fn song(
     b: &Tools<'_>,
     p: &Places,
@@ -728,8 +728,9 @@ fn song(
     let name = track.display_title();
     let room = beside::wide(&name, p.title()).max(line.end()).min(p.name);
     let out = lit.and_then(|lit| lit.place.as_ref());
-    let less = out.map_or(0., |_| place(p.window).1);
-    let wide = text_x + room + 10. - less;
+    // Keep the edge fixed while the cover travels. The clock and the first
+    // transport button both stand beyond the space reserved for the name.
+    let wide = text_x + p.name + 10.;
     // In a narrow bar the line is under it.
     let (height, inset, corner) = if p.narrow() {
         (57., 5., 11.)
@@ -891,6 +892,10 @@ pub(super) fn credit(s: &State, inks: Inks, track: &Track, room: f32, live: bool
         };
         let link = button::word(inks, &s.look, Say::new(&key, name), style, false)
             .role("link")
+            // Keep the baseline and the underline. Leave the strip below
+            // the credit to the song, especially above the narrow seek line.
+            .h(20.)
+            .pb(0.)
             .justify_start()
             .label(&artist.name)
             .help(artist.name.as_str());
@@ -1064,12 +1069,14 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     } else {
         bar
     };
-    // A press that just misses the card does nothing, rather than something to
-    // the page that runs on under it.
+    // A hit rectangle alone lets primary presses through to the page. Catch
+    // them in the gaps too, without making the whole bar a button.
     let around = el()
         .key("bar-around")
         .absolute(0., y)
-        .size(window.0, p.class.foot());
+        .size(window.0, p.class.foot())
+        .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
+        .role("group");
     // A row held over it scrolls the list it came from, and the wheel does not.
     around
         .hit()
