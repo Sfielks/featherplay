@@ -111,16 +111,12 @@ impl Saves {
     }
 
     /// Play requests and player snapshots can both predate a confirmed edit.
-    pub(crate) fn mend_source(&self, from: &mut PlayingFrom) -> bool {
-        let Some(Place::Playlist(id)) = &from.page else {
-            return false;
-        };
-        match self.edits.get(bare_playlist_id(&id.0)) {
-            Some(Some((_, title))) if title != &from.label => from.label.clone_from(title),
-            Some(None) => *from = PlayingFrom::default(),
-            _ => return false,
+    pub(crate) fn mend_source(&self, from: &mut PlayingFrom) {
+        if let Some(Place::Playlist(id)) = &from.page
+            && !self.keep(&id.0, &mut from.label, Instant::now())
+        {
+            *from = PlayingFrom::default();
         }
-        true
     }
 
     pub(crate) fn forget_creation(&mut self, id: &PlaylistId) {
@@ -150,14 +146,16 @@ impl Saves {
             .then_some(title.as_str())
     }
 
-    /// The queue may go on playing under its original name for hours.
+    /// An older write or play history entry can still carry the original name.
     pub(crate) fn local_title(&self, id: &str) -> Option<&str> {
         Some(&self.edits.get(bare_playlist_id(id))?.as_ref()?.1)
     }
 
     /// Apply to every occurrence, keeping the picture and other metadata of that read.
     pub(crate) fn keep(&self, id: &str, name: &mut String, asked: Instant) -> bool {
-        if let Some(title) = self.title(id, asked) {
+        if let Some(title) = self.title(id, asked)
+            && name.as_str() != title
+        {
             title.clone_into(name);
         }
         !self.gone(id)
@@ -441,6 +439,20 @@ pub(super) fn all_changed(s: &mut State, items: Vec<(HomeItem, Option<String>)>,
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn up_next_and_the_page_accept_the_same_later_rename() {
+        let mut saves = Saves::default();
+        let now = Instant::now();
+        let at = now - crate::playlists::marks::LATE - Duration::from_secs(1);
+        saves.edits.insert("PL1".into(), Some((at, "Here".into())));
+        let mut page = "On my phone".to_owned();
+        assert!(saves.keep("PL1", &mut page, now));
+        assert_eq!(page, "On my phone");
+        let mut from = PlayingFrom::on_page(&page, Place::Playlist(PlaylistId("VLPL1".into())));
+        saves.mend_source(&mut from);
+        assert_eq!(from.label, page);
+    }
 
     fn artist(id: &str) -> HomeItem {
         HomeItem::Artist(ArtistSummary {

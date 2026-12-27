@@ -795,7 +795,7 @@ fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
     }
     crate::home::playlist_changed(s, id, title);
     if let Some(player) = &mut s.player
-        && s.browse.saves.mend_source(&mut player.queue.playing_from)
+        && player.queue.playing_from.playlist_changed(id, title)
     {
         s.queue.changed();
     }
