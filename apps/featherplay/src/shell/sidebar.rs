@@ -705,7 +705,7 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
             .el(20., ink)
             .group_color(if selected { ink } else { look.ink })
     } else {
-        crate::account::face(s, name, photo, 28.)
+        crate::account::face(s, name, photo, 20.)
     };
     // Who it is comes a while after the account.
     let still = s.wheel.reduced.get();
@@ -714,12 +714,7 @@ fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
         row().mount_whole().child(el)
     };
     let menu = crate::account::popover(s);
-    let face = comes("account-face", face);
-    let face = if identity.is_none() {
-        icon_of(fold, face)
-    } else {
-        cover(face)
-    };
+    let face = icon_of(fold, comes("account-face", face));
     let mut base = rows
         .with_name(s, Say::new("account", name), face, selected, || {
             let title = say(name, Type::RowTitle, if selected { ink } else { look.ink })
@@ -955,6 +950,35 @@ fn navigation(
         };
     }
     base.child(split()).child(settings).child(account)
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_account_lines_up_with_settings_above_the_bar_in_a_short_window() {
+    use rune::tooling::HeadlessScopeGuard;
+
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [1100., 900., 560.] {
+        let s = crate::probe::start("still-home-returning", true).unwrap();
+        let size = (width, 480.);
+        let mut rt = crate::browse::tests::still(s, size);
+        if width == 560. {
+            rt.click("sidebar");
+            rt.settle_all();
+        }
+        let at = |key| rt.presented(key).unwrap().0;
+        let [x, y, w, h] = at("account");
+        assert_eq!(at("settings"), [x, y - HIGH, w, h]);
+        assert_eq!(y + h + 8., crate::controls::outer(size)[1]);
+        let rail = width == 900.;
+        let left = if rail { nav::RAIL_ICON } else { nav::ICON };
+        assert_eq!(at("account-face-Listener"), [x + left, y + 10., 20., 20.]);
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some("Listener") && e.rect[0] < FULL);
+        assert_eq!(label.map(|e| e.rect[0]), (!rail).then_some(x + WORD));
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
