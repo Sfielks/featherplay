@@ -130,8 +130,8 @@ impl Controller {
             let result = work
                 .await
                 .unwrap_or_else(|_| Err(ApiError::Network("session check interrupted".into())))
-                .map_err(|e| (id, sign_in_error(&e)));
-            let _ = tx.send(Msg::Account(AccountMsg::SignedIn(result)));
+                .map_err(|e| sign_in_error(&e));
+            let _ = tx.send(Msg::Account(AccountMsg::SignedIn(id, result)));
         });
     }
 
@@ -706,7 +706,10 @@ mod tests {
         };
         let cache = LibraryCache::new(&paths);
         c.ui.catalog.replace_session(Some(cache.clone()));
-        c.account_msg(AccountMsg::SignedIn(Ok((second, false, cache))));
+        c.account_msg(AccountMsg::SignedIn(
+            c.account.login_id(),
+            Ok((second, false, cache)),
+        ));
         assert_eq!(
             c.player.queue().current().unwrap().like,
             LikeStatus::Indifferent

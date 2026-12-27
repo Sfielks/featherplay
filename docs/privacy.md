@@ -179,7 +179,8 @@ profile can show its previous lists until the first refresh.
 
 A small file in the settings folder keeps this copy signed out until you save a
 new sign-in here. If the file can't be written, featherplay warns you that you
-may be signed in again on restart. If the password store can't remove the sign-in, you can **Try again**.
+may be signed in again on restart. If the password store can't remove the sign-in, you can **Try again**
+until a new sign-in may have replaced it.
 
 If you sign in again without signing out, featherplay refreshes the lists it can
 get from the service. It keeps local details such as your hidden shortcuts, recent

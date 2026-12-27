@@ -678,6 +678,7 @@ async fn an_old_retry_waiting_for_a_new_save_cannot_delete_it() {
     let id = r.retry().unwrap();
     r.fake.refuse(&[(Call::AfterSet, YT), (Call::Get, YT)]);
     r.sign_in("SAPISID=unconfirmed").await;
+    assert_eq!(r.retry(), None);
     r.fake.refuse(&[]);
     r.act(AccountAction::ForgetLogin(id));
     r.settle().await;

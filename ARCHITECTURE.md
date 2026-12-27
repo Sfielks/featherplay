@@ -1004,7 +1004,8 @@ them if validation fails, including a lost task or a check that takes over a min
 
 Profiles of one system user share a saved login. Sign-out removes it for all profiles.
 A refused deletion offers **Try again**. The controller checks the retry under the
-same lock as saves so it cannot delete a later sign-in here. A reconnect overtaken
+same lock as saves and withdraws the offer as soon as a save may have replaced
+the login, even if the store can't confirm it. A reconnect overtaken
 by a renewal retries with the current login.
 
 A new sign-in revokes old library writers and drops only lists the service can

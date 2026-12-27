@@ -184,8 +184,11 @@ pub enum AccountEvent {
 /// Results of the account's background work.
 pub(super) enum AccountMsg {
     ScrobblerReady(Service, u64, Option<Connection>),
-    /// The session, and whether it was stored for the next start.
-    SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), (u64, String)>),
+    /// The previous login number, the session and whether it was stored for the next start.
+    SignedIn(
+        u64,
+        Result<(YtMusic, bool, featherplay_store::LibraryCache), String>,
+    ),
     /// Which sign-out, whether it was marked, and whether deletion failed.
     LoginChecked(u64, bool, bool),
     /// Whether the account switcher still lists the saved identity the session started as.
@@ -365,7 +368,7 @@ impl Controller {
                     });
                 }
             }
-            AccountMsg::SignedIn(Ok((api, kept, cache))) => {
+            AccountMsg::SignedIn(id, Ok((api, kept, cache))) => {
                 if !self
                     .ui
                     .catalog
@@ -385,10 +388,11 @@ impl Controller {
                     self.save_settings_now();
                 }
                 self.session_file.set_login(Some(&api), kept);
-                if kept {
-                    if let Some(header) = api.cookie_header() {
-                        self.account.save_renewals(&header, &api);
-                    }
+                if kept && let Some(header) = api.cookie_header() {
+                    self.account.save_renewals(&header, &api);
+                }
+                // Even an unconfirmed save can retire the previous deletion offer.
+                if self.account.login_id() != id {
                     self.login_left(None, true);
                 }
                 self.api = Some(api);
@@ -424,7 +428,7 @@ impl Controller {
                     Err(e) => log!("checking the saved identity: {e}"),
                 }
             }
-            AccountMsg::SignedIn(Err((id, why))) => {
+            AccountMsg::SignedIn(id, Err(why)) => {
                 if self.account.login_id() != id {
                     return;
                 }
