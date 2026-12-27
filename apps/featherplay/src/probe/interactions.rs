@@ -497,6 +497,29 @@ fn a_suggestion_above_the_selection_bar_takes_the_click() {
 }
 
 #[test]
+fn editing_a_scrolled_search_brings_the_query_back_into_view() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = super::start("still-home", true).unwrap();
+    let mut rt = super::reduced(s, (480., 419.));
+    shortcut(&mut rt, 'k');
+    press(&mut rt, Key::Text("josh".into()));
+    wait(&mut rt, "completion", |rt| {
+        rt.find_by_role("option", "josh woodward").is_ok()
+    });
+    press(&mut rt, Key::Up);
+    let [_, top, _, h] = rt.presented("search-answers").unwrap().0;
+    let mark = |rt: &Runtime<State>| rt.presented("search-selection").unwrap().0[1];
+    assert!(mark(&rt) > top + h / 2.);
+    press(&mut rt, Key::Text(" ".into()));
+    rt.settle_all();
+    assert!(
+        (top..top + 36.).contains(&mark(&rt)),
+        "mark at {}",
+        mark(&rt)
+    );
+}
+
+#[test]
 fn keyboard_search_accepts_a_completion_and_releases_focus() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = home();

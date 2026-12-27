@@ -235,8 +235,14 @@ fn field(s: &State, width: f32) -> El {
             })
             .on_input_change(|s: &mut State, tx| {
                 let open = visible(s);
+                let revision = s.search.revision;
                 s.search.surface.typed(tx.clock());
                 edited(s);
+                // A prefix match or a trailing space can keep the same list
+                // even though the query is the active row again.
+                if open && revision == s.search.revision {
+                    tx.scroll_to_instant(list_key(s), 0., 0.);
+                }
                 s.search.tell = Some(tx.clock() + RESTS);
                 // Only the field and its suggestions show what is typed. While
                 // the suggestions neither open nor close, redraw just those.
@@ -440,6 +446,10 @@ pub(crate) fn visible(s: &State) -> bool {
     s.search.count() > 0 && s.search.edit.focused && current(s)
 }
 
+fn list_key(s: &State) -> String {
+    format!("suggestions-{}", s.search.revision)
+}
+
 fn row_key(s: &State, index: usize) -> String {
     format!("suggestion-{}-{index}", s.search.revision)
 }
@@ -449,7 +459,7 @@ pub(super) fn submit_choice(s: &mut State, index: usize, tx: &mut Tx) {
     if list_height(&s.search) <= s.search.surface.height.get() {
         return pick(s, index, tx);
     }
-    let list = format!("suggestions-{}", s.search.revision);
+    let list = list_key(s);
     crate::ui::parts::menu::when_visible(tx, list, row_key(s, index), false, move |s, tx| {
         if let Some(s) = s.cast::<State>() {
             pick(s, index, tx);
@@ -655,7 +665,7 @@ fn entries(s: &State, width: f32, panel_height: f32) -> El {
     let surface = &search.surface;
     let recent = search.shown_for.is_empty();
     let reduced = s.wheel.reduced.get();
-    let items = scroll(&format!("suggestions-{}", search.revision))
+    let items = scroll(&list_key(s))
         .role("listbox")
         .label(s.tr("Search suggestions"))
         .preserve_focus_on_press(true);
