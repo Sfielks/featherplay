@@ -187,7 +187,9 @@ fn search_and_tips_draw_at_most_two_backdrop_blurs() {
     tap_key(&mut rt, Key::Escape);
     step(&mut rt, 16, "search");
 
-    let mut rt = window("still-now-playing", WIDE);
+    // The volume reply includes the controller's current song. Give it
+    // the same paused track as the window so Seek stays on the bar.
+    let mut rt = window("now-playing", WIDE);
     point_at_seek(&mut rt);
     step(&mut rt, 16, "seek tip");
     rt.pointer_leave();
@@ -196,6 +198,7 @@ fn search_and_tips_draw_at_most_two_backdrop_blurs() {
     step(&mut rt, 16, "volume tip");
     point_at_seek(&mut rt);
     step(&mut rt, 16, "both tips");
+    assert!(rt.find("tip").is_some() && rt.find("volume-capsule").is_some());
     rt.pointer_leave();
     settle(&mut rt);
     rt.update(|s, _| s.notice("Test notice"));
