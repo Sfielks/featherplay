@@ -15,6 +15,8 @@ const LANDS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"raillans"));
 const RING: f32 = 4.;
 /// So much of a page has to be pulled in for it to come whole.
 const PULL: f32 = 0.1;
+/// Wait for the last touchpad delta, even when the snap itself is instant.
+const RELEASE: f64 = 0.12;
 
 #[derive(Clone, Copy)]
 pub(super) struct Rail {
@@ -96,18 +98,11 @@ impl Position {
         }
     }
 
-    /// Whether it was let go between two pages for long enough, and goes on now.
-    fn land(&mut self, now: f64, still: bool) -> bool {
-        let Some((page, at)) = self.lands.filter(|_| self.glide.is_none()) else {
-            return false;
-        };
-        if now < at && !still {
-            return false;
-        }
+    /// Finish a pull relative to the whole page it started on.
+    fn land(&mut self, page: f32, now: f64, still: bool) {
         let pulled = self.goal - page;
         let pages = (pulled.abs() - PULL).ceil().max(0.);
         self.turn(page + pages.copysign(pulled), now, still);
-        true
     }
 
     /// The pages hold another number of places. It stays with what was first on it.
@@ -160,6 +155,7 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
     let mut dirty = !away && s.prepare_pick_field();
     let interrupted = s.wheel.interrupted(tx);
     let pulls = !away && s.wheel.anchored();
+    let mut next_land = f64::INFINITY;
     for pos in s.home.offsets.get_mut().values_mut() {
         if interrupted && matches!(pos.glide, Some(Travel::Wheel(_))) {
             pos.glide = None;
@@ -167,16 +163,25 @@ pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
             dirty = true;
         }
         dirty |= pos.tick(tx.clock(), snap);
-        if let Some((_, at)) = &mut pos.lands {
+        if let Some((page, mut at)) = pos.lands {
             if pulls {
-                *at = tx.clock() + 0.12;
+                at = tx.clock() + RELEASE;
+                pos.lands = Some((page, at));
             }
-            tx.wake_at_key(LANDS, *at);
+            if pos.glide.is_none() && (away || tx.clock() >= at) {
+                pos.land(page, tx.clock(), snap);
+                dirty = true;
+            } else {
+                next_land = next_land.min(at);
+            }
         }
-        dirty |= pos.land(tx.clock(), snap);
         if pos.glide.is_some() {
             tx.wake_after(Duration::ZERO);
         }
+    }
+    // The shelves share a wake key. A later pull must not delay an earlier one.
+    if next_land.is_finite() {
+        tx.wake_at_key(LANDS, next_land);
     }
     // Drop the outgoing columns and enable keyboard targets at rest.
     dirty
@@ -191,6 +196,7 @@ enum Move {
     Page(bool),
     To(usize),
     Wheel(f32),
+    Notch(f32),
 }
 
 // The native latch lasts 100 ms. Keep sending turns to the same shelf
@@ -219,7 +225,7 @@ impl Rail {
             Move::Page(true) => (previous + EPS).floor() + page,
             Move::Page(false) => (previous - EPS).ceil() - page,
             Move::To(column) => *column as f32,
-            Move::Wheel(dx) => previous - dx / self.step,
+            Move::Wheel(dx) | Move::Notch(dx) => previous - dx / self.step,
         };
         goal.clamp(0., self.last())
     }
@@ -229,7 +235,8 @@ impl Rail {
             return;
         }
         let duration = if s.wheel.reduced.get() { 0. } else { duration };
-        if matches!(action, Move::Wheel(_)) {
+        let wheel = matches!(action, Move::Wheel(_) | Move::Notch(_));
+        if wheel {
             s.home.rail_rest = Some(now + duration + 0.060);
         }
         let offsets = s.home.offsets.get_mut();
@@ -243,12 +250,19 @@ impl Rail {
         let pos = offsets
             .entry(self.index)
             .or_insert_with(|| Position::new(self.step));
-        if !matches!(action, Move::Wheel(_)) {
+        if !wheel {
             pos.turn(goal, now, duration == 0.);
             return;
         }
         let page = pos.lands.map_or(previous, |(page, _)| page);
-        pos.lands = Some((page, now + duration + 0.12));
+        // A whole notch with reduced motion is already a complete gesture.
+        let instant = matches!(action, Move::Notch(_)) && duration == 0.;
+        let at = if instant {
+            now
+        } else {
+            now + duration + RELEASE
+        };
+        pos.lands = Some((page, at));
         pos.goal = goal;
         if duration == 0. || goal == pos.at {
             // Inside a column, successive touchpad deltas change neither
@@ -335,7 +349,8 @@ impl Rail {
             .ticks_x
             .filter(|&t| t != 0.)
             .or(e.ticks.filter(|&t| t != 0.));
-        if rail.pages && ticks.is_some_and(|t| t.abs() >= 1.) {
+        let notch = ticks.is_some_and(|t| t.abs() >= 1.);
+        if rail.pages && notch {
             rail.slide(s, Move::Page(dx < 0.), motion::PAGE_TURN, now, tx);
             return true;
         }
@@ -344,7 +359,8 @@ impl Rail {
             .step(dx, ticks, e, now)
             .unwrap_or((-f64::from(dx), 0.));
         s.home.wheel_rail = Some(rail);
-        rail.slide(s, Move::Wheel(-distance as f32), duration, now, tx);
+        let turn = if notch { Move::Notch } else { Move::Wheel };
+        rail.slide(s, turn(-distance as f32), duration, now, tx);
         true
     }
 
@@ -483,11 +499,7 @@ mod tests {
     }
 
     #[cfg(feature = "probe")]
-    #[test]
-    fn home_wheel_and_arrows_move_the_cards_without_taking_vertical_scroll() {
-        use rune::{Mods, tooling::HeadlessScopeGuard};
-        let _scope = HeadlessScopeGuard::enter();
-        let mut state = crate::probe::start("home", true).unwrap();
+    fn playlist_shelves(mut state: State) -> rune::Runtime<State> {
         let mut shelf = state.home.feed.shelves[0].clone();
         let playlist = state
             .home
@@ -500,7 +512,15 @@ mod tests {
         shelf.items = vec![playlist.clone(); 17];
         state.home.feed.shelves = vec![shelf; 6];
         state.home.feed.more = None;
-        let mut rt = crate::browse::tests::window(state, (980., 1080.));
+        crate::browse::tests::window(state, (980., 1080.))
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn home_wheel_and_arrows_move_the_cards_without_taking_vertical_scroll() {
+        use rune::{Mods, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = playlist_shelves(crate::probe::start("home", true).unwrap());
         let (x, y) = rt.find("home-card-0-0").unwrap();
         let first = |rt: &rune::Runtime<State>| rt.find("home-card-0-0").unwrap().0;
         let focusable = |rt: &rune::Runtime<State>, key: &str| {
@@ -659,6 +679,52 @@ mod tests {
         rt.frame(0.);
         assert_eq!(rt.state.page, crate::Page::List);
         assert!(rt.panic_report().is_none());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn trackpad_deltas_accumulate_with_reduced_motion() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        for reduced in [false, true] {
+            let mut state = crate::probe::start("still-home", true).unwrap();
+            state.settings.reduce_motion = if reduced {
+                featherplay_store::ReduceMotion::On
+            } else {
+                featherplay_store::ReduceMotion::Off
+            };
+            let mut rt = playlist_shelves(state);
+            let (x, y) = rt.find("home-card-0-0").unwrap();
+            rt.pointer_move(x, y);
+            assert_eq!(rt.state.wheel.reduced.get(), reduced);
+            for _ in 0..30 {
+                rt.wheel_event(WheelEvent::new(-8., 0.).at(x, y).precise(true));
+                rt.frame(1. / 60.);
+            }
+            let at = rt.state.home.offsets.borrow()[&0].at;
+            assert!(
+                (at * 188. - 240.).abs() < 0.01,
+                "reduced {reduced}, at {at}"
+            );
+            rt.frame(0.13);
+            if reduced {
+                let offsets = rt.state.home.offsets.borrow();
+                assert_eq!(offsets[&0].at, 2.);
+                assert!(!offsets[&0].moving());
+            }
+            rt.frame(0.5);
+            rt.frame(0.5);
+            let at = rt.state.home.offsets.borrow()[&0].at;
+            assert_eq!(at, 2., "reduced {reduced}, landed at {at} after 240pt");
+
+            // Pull back to the start in small steps and keep going past it.
+            for _ in 0..50 {
+                rt.wheel_event(WheelEvent::new(8., 0.).at(x, y).precise(true));
+                rt.frame(1. / 60.);
+            }
+            rt.frame(0.5);
+            rt.frame(0.5);
+            assert_eq!(rt.state.home.offsets.borrow()[&0].at, 0.);
+        }
     }
 
     #[cfg(feature = "probe")]
