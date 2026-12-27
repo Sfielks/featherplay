@@ -798,6 +798,49 @@ fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
     )
 }
 
+#[cfg(all(test, feature = "probe", any(windows, target_os = "linux")))]
+#[test]
+fn alt_arrows_move_by_word_in_page_fields() {
+    use crate::Page;
+    use crate::browse::tests::{still, type_key};
+    use rune::Mods;
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (page, field) in [
+        ("home", "search"),
+        ("settings/playback", "preferences-search"),
+        ("playlist", "browse-find"),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        if field == "search" {
+            s.navigate(Page::Explore);
+        }
+        let before = s.page;
+        let mut rt = still(s, (1280., 800.));
+        if field == "browse-find" {
+            type_key(&mut rt, Key::Command('f'), Mods::CMD | Mods::CTRL);
+        } else {
+            rt.click(field);
+        }
+        rt.frame(0.1);
+        assert_eq!(rt.presented_focus_key(), Some(field));
+        type_key(&mut rt, Key::Left, Mods::ALT);
+        assert_eq!(rt.state.page, before);
+        type_key(&mut rt, Key::Text("one two".into()), Mods::NONE);
+        type_key(&mut rt, Key::Left, Mods::ALT);
+        type_key(&mut rt, Key::Right, Mods::ALT);
+        type_key(&mut rt, Key::Text(" three".into()), Mods::NONE);
+        type_key(&mut rt, Key::Left, Mods::ALT);
+        type_key(&mut rt, Key::Text("X".into()), Mods::NONE);
+        let input = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(field) && !e.exiting)
+            .unwrap();
+        assert_eq!(input.text.as_deref(), Some("one two Xthree"), "{field}");
+        assert_eq!(rt.state.page, before);
+    }
+}
+
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn opening_a_page_and_moving_focus_do_not_open_recent_searches() {

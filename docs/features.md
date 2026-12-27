@@ -378,6 +378,7 @@ All off until you turn them on, except Match song volumes.
   their translation.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
   in Library or a playlist. `Alt+Left` goes back and `Alt+Right` goes forward.
+  In a text field these keys move the cursor by one word instead.
   On Linux, `Ctrl+Q` quits.
 - In Settings, `Ctrl+F` or `Ctrl+K` focuses the search at the top of the window.
   When the list of sections is hidden, click the section title to open it.
