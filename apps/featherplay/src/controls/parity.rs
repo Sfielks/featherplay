@@ -189,6 +189,10 @@ fn the_song_highlight_and_target_fit_both_names_with_the_page_open_or_closed() {
                     .into_iter()
                     .find(|e| e.key.as_deref() == Some("bar-ground"))
                     .unwrap();
+                assert!(
+                    ground.effective_fill.is_some_and(|c| c.a > 0.),
+                    "{width}, open {open}"
+                );
                 assert_eq!(ground.rect, target);
                 assert_eq!(rect(&rt, "bar-current"), target);
                 assert_eq!(target[0] + target[2], edge);

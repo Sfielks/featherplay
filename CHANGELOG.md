@@ -71,6 +71,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Playback and lyrics
 
+- Point at the song in the player bar to see where to click. The highlight
+  follows the cover and names, even with **Now playing** open.
 - **Pause** and **Play** on the page you started from now control the current song.
   Its row shows whether it's loading, playing, paused or unable to play.
 - **Repeat this song** stays on the current song. If it keeps cutting out at the

@@ -218,8 +218,10 @@ rest** again to continue with that visibility.
 - With nothing playing, **Find music** in the player bar puts you in the search field.
   Offline, the bar offers **Try again**. If you're following a host in Listen together,
   it shows **Room details** so you can get back to the room.
-- Click the cover or the title in the player bar, or press `F`, for **Now playing**. Click an artist's name
-  in the bar to visit their page. **More** holds controls that don't fit in the bar.
+- Click the cover or the title in the player bar, or press `F`, for **Now playing**.
+  Point at the song to see where to click, including when the cover has moved up
+  to the page. Click an artist's name to visit their page. **More** holds controls
+  that don't fit in the bar.
   The list you started shows which song is loading, playing or paused. If a song appears
   twice, the playlist marks just the copy you started when it can tell them apart.
   Use **Pause** and **Play** on that page to pause and resume the song.

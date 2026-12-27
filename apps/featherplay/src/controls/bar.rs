@@ -764,6 +764,7 @@ fn song(
         .w_full()
         .h_full()
         .radius(corner)
+        .group_fill(look.hover)
         .focus_ring_for("bar-current", 2., 0., b.s.look.ink)
         .inert()
         .a11y_hidden();
@@ -797,11 +798,6 @@ fn song(
     if cut {
         base = lid(s, "bar-current", base.help(name.as_ref()).help_row(by), inset);
     }
-    let ground = match out {
-        // The place itself answers the pointer.
-        Some(_) => ground,
-        None => ground.group_fill(look.hover),
-    };
     base = base.child(ground);
     base = match out {
         Some(out) => {
