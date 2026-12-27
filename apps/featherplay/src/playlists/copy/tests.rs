@@ -337,8 +337,18 @@ fn a_copy_gone_at_the_count_is_not_announced_as_created() {
 
 #[test]
 fn a_late_copy_result_respects_a_confirmed_deletion() {
+    after_deletion(None);
+}
+
+#[test]
+fn a_late_missing_copy_does_not_offer_to_replace_a_deleted_playlist() {
+    after_deletion(Some(ApiError::NotFound));
+}
+
+fn after_deletion(check_failure: Option<ApiError>) {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, _) = page(Book {
+        check_failure,
         takes: Duration::from_millis(500),
         ..Book::default()
     });
@@ -364,6 +374,7 @@ fn a_late_copy_result_respects_a_confirmed_deletion() {
     assert!(rt.state.browse.saves.gone("PLcopy1"));
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
     assert!(!made(&rt.state, "PLcopy1"));
+    assert!(rt.find_by_role("button", "Make a new one").is_err());
     assert!(
         !rt.state
             .said()

@@ -499,6 +499,9 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
         }
         return;
     };
+    if s.browse.saves.gone(&id.0) {
+        return;
+    }
     if matches!(
         end,
         Err(Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound))
