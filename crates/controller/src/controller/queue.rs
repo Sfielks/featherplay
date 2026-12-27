@@ -180,6 +180,7 @@ impl From<PlayedFrom> for PlayingFrom {
 
 /// The service's entries for a playlist played in this run. Each batch gets
 /// consecutive queue keys before shuffle. Other inserts have no matching page.
+/// The oldest are forgotten past `KEPT_ROWS`: a song is then matched by its id alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlaylistRows(Arc<Vec<Batch>>);
 
@@ -189,6 +190,9 @@ struct Batch {
     rows: Arc<[Option<featherplay_ytm::EntryId>]>,
 }
 
+/// More than any one playlist holds.
+const KEPT_ROWS: usize = 20_000;
+
 impl PlaylistRows {
     pub(super) fn record(
         &mut self,
@@ -197,10 +201,18 @@ impl PlaylistRows {
         rows: Vec<Option<featherplay_ytm::EntryId>>,
     ) {
         if !rows.is_empty() && after.0.checked_sub(before.0) == Some(rows.len() as u64) {
-            Arc::make_mut(&mut self.0).push(Batch {
+            let batches = Arc::make_mut(&mut self.0);
+            batches.push(Batch {
                 first: before,
                 rows: rows.into(),
             });
+            let mut kept = 0;
+            let recent = batches.iter().rev().take_while(|b| {
+                kept += b.rows.len();
+                kept <= KEPT_ROWS
+            });
+            let old = batches.len() - recent.count().max(1);
+            batches.drain(..old);
         }
     }
 
@@ -640,6 +652,28 @@ mod tests {
         }
         found.sort();
         assert_eq!(found, ["last", "second", "third"]);
+    }
+
+    #[test]
+    fn playlist_entries_of_long_ago_are_forgotten() {
+        let mut rows = super::PlaylistRows::default();
+        let entry = Some(featherplay_ytm::EntryId("row".into()));
+        let half = super::KEPT_ROWS / 2;
+        for list in 0..5 {
+            let first = (list * half) as u64;
+            let after = super::EntryId(first + half as u64);
+            rows.record(super::EntryId(first), after, vec![entry.clone(); half]);
+        }
+        assert_eq!(rows.0.len(), 2);
+        let last = 5 * half as u64 - 1;
+        assert_eq!(rows.get(super::EntryId(last)), entry.as_ref());
+        assert_eq!(rows.get(super::EntryId(0)), None);
+        // One list longer than that is kept whole while it is the newest.
+        let long = super::KEPT_ROWS + 1;
+        let after = super::EntryId(last + 1 + long as u64);
+        rows.record(super::EntryId(last + 1), after, vec![entry.clone(); long]);
+        assert_eq!(rows.0.len(), 1);
+        assert_eq!(rows.get(super::EntryId(last + 1)), entry.as_ref());
     }
 
     fn entries(
