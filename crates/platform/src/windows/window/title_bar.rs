@@ -34,7 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WA_INACTIVE,
     WM_ACTIVATE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND, WS_CAPTION,
+    WM_NCPAINT, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_SYSCOMMAND,
+    WS_CAPTION,
 };
 
 use super::Handle;
@@ -323,6 +324,9 @@ unsafe extern "system" fn title_proc(
         return default();
     }
     match msg {
+        // On the way back from full screen Windows doesn't compose the frame yet, and its
+        // procedure would paint an old caption into the window, which Mica lets through.
+        WM_NCPAINT => LRESULT(0),
         WM_NCCALCSIZE if wparam.0 != 0 => {
             let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
             // SAFETY: with WPARAM true, LPARAM points at the NCCALCSIZE_PARAMS, whose first
@@ -535,7 +539,13 @@ mod tests {
     };
     use windows::core::w;
 
+    thread_local! {
+        /// How often Windows' own procedure was to paint the frame.
+        static PAINTED: Cell<usize> = const { Cell::new(0) };
+    }
+
     unsafe extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        PAINTED.set(PAINTED.get() + usize::from(msg == WM_NCPAINT));
         // SAFETY: the arguments the window procedure was called with.
         unsafe { DefWindowProcW(h, msg, w, l) }
     }
@@ -637,8 +647,17 @@ mod tests {
             "points below the bar return HTCLIENT without calling bar()"
         );
 
+        let paints = || {
+            PAINTED.set(0);
+            // SAFETY: a live window of this thread; 1 is the whole frame.
+            unsafe { SendMessageW(h, WM_NCPAINT, Some(WPARAM(1)), None) };
+            PAINTED.get()
+        };
+        assert_eq!(paints(), 0, "Windows paints no caption under the app's bar");
+
         set_own_title_bar(Handle::from_hwnd(h), false).expect("off");
         assert_eq!(rects(h).1, before, "Windows' caption is back");
+        assert_eq!(paints(), 1);
         assert_eq!(hit(50, 20), HTCAPTION);
 
         // SAFETY: the window made above, on this thread.
