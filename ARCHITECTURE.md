@@ -531,6 +531,10 @@ the source again. An edit names its songs by their entries in the queue (`EntryI
 and song changes), so it does nothing to one that is gone, and **Clear** also checks that the
 queue is the one the window saw. Each edit has a number, and the next state says which is the
 last one that is through (`QueueInfo::answered`), also when it changed nothing or was refused.
+When a playlist page starts a queue, it sends the playlist entry IDs in play order with
+each batch of songs. The controller pairs them with the consecutive queue keys assigned
+before shuffle (`PlaylistRows`). A row on that page can then tell two copies of a song
+apart even after a move. This association lives only in memory.
 `QueueAction::PlayFrom` becomes `Input::PlayTracks` in
 `crates/controller/src/controller/queue.rs` for the state machine in
 `crates/core/src/player.rs`.

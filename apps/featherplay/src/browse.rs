@@ -1352,21 +1352,24 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 s.menus.received(&tracks, b.asked, playing);
             }
             s.menus.apply_confirmed_ratings(&mut tracks);
-            let extend = play
-                .filter(|_| !tracks.is_empty())
-                .map(|p| QueueAction::Extend {
-                    tracks: tracks.clone(),
-                    mix: p.mix,
-                    from: p.from.clone(),
-                });
+            let extend = play.filter(|_| !tracks.is_empty()).map(|p| {
+                (
+                    QueueAction::Extend {
+                        tracks: tracks.clone(),
+                        mix: p.mix,
+                        from: p.from.clone(),
+                    },
+                    entries.clone(),
+                )
+            });
             if active {
                 b.content.append(tracks, entries, added, gone);
                 if b.order.shown.is_some() {
                     b.reorder();
                 }
             }
-            if let Some(edit) = extend {
-                s.edit_queue(edit, origin.clone());
+            if let Some((edit, entries)) = extend {
+                s.edit_queue_with_entries(edit, origin.clone(), entries);
             }
         }
         Update::End(result) => {
@@ -1517,7 +1520,9 @@ impl Pick {
                 crate::menus::artist_radio(s, seed, source);
             }
             Action::Shuffle if b.content.podcast || s.library() == Page::Search => {}
-            Action::Cover if rows::current(s, track) => {
+            Action::Cover
+                if rows::current(s, track) && crate::playing::matches_entry(s, self.index) =>
+            {
                 s.send(featherplay_controller::controller::Action::Toggle);
             }
             Action::Play | Action::All | Action::Cover if s.library() == Page::Search => {
@@ -1530,19 +1535,30 @@ impl Pick {
                     return;
                 }
                 let mix = matches!(action, Action::Shuffle);
-                let (mut queue, mut start) = match &b.order.shown {
+                let mut order = b.order.shown.clone();
+                let mut start = match &order {
                     Some(order) => {
                         let Some(i) = order.iter().position(|&id| id == self.index) else {
                             return;
                         };
-                        (order.iter().map(|&id| tracks[id].clone()).collect(), i)
+                        i
                     }
-                    None => (tracks.to_vec(), self.index),
+                    None => self.index,
                 };
                 if mix {
-                    crate::quick::shuffle(&mut queue);
+                    crate::quick::shuffle(order.get_or_insert_with(|| (0..tracks.len()).collect()));
                     start = 0;
                 }
+                let indices = (0..order.as_ref().map_or(tracks.len(), Vec::len))
+                    .map(|i| order.as_ref().map_or(i, |order| order[i]));
+                let entries = match &group.rows {
+                    Rows::Playlist(p) if !p.entries.is_empty() => indices
+                        .clone()
+                        .map(|i| p.entries.get(i).cloned().flatten())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let queue: Vec<_> = indices.map(|i| tracks[i].clone()).collect();
                 let from = place_of(s, &group.rows).map(|place| {
                     let title = match &group.rows {
                         Rows::Playlist(p) => &p.summary.title,
@@ -1573,7 +1589,7 @@ impl Pick {
                         radio: false,
                         from: from.clone(),
                     };
-                    if s.edit_queue(edit, source) {
+                    if s.edit_queue_with_entries(edit, source, entries) {
                         s.browse.playing = streaming.then(|| Playing {
                             generation: self.generation,
                             play: s.transport.catalog.play_id(),

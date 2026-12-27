@@ -188,8 +188,9 @@ rest** again to continue with that visibility.
 
 - Click the cover in the player bar or press `F` for **Now playing**. Click an artist's name
   in the bar to visit their page. **More** holds controls that don't fit in the bar.
-  The list you started shows which song is loading, playing or paused. Use **Pause** and
-  **Play** on that page to pause and resume the song.
+  The list you started shows which song is loading, playing or paused. If a song appears
+  twice, the playlist marks just the copy you started when it can tell them apart.
+  Use **Pause** and **Play** on that page to pause and resume the song.
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
 - **Repeat the list** plays what you chose again: a playlist, an album, a mix or a single song,

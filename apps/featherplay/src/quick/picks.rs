@@ -217,7 +217,7 @@ pub(crate) fn go_on(s: &mut State, all: PlaylistId, known: HashSet<TrackId>, fro
     });
 }
 
-pub(crate) fn shuffle(tracks: &mut [Track]) {
+pub(crate) fn shuffle<T>(tracks: &mut [T]) {
     use std::hash::{BuildHasher, RandomState};
     let random = RandomState::new();
     for i in (1..tracks.len()).rev() {

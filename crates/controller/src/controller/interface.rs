@@ -212,6 +212,8 @@ impl PlayerState {
 /// What an edit of the queue was asked for with (`Action::QueueFrom`).
 #[derive(Clone, Debug, Default)]
 pub struct Asked {
+    /// The playlist's own entries in the order of this batch, if known.
+    pub playlist: Vec<Option<featherplay_ytm::EntryId>>,
     /// Up next as the window shows it.
     pub shown: SharedTracks,
     /// The edit's own number, which the state it led to has too (`QueueInfo::answered`).

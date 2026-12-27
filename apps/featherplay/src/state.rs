@@ -776,6 +776,15 @@ impl State {
     }
 
     pub fn edit_queue(&mut self, edit: QueueAction, source: Arc<Source>) -> bool {
+        self.edit_queue_with_entries(edit, source, Vec::new())
+    }
+
+    pub(crate) fn edit_queue_with_entries(
+        &mut self,
+        edit: QueueAction,
+        source: Arc<Source>,
+        playlist: Vec<Option<featherplay_ytm::EntryId>>,
+    ) -> bool {
         if !self.transport.catalog.accepts_write(&source) {
             return false;
         }
@@ -786,7 +795,15 @@ impl State {
             .unwrap_or_default();
         self.queue.asked += 1;
         let number = self.queue.asked;
-        self.send(Action::QueueFrom(edit, source, Asked { shown, number }))
+        self.send(Action::QueueFrom(
+            edit,
+            source,
+            Asked {
+                shown,
+                number,
+                playlist,
+            },
+        ))
     }
 
     // The engine has already switched songs while the UI holds the

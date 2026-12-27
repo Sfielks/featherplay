@@ -1624,6 +1624,56 @@ fn a_replaced_playlists_later_songs_never_join_the_new_queue() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_repeated_song_marks_only_the_pressed_playlist_entry() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    s.browse.edit_order(|p| {
+        p.tracks[1] = p.tracks[0].clone();
+        assert_ne!(p.entries[0], p.entries[1]);
+        Some(())
+    });
+    let mut rt = still(s, (1280., 900.));
+    rt.click("browse-track-0-1");
+    rt.frame(0.02);
+    let label = |rt: &rune::Runtime<State>, i| {
+        let key = format!("browse-track-0-{i}");
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(&key))
+            .unwrap();
+        row.label.unwrap().to_string()
+    };
+    assert!(label(&rt, 1).starts_with("Pause"));
+    assert!(label(&rt, 0).starts_with("Play"));
+    let asked = rt.state.queue.asked;
+    wait_for(&mut rt, "the player's reply", |rt| {
+        rt.state.player.as_ref().unwrap().queue.answered >= asked
+    });
+    assert!(label(&rt, 1).starts_with("Pause"));
+    assert!(label(&rt, 0).starts_with("Play"));
+    rt.update(|s, _| {
+        s.browse.edit_order(|p| {
+            p.entries.swap(0, 1);
+            Some(())
+        });
+    });
+    rt.frame(0.1);
+    assert!(label(&rt, 0).starts_with("Pause"));
+    assert!(label(&rt, 1).starts_with("Play"));
+    rt.update(|s, _| {
+        s.browse.edit_order(|p| {
+            p.entries.remove(0);
+            p.tracks.remove(0);
+            Some(())
+        });
+    });
+    rt.frame(0.1);
+    assert!(label(&rt, 0).starts_with("Play"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn another_order_starts_with_the_first_row_under_the_tools() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for width in [480., 1280.] {
@@ -1679,9 +1729,12 @@ fn playing_the_second_filtered_row_queues_only_the_visible_sorted_songs() {
     let edits = std::iter::from_fn(|| actions.try_recv().ok())
         .filter(|a| !matches!(a, Sent::Prefetch { .. } | Sent::Prepare(_)))
         .collect::<Vec<_>>();
-    let [Sent::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..)] = &edits[..] else {
+    let [Sent::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, _, asked)] = &edits[..]
+    else {
         panic!("expected one queue for the second row, got {edits:?}")
     };
+    let entries = &playlist(&rt.state).unwrap().entries;
+    assert_eq!(asked.playlist, [1, 3, 0].map(|i| entries[i].clone()));
     assert_eq!(*start, 1);
     assert_eq!(*tracks, shown);
 }

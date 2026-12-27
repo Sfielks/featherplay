@@ -49,6 +49,7 @@ enum Of {
 /// What was pressed, until the player says how that went.
 struct Asked {
     of: Vec<Of>,
+    entry: Option<featherplay_ytm::EntryId>,
     /// The edit of the queue that starts it. None while its songs are being fetched, and
     /// what played before goes on.
     number: Option<u64>,
@@ -170,18 +171,22 @@ pub(crate) fn asks(s: &mut State, action: &Action) {
     let Action::QueueFrom(edit, _, asked) = action else {
         return;
     };
-    let (song, place) = match edit {
+    let (song, place, entry) = match edit {
         QueueAction::PlayFrom {
             tracks,
             start,
             from,
             ..
-        } => (tracks.get(*start), &from.page),
-        QueueAction::Replay(track) => (Some(track), &None),
+        } => (
+            tracks.get(*start),
+            &from.page,
+            asked.playlist.get(*start).and_then(Option::as_ref),
+        ),
+        QueueAction::Replay(track) => (Some(track), &None, None),
         QueueAction::SkipTo(id) => {
             let Some(p) = s.player.as_deref() else { return };
             let song = p.upcoming.row(*id).and_then(|i| p.upcoming.get(i));
-            (song, &p.queue.playing_from.page)
+            (song, &p.queue.playing_from.page, p.queue.playlist.get(*id))
         }
         _ => return,
     };
@@ -190,6 +195,7 @@ pub(crate) fn asks(s: &mut State, action: &Action) {
     of.extend(place.as_ref().map(|place| Of::Place(bare(place))));
     s.playing.asked = Some(Asked {
         of,
+        entry: entry.cloned(),
         number: Some(asked.number),
     });
     s.playing.failed = None;
@@ -201,6 +207,7 @@ pub(crate) fn asks(s: &mut State, action: &Action) {
 pub(crate) fn fetches(s: &mut State, place: Place) {
     s.playing.asked = Some(Asked {
         of: vec![Of::Place(bare(&place))],
+        entry: None,
         number: None,
     });
     s.playing.failed = None;
@@ -231,7 +238,8 @@ pub(crate) fn follow(s: &mut State) {
         // An older state can still be on its way when a song is pressed.
         playing.asked.take_if(|asked| {
             asked.number.is_some_and(|number| {
-                p.queue.answered >= number || asked.of.first().is_some_and(|of| of.is(p))
+                p.queue.answered >= number
+                    || (asked.entry.is_none() && asked.of.first().is_some_and(|of| of.is(p)))
             })
         });
         if playing.heard.as_ref() != id {
@@ -281,6 +289,37 @@ fn sync(s: &mut State) -> bool {
         news |= s.playing.signs[i].turn(to, looks);
     }
     news
+}
+
+/// A song can be on a playlist twice. Only narrow the match when we know
+/// which of this very list's entries was queued.
+pub(crate) fn matches_entry(s: &State, index: usize) -> bool {
+    let Some(list) = crate::browse::playlist(s) else {
+        return true;
+    };
+    let (place, entry) =
+        if let Some(asked) = s.playing.asked.as_ref().filter(|a| a.number.is_some()) {
+            let place = asked.of.iter().find_map(|of| match of {
+                Of::Place(place) => Some(place),
+                _ => None,
+            });
+            (place, asked.entry.as_ref())
+        } else if let Some(p) = s.player.as_deref() {
+            (
+                p.queue.playing_from.page.as_ref(),
+                p.queue.current.and_then(|id| p.queue.playlist.get(id)),
+            )
+        } else {
+            return true;
+        };
+    match (place, entry) {
+        (Some(Place::Playlist(id)), Some(entry))
+            if bare_playlist_id(&id.0) == bare_playlist_id(&list.summary.id.0) =>
+        {
+            list.entries.get(index).and_then(Option::as_ref) == Some(entry)
+        }
+        _ => true,
+    }
 }
 
 /// What this song's row says, if anything.

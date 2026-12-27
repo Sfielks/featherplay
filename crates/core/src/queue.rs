@@ -723,6 +723,12 @@ impl Queue {
         self.keys.clone()
     }
 
+    /// Entries are numbered in arrival order, before any shuffle. Comparing
+    /// this before and after a batch identifies its entries even if they moved.
+    pub fn next_entry(&self) -> EntryId {
+        EntryId(self.next_key)
+    }
+
     /// Which entry is the current one.
     pub fn current_id(&self) -> Option<EntryId> {
         self.keys.get(self.index).copied()

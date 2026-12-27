@@ -680,6 +680,7 @@ mod tests {
             let asked = Asked {
                 shown: before.clone(),
                 number,
+                ..Default::default()
             };
             let edit = QueueAction::Remove(vec![before.ids()[0]]);
             c.action(Action::QueueFrom(edit, origin.clone(), asked));

@@ -127,6 +127,13 @@ pub(crate) enum Song {
 }
 
 impl Song {
+    fn playing<'a>(self, s: &'a State, track: &Track) -> Option<&'a crate::playing::Seen> {
+        crate::playing::song(s, track).filter(|_| match self {
+            Self::Browse(pick) => crate::playing::matches_entry(s, pick.index),
+            _ => true,
+        })
+    }
+
     fn slot(self) -> String {
         match self {
             Self::Browse(p) => format!("{}-{}-{}", p.generation, p.group, p.index),
@@ -580,7 +587,7 @@ fn page_song(s: &State, track: &Track, width: f32, pick: Pick) -> El {
     let name = told.title.text;
     let credit = told.by.text.clone();
     let mut label = format!("{name} · {credit}");
-    let playing = crate::playing::song(s, track);
+    let playing = song.playing(s, track);
     let liked = crate::menus::rating(s, track) == LikeStatus::Like;
     let selectable = playlist(s).is_some();
     let key = if selectable {
@@ -801,7 +808,7 @@ impl Song {
             label.push_str(" · ");
             label.push_str(reason);
         }
-        let playing = crate::playing::song(s, track);
+        let playing = self.playing(s, track);
         crate::playing::tell(s, &mut label, playing);
         let (group, mut tile) = self.frame(s, &label);
         let narrow = width < 520.;
@@ -1120,7 +1127,7 @@ impl Song {
     pub(crate) fn cover(self, s: &State, track: &Track, label: &str) -> El {
         let pick = self;
         let t = &s.theme;
-        let playing = crate::playing::song(s, track);
+        let playing = self.playing(s, track);
         let now = crate::playing::state(playing);
         let glyph = match now {
             list::Now::Starting | list::Now::Playing => Icon::Pause,

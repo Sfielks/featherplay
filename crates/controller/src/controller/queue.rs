@@ -178,10 +178,44 @@ impl From<PlayedFrom> for PlayingFrom {
     }
 }
 
+/// The service's entries for a playlist played in this run. Each batch gets
+/// consecutive queue keys before shuffle. Other inserts have no matching page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaylistRows(Arc<Vec<Batch>>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Batch {
+    first: EntryId,
+    rows: Arc<[Option<featherplay_ytm::EntryId>]>,
+}
+
+impl PlaylistRows {
+    pub(super) fn record(
+        &mut self,
+        before: EntryId,
+        after: EntryId,
+        rows: Vec<Option<featherplay_ytm::EntryId>>,
+    ) {
+        if !rows.is_empty() && after.0.checked_sub(before.0) == Some(rows.len() as u64) {
+            Arc::make_mut(&mut self.0).push(Batch {
+                first: before,
+                rows: rows.into(),
+            });
+        }
+    }
+
+    pub fn get(&self, id: EntryId) -> Option<&featherplay_ytm::EntryId> {
+        let end = self.0.partition_point(|page| page.first <= id);
+        let page = self.0[..end].last()?;
+        page.rows.get((id.0 - page.first.0) as usize)?.as_ref()
+    }
+}
+
 /// What the Up next panel shows besides the tracks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QueueInfo {
     pub playing_from: PlayingFrom,
+    pub playlist: PlaylistRows,
     /// What Autoplay added after a list, as stretches of `upcoming`. A radio's own songs are
     /// no such, however late they came.
     pub autoplay: Vec<Range<usize>>,
@@ -513,6 +547,7 @@ impl Controller {
 
     pub(super) fn queue_info(&self) -> QueueInfo {
         QueueInfo {
+            playlist: self.playlist_rows.clone(),
             answered: self.answered,
             undo: self.undo_number(),
             refused: self.refused,
@@ -528,6 +563,7 @@ impl Controller {
 pub fn queue_info(queue: &Queue, from: &PlayingFrom) -> QueueInfo {
     let list = !queue.is_radio();
     QueueInfo {
+        playlist: PlaylistRows::default(),
         playing_from: if list && queue.current_is_autoplay() {
             PlayingFrom::named(tr!("Autoplay").to_string())
         } else {
@@ -571,6 +607,39 @@ mod tests {
             explicit: false,
             library: None,
         }
+    }
+
+    #[test]
+    fn playlist_entries_follow_queue_keys_through_shuffle_and_insertions() {
+        let mut queue = super::Queue::new();
+        let mut rows = super::PlaylistRows::default();
+        let entry = |id: &str| Some(featherplay_ytm::EntryId(id.into()));
+        queue.set_shuffle(true, 23);
+        let first = queue.next_entry();
+        queue.replace(vec![track("same"), track("same"), track("other")], 0, false);
+        rows.record(
+            first,
+            queue.next_entry(),
+            vec![entry("first"), entry("second"), entry("third")],
+        );
+        assert_eq!(
+            rows.get(queue.current_id().unwrap()),
+            entry("first").as_ref()
+        );
+        queue.play_next(track("same"));
+        let more = queue.next_entry();
+        queue.extend_list(vec![track("same")], Some(17));
+        rows.record(more, queue.next_entry(), vec![entry("last")]);
+        queue.advance();
+        assert_eq!(rows.get(queue.current_id().unwrap()), None);
+        let mut found = Vec::new();
+        while let Some(song) = queue.advance().cloned() {
+            let id = rows.get(queue.current_id().unwrap()).unwrap();
+            assert_eq!(song.id.0 == "other", id.0 == "third");
+            found.push(id.0.as_str());
+        }
+        found.sort();
+        assert_eq!(found, ["last", "second", "third"]);
     }
 
     fn entries(

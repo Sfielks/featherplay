@@ -177,6 +177,7 @@ pub struct Controller {
     likes_rev: u64,
     /// Where the queue came from, for the Up next panel and Now playing's header.
     playing_from: PlayingFrom,
+    playlist_rows: queue::PlaylistRows,
     /// Sign-in and Last.fm state.
     account: account::AccountState,
     /// The stored session couldn't connect (network or parse failure): the reconnects.
@@ -658,7 +659,13 @@ impl Controller {
             Action::QueueFrom(edit, source, asked) => {
                 let undoable = self.player.queue().undoable();
                 if self.ui.catalog.accepts_write(&source) && self.has_place(&edit, &asked.shown) {
+                    let before = self.player.queue().next_entry();
                     self.action(Action::Queue(edit));
+                    self.playlist_rows.record(
+                        before,
+                        self.player.queue().next_entry(),
+                        asked.playlist,
+                    );
                 } else {
                     self.refused = Some(asked.number);
                 }
@@ -914,6 +921,9 @@ impl Controller {
                 input
             };
             let restore = matches!(input, Input::Restore(_));
+            if matches!(input, Input::PlayTracks { .. } | Input::Restore(_)) {
+                self.playlist_rows = Default::default();
+            }
             if matches!(input, Input::AuthExpired) {
                 self.player.set_episode_owner(None);
             } else {
