@@ -207,6 +207,16 @@ fn place(
     if size.0 == 0 || size.1 == 0 {
         return None;
     }
+    // Windows can clear the minimised flag before the client rectangle
+    // comes back. Keep the last normal bounds through both idle and quit.
+    #[cfg(windows)]
+    {
+        let (w, h) = crate::ui::size::LEAST;
+        let pixels = |n: f32| (f64::from(n) * sample.scale).floor() as u32;
+        if size.0 < pixels(w) && size.1 < pixels(h) {
+            return None;
+        }
+    }
     let mut place = rules::place_of(
         positioned.then_some(position),
         size,
@@ -375,6 +385,7 @@ mod tests {
         assert_eq!(place(sample, true, None).unwrap().height, system.height);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_tiny_sample_after_restore_cannot_replace_the_last_normal_size() {
         let saved = place(normal(), true, None).unwrap();
