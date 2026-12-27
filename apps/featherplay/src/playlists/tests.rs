@@ -205,7 +205,7 @@ fn dragging_playing_next_and_adding_use_the_same_liked_songs() {
         Action::QueueFrom(..) | Action::Queue(_) => panic!("unexpected queue edit"),
         _ => None,
     });
-    assert_eq!(queued.collect::<Vec<_>>(), [songs.clone()]);
+    assert_eq!(queued.collect::<Vec<_>>(), std::slice::from_ref(&songs));
     pick_two(&mut rt);
     rt.click("picked-add");
     rt.update(|s, _| {
