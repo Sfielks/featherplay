@@ -91,7 +91,10 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
   the copy if there are more. If the number read differs from the playlist's count,
   choose **Try again**. If the same counts come back, you can copy the songs available.
-  The message offers **Open** and **Undo**. For a copy or a new playlist made
+  The message offers **Open** and **Undo**. If the service creates the playlist
+  but adding songs stops, the playlist is still in the sidebar and **Add to playlist**.
+  **Add the rest** continues on that playlist without offering to undo its creation.
+  For a copy or a new playlist made
   from selected songs, the count includes every row featherplay read back, even
   songs it couldn't identify. Changes to the original leave the copy alone.
 - A video that isn't music, added from its link, is listed and plays like a song. Songs that

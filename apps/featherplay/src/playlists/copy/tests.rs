@@ -99,6 +99,7 @@ fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
         ..Book::default()
     });
     rt.update(|s, _| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists);
         let Songs::Whole(list) = &mut asked_mut(s).unwrap().songs else {
             panic!("the playlist is not ready");
         };
@@ -106,8 +107,13 @@ fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
     });
     let line = copied(&mut rt);
     assert!(line.contains("No reply"), "{line}");
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
     rt.click("notice-act");
     until(&mut rt, |s| s.playlists.copying.is_none());
+    let rows = rt.state.home.destinations().unwrap();
+    assert!(rows.complete && rows.rows.iter().any(|row| row.id.0 == "PLcopy1"));
+    rt.update(|s, _| marks::ask(s, &s.source(), &songs[3..4]));
+    assert_eq!(marks::of(&rt.state, &PlaylistId("PLcopy1".into())), None);
     let book = book.lock().unwrap();
     assert_eq!(book.writes, 2);
     let count = counted(book.made[0].2.len(), songs.len());

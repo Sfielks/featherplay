@@ -518,11 +518,16 @@ fn ended(
         }));
         return;
     }
-    let checked = wish.lacks().is_some();
+    // The create reply stands even if a later append stopped. Resuming only
+    // updates the existing playlist and never offers to undo its creation.
+    let item = makes.then(|| {
+        let count = wish.writing.as_ref().and_then(|w| w.measured);
+        created(s, &id, &job.new.name, count)
+    });
     let ids = wish
         .songs
         .iter()
-        .filter(|i| i.added() || !checked && i.unconfirmed())
+        .filter(|i| i.added())
         .filter_map(Item::track)
         .map(|t| t.id.clone());
     s.playlists.marks.came(&id, ids);
@@ -532,16 +537,12 @@ fn ended(
     };
     match end {
         Ok(there) => {
-            let item = if makes {
-                created(s, &id, &job.new.name, there)
-            } else {
-                updated(s, &id, &job.new.name)
-            };
+            let item = item.unwrap_or_else(|| updated(s, &id, &job.new.name));
             let mut event = match there {
                 None => tr!("In your library").to_owned(),
                 Some(has) => counted(has, job.new.songs.len()),
             };
-            if checked && wish.counts().uncertain > 0 {
+            if there.is_some() && wish.counts().uncertain > 0 {
                 event = tr!("{}. Check which songs are missing.", event);
             }
             let message = message(s, &job, event).done();
