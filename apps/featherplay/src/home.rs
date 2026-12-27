@@ -117,6 +117,8 @@ pub(crate) struct Home {
     releases: Vec<HomeShelf>,
     releases_fetched: Option<Instant>,
     release_offsets: Offsets,
+    /// Keep just the last mood while another page is open.
+    mood_params: String,
     mood: Option<Vec<HomeShelf>>,
     mood_offsets: Offsets,
     // A reply with no rows is still an answer when the page is refreshed.
@@ -266,8 +268,12 @@ impl Home {
                     self.release_offsets.get_mut().clear();
                     self.releases_fetched = Some(Instant::now());
                 } else {
+                    if let Some(previous) = &self.mood {
+                        self.mood_offsets
+                            .get_mut()
+                            .retain(|&i, _| previous.get(i) == shelves.get(i));
+                    }
                     self.mood = Some(shelves);
-                    self.mood_offsets.get_mut().clear();
                 }
             }
             Reply::Charts(charts) => self.charts.accept(charts),
@@ -436,10 +442,16 @@ fn select(s: &mut State, tab: Tab) {
         shortcuts::visit(s);
     }
     let home = &mut s.home;
-    if tab != home.tab {
+    let changing = tab != home.tab;
+    if changing {
         home.invalidate();
-        home.mood = None;
-        home.mood_offsets.get_mut().clear();
+        if let Tab::Mood(mood) = &tab
+            && home.mood_params != mood.params
+        {
+            home.mood_params.clone_from(&mood.params);
+            home.mood = None;
+            home.mood_offsets.get_mut().clear();
+        }
         home.tab = tab;
     }
     match home.tab {
@@ -452,7 +464,8 @@ fn select(s: &mut State, tab: Tab) {
             home.history_read = false;
             home.error = Some(ApiError::SignInRequired);
         }
-        Tab::Mood(_) if home.mood.is_some() => {}
+        // On return, refresh behind the shelves that were there.
+        Tab::Mood(_) if !changing && home.mood.is_some() => {}
         _ => request(s, false),
     }
 }
@@ -975,6 +988,55 @@ mod tests {
         }
         assert_eq!(rt.state.page, Page::Home);
         assert_eq!(rt.state.home.offsets().borrow()[&0].page(), first);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn back_from_home_keeps_the_mood_shelf_in_place() {
+        use crate::browse::tests::{still, wait_for};
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("explore", true).unwrap();
+        with_moods(&mut s);
+        let mut rt = still(s, (800., 670.));
+        rt.click("tab-moods");
+        rt.click("mood-0-0");
+        wait_for(&mut rt, "mood", |rt| !rt.state.home.loading());
+        rt.frame(0.1);
+        rt.click("shelf-next-0");
+        rt.frame(0.5);
+        let page = rt.state.home.offsets().borrow()[&0].page();
+        assert!(page > 0);
+        let key = format!("home-card-0-{page}");
+        let before = rt.find(&key).unwrap();
+        rt.click("home");
+        assert_eq!(rt.state.page, Page::Home);
+        rt.click("back");
+        wait_for(&mut rt, "mood again", |rt| !rt.state.home.loading());
+        rt.frame(0.5);
+        assert!(matches!(rt.state.home.tab, Tab::Mood(_)));
+        assert_eq!(
+            rt.state
+                .home
+                .offsets()
+                .borrow()
+                .get(&0)
+                .map(rail::Position::page),
+            Some(page)
+        );
+        assert_eq!(rt.find(&key), Some(before));
+
+        rt.click("tab-moods");
+        rt.click("mood-0-1");
+        wait_for(&mut rt, "another mood", |rt| !rt.state.home.loading());
+        assert!(rt.state.home.offsets().borrow().is_empty());
+        assert!(matches!(rt.state.home.tab, Tab::Mood(_)));
+
+        rt.click("shelf-next-0");
+        assert!(rt.state.home.offsets().borrow()[&0].page() > 0);
+        let mut shelves = rt.state.home.shelves().to_vec();
+        shelves[0].items.reverse();
+        rt.state.home.accept(Reply::Discovery(shelves));
+        assert!(rt.state.home.offsets().borrow().is_empty());
     }
 
     #[cfg(feature = "probe")]
