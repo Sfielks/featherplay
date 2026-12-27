@@ -247,11 +247,11 @@ pub(crate) fn button<A: 'static>(
             ink(m.song, dark).alpha(0.24 * part(m) * dim)
         });
         let out = (size - GROUND) * 0.5;
-        let ground = el()
+        let round = el()
             .absolute(out, out)
             .size(GROUND, GROUND)
-            .radius(GROUND * 0.5)
-            .live_fill(&ground);
+            .radius(GROUND * 0.5);
+        let ground = motion::filled(round, &ground);
         let over = plain(hover)
             .group_opacity(0., 1.)
             .group_motion(motion::HOVER, motion::HOVER);

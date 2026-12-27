@@ -475,9 +475,7 @@ impl Layout {
             .absolute(0., y)
             .size(width, h)
             .child(
-                el().absolute(0., 0.)
-                    .size(width, h)
-                    .live_fill(&scrim)
+                motion::filled(el().absolute(0., 0.).size(width, h), &scrim)
                     .hit()
                     .on_press(dismiss)
                     .on_wheel(|_: &mut State, _, _| true),

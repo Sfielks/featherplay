@@ -287,8 +287,7 @@ fn hold(s: &State, el: &mut El, has: bool) {
     } else {
         ground.backdrop_blur(0.)
     };
-    let fill = hand.fill.get();
-    *el = ground.fill(fill).live_fill(&hand.fill);
+    *el = motion::filled(ground, &hand.fill);
 }
 
 /// Whether something that was closed is still to be seen.

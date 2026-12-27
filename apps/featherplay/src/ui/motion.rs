@@ -1083,6 +1083,12 @@ impl<A> Followers<A> {
     }
 }
 
+/// A fill that follows. One that is at its end before its first frame never changes again, and
+/// Rune would not paint it without the value it starts with.
+pub(crate) fn filled(el: El, fill: &Live<Color>) -> El {
+    el.fill(fill.get()).live_fill(fill)
+}
+
 // Reverse from the displayed value when the pointer leaves partway through
 // a fade. Keep the same short colour response with Reduce Motion on.
 pub(crate) fn fade(curve: Curve) -> Anim {
