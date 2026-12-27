@@ -515,38 +515,78 @@ fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
 fn retrying_an_add_checks_the_playlist_after_it_leaves_the_library() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for owner in [None, Some(false), Some(true)] {
-        let (mut rt, _) = adding(&["song"]);
-        let fixtures = rt.state.transport.catalog.fixtures().unwrap();
-        fixtures.fail_next_add(featherplay_ytm::ApiError::Network("offline".into()));
-        rt.click("destination:PL1");
-        browse::tests::wait_for(&mut rt, "failed add", |rt| rt.find("notice-act").is_some());
-        assert!(written(&rt.state, "PL1").is_empty());
+        retry_add(owner, false);
+    }
+}
+
+#[cfg(feature = "probe")]
+fn retry_add(owner: Option<bool>, cached: bool) -> rune::Runtime<State> {
+    let (mut rt, _) = adding(&["song"]);
+    let fixtures = rt.state.transport.catalog.fixtures().unwrap();
+    fixtures.fail_next_add(featherplay_ytm::ApiError::Network("offline".into()));
+    rt.click("destination:PL1");
+    browse::tests::wait_for(&mut rt, "failed add", |rt| rt.find("notice-act").is_some());
+    assert!(written(&rt.state, "PL1").is_empty());
+    if !cached {
         rt.update(|s, _| s.home.playlist_cards(&[], true));
-        if let Some(owned) = owner {
-            let mut row = summary("PL1", owned);
-            row.title = "Renamed".into();
-            fixtures.answer_playlist_head(Ok(row));
-        }
-        rt.frame(0.);
-        assert_eq!(fixtures.reads("playlist_head"), 0);
-        rt.click("notice-act");
-        rt.frame(0.);
-        probe_wait(&mut rt, |s| {
-            s.said().is_some_and(|msg| !msg.contains("Couldn't add"))
-        });
-        assert_eq!(fixtures.reads("playlist_head"), 1);
-        let said = rt.state.said().unwrap();
-        if owner == Some(true) {
-            assert_eq!(written(&rt.state, "PL1"), ["song"]);
-            assert!(said.contains("Renamed"));
+    }
+    let answer = owner.map(|owned| {
+        let mut row = summary("PL1", owned);
+        row.title = "Renamed".into();
+        row
+    });
+    fixtures.answer_playlist_head(answer.ok_or(featherplay_ytm::ApiError::NotFound));
+    rt.frame(0.);
+    assert_eq!(fixtures.reads("playlist_head"), 0);
+    rt.click("notice-act");
+    rt.frame(0.);
+    probe_wait(&mut rt, |s| {
+        s.said().is_some_and(|msg| !msg.contains("Couldn't add"))
+    });
+    assert_eq!(fixtures.reads("playlist_head"), 1);
+    let said = rt.state.said().unwrap();
+    if owner == Some(true) {
+        assert_eq!(written(&rt.state, "PL1"), ["song"]);
+        assert!(said.contains("Renamed"));
+    } else {
+        assert!(written(&rt.state, "PL1").is_empty());
+        assert!(said.contains(if owner.is_none() {
+            "any more"
         } else {
-            assert!(written(&rt.state, "PL1").is_empty());
-            assert!(said.contains(if owner.is_none() {
-                "any more"
-            } else {
-                "don't own"
-            }));
+            "don't own"
+        }));
+    }
+    rt
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_denied_add_stays_blocked_when_the_picker_cannot_refresh() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for owner in [None, Some(false)] {
+        let mut rt = retry_add(owner, true);
+        let said = rt.state.said().unwrap();
+        let song = rt.state.browse_visible_song(0).unwrap().clone();
+        rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
+        fail_picker(
+            &mut rt,
+            featherplay_ytm::ApiError::Network("offline".into()),
+        );
+        rt.frame(0.);
+        rt.settle_all();
+        if rt.find_by_role("button", "PL1").is_ok_and(|b| !b.disabled) {
+            rt.click("destination:PL1");
+            if !dialog_open(&rt.state) {
+                probe_wait(&mut rt, |s| s.said().is_some_and(|m| m != said));
+            }
         }
+        assert!(written(&rt.state, "PL1").is_empty());
+        assert_eq!(
+            rt.state.home.sidebar_playlist("PL1"),
+            owner.map(|o| ("PL1", o))
+        );
+        refresh_picker(&mut rt, 0..3);
+        assert!(rt.find_by_role("button", "PL1").is_ok_and(|b| !b.disabled));
     }
 }
 

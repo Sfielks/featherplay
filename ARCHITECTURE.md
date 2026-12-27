@@ -422,7 +422,8 @@ Under `apps/featherplay/src/`, start with these modules.
   The sidebar, Library, playlist pages and picker share names and ownership by
   playlist ID for menus and initial questions. On confirmation, Rename, Undo and
   Delete read the playlist header once. Retrying a failed add checks the same
-  header for ownership without changing the remembered name.
+  header. A missing playlist loses its entry. Otherwise the add check updates
+  only the ownership flag, so a late reply can't undo a rename.
   Only a Delete command for that ID in the editable header proves ownership.
   A failed check or a change of login cancels the write. Rename and Delete ask
   again if the title differs, except when the service still returns the exact

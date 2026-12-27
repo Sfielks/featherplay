@@ -1014,9 +1014,7 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         let mut row = match result {
             Ok(row) => row,
             Err(ApiError::NotFound) => {
-                if edit {
-                    s.home.forget_playlist(&target.id);
-                }
+                s.home.forget_playlist(&target.id);
                 let line = s.tr("This playlist isn't in your library any more");
                 return denied(s, &target.title, line);
             }
@@ -1027,6 +1025,8 @@ pub(super) fn check(s: &mut State, source: Arc<Source>, target: EditTarget, chan
         }
         if edit {
             s.home.playlist_answers(std::iter::once(&row), false);
+        } else {
+            s.home.playlist_ownership(&target.id, row.owned);
         }
         if !row.owned {
             let line = s.tr("You don't own this playlist.");

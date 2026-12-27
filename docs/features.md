@@ -83,7 +83,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   the menu and `Left` or `Esc` to go back. In a window narrower than 800 pixels, clicking
   **Add to playlist** opens the full list. Playlists already known to be yours appear
   while the list refreshes. New rows appear at the end. A playlist you can no
-  longer add to stays dimmed until you close the list. If the rest don't load,
+  longer add to dims and stays in place. If the rest don't load,
   choose **Try again** below them. The list stays where you scrolled to when the
   button appears.
   If prompted, use **Open in browser** to review consent or **Sign in** to renew your session.
@@ -93,6 +93,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   those, or if you select more than 30 songs. If you added a song as its music video,
   you might need to open that playlist before you see a tick. If adding songs
   fails, **Try again** checks that the playlist is still yours before adding them.
+  A missing playlist or one you no longer own
+  stays unavailable until YouTube Music lists it as yours again.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
   also start a playlist from **Add to playlist**. An empty playlist opens as soon as
   it's ready, unless you opened another form. A playlist made from selected songs
