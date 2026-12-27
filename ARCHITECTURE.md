@@ -361,10 +361,10 @@ Under `apps/featherplay/src/`, start with these modules.
   at once. The playlist picker and the playlists beside a song menu keep each row
   in place until closed. The picker centres on the playlists known when it opens,
   even if a refresh arrives before the first frame. A refresh can append rows.
-  A missing or unowned playlist stays disabled in its slot. Recovery buttons have
-  their own space outside the list. When the list height changes, the picker
-  scrolls the focused row into view. Focus follows the playlist ID, and a press
-  checks ownership by ID before writing.
+  A missing or unowned playlist stays disabled in its slot. The opening list
+  leaves room below for recovery buttons. Only a window resize can change its
+  height, so a reply never scrolls it. Focus follows the playlist ID, and a
+  press checks ownership by ID before writing.
   The rest of the double click that opened or changed the menu never picks an
   entry (`pop::Entry`). For that `pop::watch` at the root
   counts the presses as they go down, also over a menu, and `Pop` notes by itself which run of

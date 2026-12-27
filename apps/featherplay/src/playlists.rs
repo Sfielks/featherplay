@@ -151,7 +151,7 @@ struct Dialog {
     picks: bool,
     refreshing: bool,
     opening_height: f32,
-    footer: std::cell::OnceCell<f32>,
+    footer: std::cell::Cell<bool>,
     library: Option<LibraryRead<Vec<PlaylistSummary>>>,
 }
 

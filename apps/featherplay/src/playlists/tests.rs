@@ -22,6 +22,18 @@ fn refresh_picker(rt: &mut rune::Runtime<State>, rows: impl IntoIterator<Item = 
 }
 
 #[cfg(feature = "probe")]
+fn fail_picker(rt: &mut rune::Runtime<State>, error: featherplay_ytm::ApiError) {
+    rt.update(|s, _| {
+        destinations_read(
+            s,
+            s.playlists.revision,
+            std::time::Instant::now(),
+            Err(error),
+        )
+    });
+}
+
+#[cfg(feature = "probe")]
 fn tap(rt: &mut rune::Runtime<State>, (x, y): (f32, f32)) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -333,14 +345,7 @@ fn no_playlist_takes_the_place_of_sign_in_or_retry() {
     for reduced in [true, false] {
         let (mut rt, _) = adding(&["song"]);
         rt.set_system_reduced_motion(reduced);
-        rt.update(|s, _| {
-            destinations_read(
-                s,
-                s.playlists.revision,
-                std::time::Instant::now(),
-                Err(featherplay_ytm::ApiError::AuthExpired),
-            );
-        });
+        fail_picker(&mut rt, featherplay_ytm::ApiError::AuthExpired);
         rt.frame(0.);
         rt.settle_all();
         rt.frame(0.);
@@ -451,6 +456,29 @@ fn resizing_around_the_same_playlist_keeps_the_press() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_retry_after_wheeling_keeps_the_playlist_under_the_pointer() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = opening_picker(50);
+    rt.frame(0.);
+    rt.settle_all();
+    let at = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(at.0, at.1);
+    rt.frame(0.);
+    rt.wheel(at.0, at.1, -208.);
+    rt.frame(0.);
+    assert_eq!(rt.find("destination:PL5"), Some(at));
+    let before = rt.presented("playlist-destinations").unwrap().0;
+    fail_picker(&mut rt, featherplay_ytm::ApiError::ConsentRequired);
+    rt.frame(0.);
+    assert_eq!(rt.presented("playlist-destinations").unwrap().0, before);
+    tap(&mut rt, at);
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert!(written(&rt.state, "PL1").is_empty());
+    assert_eq!(written(&rt.state, "PL5").len(), 1);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = opening_picker(50);
@@ -459,14 +487,7 @@ fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
     rt.settle_all();
     let last = "destination:PL49";
     assert_eq!(rt.presented_focus_key(), Some(last));
-    rt.update(|s, _| {
-        destinations_read(
-            s,
-            s.playlists.revision,
-            std::time::Instant::now(),
-            Err(featherplay_ytm::ApiError::ConsentRequired),
-        )
-    });
+    fail_picker(&mut rt, featherplay_ytm::ApiError::ConsentRequired);
     rt.frame(0.);
     assert!(rt.find("playlist-retry").is_some());
     focused_in_picker(&rt, last);
@@ -544,19 +565,11 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
     let (mut rt, _) = adding(&["song"]);
     rt.settle_all();
     rt.frame(0.);
-    let revision = rt.state.playlists.revision;
     let key = "destination:PL1";
     let before = rt.presented(key).unwrap().0;
     let (x, y) = rt.find(key).unwrap();
     rt.pointer_move(x, y);
-    rt.update(|s, _| {
-        destinations_read(
-            s,
-            revision,
-            std::time::Instant::now(),
-            Err(featherplay_ytm::ApiError::ConsentRequired),
-        );
-    });
+    fail_picker(&mut rt, featherplay_ytm::ApiError::ConsentRequired);
     rt.settle_all();
     rt.frame(0.);
     let after = rt.presented(key).unwrap().0;
@@ -573,12 +586,17 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
 }
 
 #[cfg(feature = "probe")]
-fn opening_picker(cached: usize) -> rune::Runtime<State> {
-    let mut s = crate::probe::start("playlist", true).unwrap();
+fn cache_picker(s: &mut State, cached: usize) {
     let cards: Vec<_> = (0..cached)
         .map(|i| featherplay_ytm::HomeItem::Playlist(summary(&format!("PL{i}"), true)))
         .collect();
     s.home.playlist_cards(&cards, true);
+}
+
+#[cfg(feature = "probe")]
+fn opening_picker(cached: usize) -> rune::Runtime<State> {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    cache_picker(&mut s, cached);
     let song = s.browse_visible_song(0).unwrap().clone();
     let mut rt = browse::tests::still(s, (1100., 760.));
     rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
@@ -596,7 +614,10 @@ fn the_picker_opens_in_the_same_place_for_fast_and_slow_replies() {
                 rt.frame(0.);
             }
             refresh_picker(&mut rt, 0..fresh);
-            rt.presented("actions-panel").unwrap().0[1]
+            (
+                rt.presented("actions-panel").unwrap().0[1],
+                rt.presented("playlist-destinations").unwrap().0,
+            )
         };
         assert_eq!(top(false), top(true), "{cached} to {fresh} playlists");
     }
@@ -686,14 +707,7 @@ fn a_partial_playlist_picker_offers_consent() {
             .unwrap()
             .focused
     );
-    rt.update(|s, _| {
-        destinations_read(
-            s,
-            s.playlists.revision,
-            std::time::Instant::now(),
-            Err(featherplay_ytm::ApiError::AuthExpired),
-        );
-    });
+    fail_picker(&mut rt, featherplay_ytm::ApiError::AuthExpired);
     rt.frame(0.1);
     assert_eq!(rt.presented_focus_key(), Some("actions-panel"));
     crate::probe::press(&mut rt, Key::End);
@@ -1638,11 +1652,8 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     let [_, _, _, most] = panel(&rt);
     rt.update(|s, _| {
         let d = s.playlists.dialog.take().unwrap();
-        show(s, d.source, d.mode, "");
-        seed_picker(
-            s,
-            (0..3).map(|i| summary(&format!("PL{i}"), true)).collect(),
-        );
+        cache_picker(s, 3);
+        drop(s.hold_reply(|s| show(s, d.source, d.mode, "")));
     });
     rt.frame(0.);
     rt.settle_all();

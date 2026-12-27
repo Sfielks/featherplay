@@ -319,19 +319,11 @@ const LAST: f32 = 16.;
 const TICK: f32 = 18.;
 const STRIP: f32 = menus::CHOICE + LAST;
 
-fn list_height(page: Option<&LibraryRead<Vec<PlaylistSummary>>>) -> f32 {
-    let rows = page.map_or(1, |p| p.rows.len().max(1));
-    ROW * (1 + rows) as f32 + LAST
-}
-
-/// Centre on the cache at the press. The reply can arrive before the first frame.
+/// Keep the same rows in view for this opening, even if a reply arrives
+/// before the first frame. Leave room for recovery below the scroll area.
 pub(super) fn opening_height(page: Option<&LibraryRead<Vec<PlaylistSummary>>>) -> f32 {
-    let strip = if page.is_some_and(|p| !p.complete) {
-        STRIP
-    } else {
-        0.
-    };
-    (list_height(page) + strip).min(MOST)
+    let high = page.map_or(MOST, |p| ROW * (1 + p.rows.len().max(1)) as f32 + LAST);
+    high.min(MOST - STRIP)
 }
 
 fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
@@ -349,17 +341,22 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
         .fill(s.look.tone)
         .center()
         .child(Glyph::Plus.el(18., s.look.ink2));
-    let high = list_height(d.library.as_ref());
+    let y = ((s.wheel.bar_top.get() - HEAD - d.opening_height) * 0.5)
+        .round()
+        .max(crate::chrome::BELOW);
+    let high = d
+        .opening_height
+        .min((height - y - HEAD - STRIP - 8.).max(0.));
     let retries = d.library.as_ref().is_some_and(|page| !page.complete);
-    let foot = if high <= MOST { LAST } else { 20. };
     let words = |line: &'static str| {
         let line = muted(&s.theme, &s.tr(line));
         row().h(ROW).px(12.).center_y().child(line)
     };
-    let mut list = scroll("playlist-destinations")
+    let mut list = crate::ui::low_scroll("playlist-destinations")
         .scroll_fade(rune::ScrollFade::strength(24.))
         .scroll_margin(20.)
-        .pb(foot)
+        .h(high)
+        .pb(LAST)
         .child(
             destination_button(s, NEW, &new, plus, None, None).on_entry(move |s, tx| {
                 if s.playlists.revision != revision {
@@ -428,33 +425,21 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
             ))
         }
     }
-    // Give recovery buttons their own strip. Once shown it stays outside the
-    // scroll area for this opening, even after a successful retry.
-    let high = high.min(MOST);
+    // Keep a second press at the old retry button inside the panel.
     if retries {
-        d.footer.get_or_init(|| high.min(MOST - STRIP));
+        d.footer.set(true);
     }
-    let footer = d.footer.get().map(|_| {
-        row()
-            .w_full()
-            .h(STRIP)
-            .pb(LAST)
-            .children(retries.then(|| retry(s).w((frame_parts::wide(width) - 24.) * 0.45)))
-            .children(help(s, d))
-    });
-    let high = d.footer.get().map_or(high, |top| top + STRIP);
     let list = col()
         .w_full()
-        .shrink()
-        .min_h(0.)
-        .key("playlist-picks")
         .child(menu::guarded(list))
-        .children(footer);
-    let list = motion::fits(
-        list,
-        high,
-        s.wheel.reduced.get() || d.footer.get().is_some(),
-    );
+        .children(d.footer.get().then(|| {
+            row()
+                .w_full()
+                .h(STRIP)
+                .pb(LAST)
+                .children(retries.then(|| retry(s).w((frame_parts::wide(width) - 24.) * 0.45)))
+                .children(help(s, d))
+        }));
     let track = menus::picked_track(s);
     let songs: &[_] = match &d.mode {
         Mode::Add(songs) => songs,
@@ -492,14 +477,8 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
         panel
     };
     let x = ((width - frame_parts::wide(width)) * 0.5).round();
-    let y = ((s.wheel.bar_top.get() - HEAD - d.opening_height) * 0.5)
-        .round()
-        .max(crate::chrome::BELOW);
-    let room = (height - y - 8.).clamp(0., HEAD + MOST);
-    let viewport = high.min(room - HEAD) - if d.footer.get().is_some() { STRIP } else { 0. };
     panel
         .absolute(x, y)
-        .max_h(room)
         .px(12.)
         .pb(0.)
         .gap(GAP)
@@ -514,7 +493,7 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                 .child(header.pr(24.)),
         )
         .child(list)
-        .child(menu::reveal_on_resize("playlist-destinations", viewport))
+        .child(menu::reveal_on_resize("playlist-destinations", height))
         .child(close.absolute(frame_parts::wide(width) - 48., 16.))
         .on_key_preview(|s: &mut State, event, tx| {
             if event.key == Key::Escape && menus::picked_track(s).is_some() {

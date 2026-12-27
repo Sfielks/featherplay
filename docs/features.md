@@ -84,8 +84,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   **Add to playlist** opens the full list. Playlists already known to be yours appear
   while the list refreshes. New rows appear at the end. A playlist you can no
   longer add to stays dimmed until you close the list. If the rest don't load,
-  choose **Try again** below them. The playlist you reached with the keyboard
-  stays in view when the button appears.
+  choose **Try again** below them. The list stays where you scrolled to when the
+  button appears.
   If prompted, use **Open in browser** to review consent or **Sign in** to renew your session.
 - **Add to playlist** ticks the playlists that already have the song, and choosing one of
   them adds nothing. With several songs it says which playlists have some of them, and those
