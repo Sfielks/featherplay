@@ -481,8 +481,8 @@ fn only_history_waits_for_songs() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut rt = quiet::tests::window("explore", |s| {
         s.home.invalidate();
-        s.home.discovery.clear();
-        s.home.discovery_read = false;
+        s.home.releases.clear();
+        s.home.releases_fetched = None;
         s.home.task = Some(s.transport.runtime.spawn(std::future::pending()));
     });
     for _ in 0..30 {

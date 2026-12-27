@@ -44,6 +44,10 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State};
 
+fn fresh(fetched: Option<Instant>) -> bool {
+    fetched.is_some_and(|t| t.elapsed() < Duration::from_secs(30 * 60))
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) enum Tab {
     #[default]
@@ -107,9 +111,12 @@ pub(crate) struct Home {
     /// The next pages are of a later answer than the shelves, and can repeat one.
     repeats: bool,
     fetched: Option<Instant>,
-    discovery: Vec<HomeShelf>,
+    releases: Vec<HomeShelf>,
+    releases_fetched: Option<Instant>,
+    /// Where the shelves stood while another tab uses the same row numbers.
+    release_offsets: HashMap<usize, rail::Position>,
+    mood: Option<Vec<HomeShelf>>,
     // A reply with no rows is still an answer when the page is refreshed.
-    discovery_read: bool,
     moods_read: bool,
     history_read: bool,
     charts: charts::ChartTab,
@@ -130,7 +137,8 @@ impl Home {
     pub(crate) fn shelves(&self) -> &[HomeShelf] {
         match self.tab {
             Tab::Feed => &self.feed.shelves,
-            Tab::Releases | Tab::Mood(_) => &self.discovery,
+            Tab::Releases => &self.releases,
+            Tab::Mood(_) => self.mood.as_deref().unwrap_or_default(),
             Tab::Charts => self.charts.shelves(),
             Tab::Moods | Tab::History => &[],
         }
@@ -157,7 +165,8 @@ impl Home {
             Tab::Charts => self.charts.data.is_some(),
             Tab::History => self.history_read,
             Tab::Moods => self.moods_read,
-            Tab::Releases | Tab::Mood(_) => self.discovery_read,
+            Tab::Releases => self.releases_fetched.is_some(),
+            Tab::Mood(_) => self.mood.is_some(),
         };
         !known
     }
@@ -239,8 +248,12 @@ impl Home {
             }
             Reply::Discovery(mut shelves) => {
                 clean_explore(&mut shelves);
-                self.discovery = shelves;
-                self.discovery_read = true;
+                if self.tab == Tab::Releases {
+                    self.releases = shelves;
+                    self.releases_fetched = Some(Instant::now());
+                } else {
+                    self.mood = Some(shelves);
+                }
                 self.offsets.get_mut().clear();
             }
             Reply::Charts(charts) => {
@@ -362,10 +375,8 @@ pub(crate) fn list_key(home: &Home) -> &'static str {
 /// meanwhile, and leave the page as it is until the answer comes.
 pub(crate) fn uncovered(s: &mut State) {
     let stale = match s.home.tab {
-        Tab::Feed => s
-            .home
-            .fetched
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30 * 60)),
+        Tab::Feed => !fresh(s.home.fetched),
+        Tab::Releases => !fresh(s.home.releases_fetched),
         Tab::History => s.signed_in,
         _ => false,
     };
@@ -414,22 +425,22 @@ fn select(s: &mut State, tab: Tab) {
         shortcuts::visit(s);
     }
     let home = &mut s.home;
-    let changed = tab != home.tab;
-    if changed {
+    if tab != home.tab {
         home.invalidate();
-        home.offsets.get_mut().clear();
-        // Only a particular mood shares the New releases shelves.
-        if matches!(tab, Tab::Mood(_)) || matches!(home.tab, Tab::Mood(_)) {
-            home.discovery.clear();
-            home.discovery_read = false;
+        let offsets = home.offsets.get_mut();
+        if home.tab == Tab::Releases {
+            home.release_offsets = std::mem::take(offsets);
+        } else if tab == Tab::Releases {
+            *offsets = std::mem::take(&mut home.release_offsets);
+        } else {
+            offsets.clear();
         }
+        home.mood = None;
         home.tab = tab;
     }
     match home.tab {
-        Tab::Feed
-            if home
-                .fetched
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(30 * 60)) => {}
+        Tab::Feed if fresh(home.fetched) => {}
+        Tab::Releases if fresh(home.releases_fetched) => {}
         Tab::Moods if home.moods_read || !home.moods.is_empty() => {}
         Tab::Charts if home.charts.data.is_some() => {}
         Tab::History if !s.signed_in => {
@@ -437,7 +448,7 @@ fn select(s: &mut State, tab: Tab) {
             home.history_read = false;
             home.error = Some(ApiError::SignInRequired);
         }
-        Tab::Releases | Tab::Mood(_) if !changed && home.discovery_read => {}
+        Tab::Mood(_) if home.mood.is_some() => {}
         _ => request(s, false),
     }
 }
@@ -580,6 +591,10 @@ fn request(s: &mut State, append: bool) {
                     s.home.accept(data);
                 }
                 Err(error) => {
+                    if s.home.tab == Tab::Releases {
+                        // A failed manual refresh leaves the shelves up, but the next visit tries again.
+                        s.home.releases_fetched = None;
+                    }
                     if append {
                         featherplay_controller::log!("home: the next page failed: {error}");
                     }
@@ -691,7 +706,9 @@ pub(crate) fn page_sample(s: &mut State, kind: &str, state: &str) {
     home.invalidate();
     home.history = History::default();
     home.feed = Default::default();
-    home.discovery.clear();
+    home.releases.clear();
+    home.releases_fetched = None;
+    home.mood = None;
     home.charts.data = None;
     home.moods.clear();
     match state {
@@ -822,16 +839,91 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
-    fn new_releases_stand_while_their_tab_is_asked_again() {
-        let mut s = crate::probe::start("explore", true).unwrap();
+    fn new_releases_keep_their_order_across_visits_for_half_an_hour() {
+        let mut s = crate::probe::start("recorded-explore", true).unwrap();
         crate::probe::wait(&mut s, perf_ready).unwrap();
+        let fixtures = s.transport.catalog.fixtures().unwrap();
         let releases = s.home.shelves().to_vec();
         assert!(!releases.is_empty());
+        // The service can shuffle even two answers a second apart.
+        s.navigate(Page::Home);
+        s.navigate(Page::Explore);
+        assert!(!s.home.loading());
         select(&mut s, Tab::Moods);
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let mood = s.home.moods[0].moods[0].clone();
+        select(&mut s, Tab::Mood(mood));
+        assert!(s.home.shelves().is_empty());
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        assert!(!s.home.shelves().is_empty() && s.home.shelves() != releases);
         select(&mut s, Tab::Releases);
         assert!(s.home.shelves() == releases, "lost the previous releases");
-        assert!(s.home.loading());
-        assert!(!s.home.waiting());
+        assert!(!s.home.loading());
+        assert_eq!(fixtures.reads("explore_new_releases"), 1);
+
+        s.home.releases_fetched = Some(Instant::now() - Duration::from_secs(30 * 60));
+        let answer = s.hold_reply(|s| select(s, Tab::Releases));
+        assert!(s.home.loading() && !s.home.waiting());
+        assert!(s.home.shelves() == releases);
+        answer(&mut s);
+        assert_eq!(fixtures.reads("explore_new_releases"), 2);
+        assert!(fresh(s.home.releases_fetched));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn new_releases_retry_after_failure_and_start_over_for_another_account() {
+        use featherplay_controller::controller::UiEvent;
+        let mut s = crate::probe::start("explore", true).unwrap();
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let late = s.hold_reply(|s| request(s, false));
+        s.transport.catalog.set(Source::Unreachable);
+        s.event(UiEvent::Unreachable);
+        late(&mut s);
+        assert!(s.home.shelves().is_empty() && s.home.waiting());
+        crate::probe::wait(&mut s, |s| Ok(!s.home.loading())).unwrap();
+        assert!(s.home.error.is_some());
+        let failed = s.hold_reply(retry);
+        assert!(s.home.loading() && s.home.tried.is_some());
+        failed(&mut s);
+        select(&mut s, Tab::Moods);
+        select(&mut s, Tab::Releases);
+        assert!(s.home.waiting());
+
+        let next = Fixtures::load_set(FixtureSet::Recorded).unwrap();
+        s.transport.catalog.set(Source::Fixtures(Arc::new(next)));
+        s.event(UiEvent::Account { signed_in: true });
+        assert!(s.home.shelves().is_empty() && s.home.waiting());
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        assert!(!s.home.shelves().is_empty());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn back_from_home_keeps_the_release_page_and_its_shelf_in_place() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-explore", true).unwrap();
+        crate::probe::wait(&mut s, perf_ready).unwrap();
+        let mut shelf = s.home.releases[0].clone();
+        shelf.items = vec![shelf.items[0].clone(); 17];
+        s.home.releases = vec![shelf; 5];
+        let mut rt = crate::browse::tests::still(s, (1100., 660.));
+        rt.click("shelf-next-0");
+        rt.update(|_, tx| tx.scroll_to_instant("home-releases", 0., 120.));
+        rt.frame(0.5);
+        let top = rt.scroll_offset_f64("home-releases").unwrap().1;
+        let first = rt.state.home.offsets.borrow()[&0].page();
+        assert!(top > 0. && first > 0);
+        let key = format!("home-card-0-{first}");
+        let before = rt.find(&key).unwrap();
+        rt.click("home");
+        assert_eq!(rt.state.page, Page::Home);
+        rt.click("back");
+        for _ in 0..6 {
+            rt.frame(0.1);
+        }
+        assert_eq!(rt.scroll_offset_f64("home-releases").unwrap().1, top);
+        assert_eq!(rt.find(&key), Some(before));
     }
 
     #[cfg(feature = "probe")]

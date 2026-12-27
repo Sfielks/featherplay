@@ -627,7 +627,7 @@ mod tests {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("still-explore", true).unwrap();
         crate::probe::wait(&mut s, crate::home::perf_ready).unwrap();
-        let shelf = &mut s.home.discovery[0];
+        let shelf = &mut s.home.releases[0];
         shelf.items = vec![shelf.items[0].clone(); 17];
         s.settings.queue_open = true;
         let mut rt = crate::probe::reduced(s, (1568., 960.));

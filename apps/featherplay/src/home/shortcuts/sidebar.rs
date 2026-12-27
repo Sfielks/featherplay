@@ -114,7 +114,10 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     if let Some(feed) = &mut home.pending {
         saves.shelves(&mut feed.shelves, now);
     }
-    saves.shelves(&mut home.discovery, now);
+    saves.shelves(&mut home.releases, now);
+    if let Some(shelves) = &mut home.mood {
+        saves.shelves(shelves, now);
+    }
     if let Some(charts) = &mut home.charts.data {
         saves.shelves(&mut charts.shelves, now);
     }
