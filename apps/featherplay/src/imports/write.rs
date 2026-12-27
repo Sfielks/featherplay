@@ -690,7 +690,18 @@ fn ended(
     let wish = &mut job.lists[list];
     let first_read = matches!(does, Does::Looks { .. })
         && wish.writing.as_ref().is_some_and(|w| w.measured.is_none());
+    // Earlier confirmations survive removal elsewhere. Only a new confirmation
+    // proves membership for the picker on this read.
+    let mut confirmed = Vec::new();
     if let Some(progress) = progress {
+        for (old, now) in wish.songs.iter().zip(&progress.songs) {
+            if !old.added()
+                && now.added()
+                && let Some(track) = now.track()
+            {
+                confirmed.push(track.id.clone());
+            }
+        }
         update(wish, progress);
     }
     let name = wish.name.clone();
@@ -747,13 +758,6 @@ fn ended(
             let Some(target) = wish.playlist().cloned() else {
                 return;
             };
-            let ids: Vec<_> = wish
-                .songs
-                .iter()
-                .filter(|i| i.added())
-                .filter_map(Item::track)
-                .map(|t| t.id.clone())
-                .collect();
             let whole = wish.lacks() == Some(0);
             let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
             let told = if quiet && whole {
@@ -768,7 +772,7 @@ fn ended(
                 Some(about(s, line).failed().act(s.tr("Open import"), open))
             };
             let new = (makes || first_read).then_some(has);
-            crate::playlists::imported(s, target, ids.into_iter(), &name, new, told);
+            crate::playlists::imported(s, target, confirmed.into_iter(), &name, new, told);
         }
     }
     if unseen {

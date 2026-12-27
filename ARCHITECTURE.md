@@ -443,6 +443,8 @@ Under `apps/featherplay/src/`, start with these modules.
   check fails. A signed-out account still gets sign-in advice.
   At the final count, `Listed::confirm` reserves one occurrence of each previously
   confirmed song, then matches remaining IDs one for one, regardless of order.
+  Earlier confirmations prevent repeat writes even after a removal elsewhere.
+  Only newly confirmed songs get fresh marks in **Add to playlist**.
   A song under a different ID or without one counts towards `Writing::measured`
   but leaves its file row unconfirmed. Only choosing that row again makes it
   eligible for **Add the rest**. If the read fails, `write::look` can repeat it

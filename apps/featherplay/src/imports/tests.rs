@@ -16,6 +16,54 @@ use crate::playlists::copy::Book;
 type Shared = Arc<Mutex<Book>>;
 
 #[test]
+fn adding_to_an_import_does_not_reconfirm_removed_songs() {
+    use crate::playlists::marks;
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(mine(Book::default()), folder.path());
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        let tracks = songs(s);
+        let wish = s.imports.wish_mut().unwrap();
+        wish.songs.truncate(3);
+        for (item, track) in wish.songs.iter_mut().zip(tracks) {
+            item.state = Answer::Sure(Offer::from(track));
+        }
+        wish.leave_out(2);
+        changed(s);
+    });
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    let wish = rt.state.imports.wish().unwrap();
+    let list = wish.playlist().unwrap().clone();
+    let old = wish.songs[0].track().unwrap().clone();
+    assert_eq!(book.lock().unwrap().made[0].2.remove(0), old.id);
+    rt.update(|s, _| {
+        // A later visit with a fresh membership cache.
+        s.playlists = Default::default();
+        s.playlists.pretend = Some(book.clone());
+        marks::ask(s, &s.source(), std::slice::from_ref(&old));
+        assert_eq!(marks::of(s, &list), None);
+        page::put_back(s, 2);
+    });
+    rt.frame(0.1);
+    press(&mut rt, "import-add");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(!book.lock().unwrap().made[0].2.contains(&old.id));
+    assert_eq!(book.lock().unwrap().made[0].2.len(), 2);
+    let wish = rt.state.imports.wish().unwrap();
+    assert!(wish.songs[0].added());
+    let new = wish.songs[2].track().unwrap().clone();
+    rt.update(|s, _| {
+        marks::ask(s, &s.source(), &[new]);
+        assert_eq!(marks::of(s, &list), Some(marks::Holds::All));
+        marks::ask(s, &s.source(), &[old]);
+        assert_eq!(marks::of(s, &list), None);
+    });
+}
+
+#[test]
 fn the_probe_reads_and_appends_only_to_the_requested_playlist() {
     use crate::playlists::copy::Service;
     use featherplay_controller::playlist_write::Account;
