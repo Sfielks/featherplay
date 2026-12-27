@@ -289,7 +289,10 @@ rest** again to continue with that visibility.
 - **Full screen** (the button on the song's page, in a narrow window under **More** there, or
   `F11`) gives the song and its lyrics the whole screen.
   After three seconds of inactivity the controls hide. Move the pointer, tap or press
-  `Tab` to bring them back. Press `Esc` to close an open menu or leave full screen.
+  `Tab` to bring them back. `Esc` closes an open menu.
+  **Exit full screen** at the top left returns to the
+  same song in a window. Click the arrow there to close the page. `Esc`, `F`,
+  `Alt+Left` and the mouse's back button also leave full screen first.
   If you use the player bar visualizer, the sound moves below the cover and spreads
   out when there are no lyrics. A bright dot follows the song. With **Words alone**
   the sound and the dot travel out from the middle on both sides. The short part

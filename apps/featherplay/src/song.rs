@@ -882,7 +882,12 @@ fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
         round(&s.look, inks, Spot::Tool, say, glyph, on)
     };
     let left = margins.0 + if small { 8. } else { 14. };
-    let back = button("song-back", &s.tr("Back"), "Esc", Glyph::Down, On::Never)
+    let (name, glyph) = if lyrics::immersive(s) {
+        (s.tr("Exit full screen"), Glyph::NotFull)
+    } else {
+        (s.tr("Back"), Glyph::Down)
+    };
+    let back = button("song-back", &name, "Esc", glyph, On::Never)
         .absolute(left, 8.)
         .on_press(State::back);
     // Reserve More, the room and a gap to the caption before measuring Lyrics.

@@ -235,7 +235,7 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
             s.lyrics.fit = false;
             super::finish_taps(s);
             tx.focus(TRIGGER, true);
-        } else if exit_immersive(s) {
+        } else if super::back_from_full_screen(s) {
             // A narrow window has no button for full screen.
             let button = if s.lyrics.small { TRIGGER } else { FULL };
             tx.focus(button, tx.focus_visible());
@@ -266,6 +266,91 @@ mod tests {
         let mut s = crate::probe::start("lyrics", true).unwrap();
         crate::lyrics::motion::long_sheet(&mut s);
         crate::probe::mount(s, size)
+    }
+
+    #[test]
+    fn back_leaves_full_screen_before_leaving_the_song() {
+        use rune::{PointerButton, WindowEvent};
+        let _scope = HeadlessScopeGuard::enter();
+        for way in [
+            "song-back",
+            "Enter",
+            "bar-cover",
+            "Esc",
+            "F",
+            "Alt+Left",
+            "mouse",
+        ] {
+            let mut s = crate::probe::start("still-lyrics", true).unwrap();
+            s.settings.nowplaying_side_open = false;
+            s.lyrics.native_full.set(Some(false));
+            crate::lyrics::preview_words(&mut s, "original");
+            let mut rt = crate::probe::mount(s, (1100., 760.));
+            rt.set_system_reduced_motion(way == "bar-cover");
+            let back = |rt: &mut Runtime<State>| match way {
+                "Enter" => press(rt, Key::Enter),
+                "Esc" => press(rt, Key::Escape),
+                "F" => press(rt, Key::Text("f".into())),
+                "Alt+Left" => press(
+                    rt,
+                    KeyEvent {
+                        key: Key::Left,
+                        mods: Mods::ALT,
+                    },
+                ),
+                "mouse" => {
+                    for pressed in [true, false] {
+                        let event = WindowEvent::PointerButton {
+                            button: PointerButton::Back,
+                            pressed,
+                            position: None,
+                            mods: Mods::NONE,
+                        };
+                        rt.update(|s, tx| assert!(crate::wheel::anchor::event(s, &event, tx)));
+                    }
+                }
+                key => rt.click(key),
+            };
+            let named = |rt: &Runtime<State>, key, label| {
+                rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some(key) && e.accessible_name.as_deref() == Some(label)
+                })
+            };
+            press(&mut rt, Key::Function(11));
+            assert_eq!(rt.take_full_screen_request(), Some(Set(true)));
+            assert!(named(&rt, "song-back", "Back"));
+            rt.set_full_screen(true);
+            rt.set_viewport((1920., 1080.), 1.);
+            rt.frame(0.1);
+            assert!(named(&rt, "song-back", "Exit full screen"));
+            if way == "Enter" {
+                rt.update(|_, tx| tx.focus("song-back", true));
+                rt.frame(0.);
+            }
+            back(&mut rt);
+            rt.frame(0.01);
+            assert_eq!(rt.take_full_screen_request(), Some(Set(false)), "{way}");
+            // A second press on the old picture must not close the song.
+            back(&mut rt);
+            rt.frame(0.01);
+            assert_eq!(rt.state.page, Page::Lyrics, "{way}");
+            assert_eq!(rt.take_full_screen_request(), None);
+            assert!(named(&rt, "song-back", "Exit full screen"));
+            assert!(named(&rt, "bar-current", "Exit full screen"));
+            rt.set_full_screen(false);
+            rt.set_viewport((1100., 760.), 1.);
+            rt.frame(0.1);
+            assert!(named(&rt, "song-back", "Back"));
+            if way == "Enter" {
+                assert_eq!(rt.presented_focus_key(), Some("song-back"));
+            }
+            assert!(super::super::on_page(&rt.state), "{way}");
+            assert_eq!(rt.take_full_screen_request(), None);
+            back(&mut rt);
+            rt.frame(0.01);
+            assert_eq!(rt.state.page, Page::Home, "{way}");
+            assert_eq!(rt.take_full_screen_request(), None);
+        }
     }
 
     #[test]
@@ -388,6 +473,7 @@ mod tests {
         assert!(rt.find("player-bar").is_some());
         rt.frame(0.2);
         assert!(rt.find("player-bar").is_none() && rt.find(FULL).is_none());
+        assert!(rt.find("song-back").is_none());
         // The visualizer keeps its place. The words alone have a wide one in the middle.
         assert_eq!(foot(&rt), place);
         rt.update(|s, _| s.lyrics.karaoke = true);
@@ -407,6 +493,7 @@ mod tests {
         assert_eq!(foot(&rt), None);
         rt.pointer_move(643., 400.);
         rt.frame(0.01);
+        assert!(rt.find("song-back").is_some());
         rt.pointer_move(644., 400.);
         rt.frame(0.01);
         assert!(rt.find("player-bar").is_some());

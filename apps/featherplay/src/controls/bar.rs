@@ -771,7 +771,9 @@ fn song(
     let by = line.artists();
     let label = tr!("Now playing: {}", name);
     let up = s.page.is_stage();
-    let base = parts::target(look, Say::new("bar-current", &label), false);
+    let exit = (lyrics::immersive(s) && !lyrics::karaoke(s)).then(|| s.tr("Exit full screen"));
+    let say = Say::new("bar-current", exit.as_deref().unwrap_or(&label));
+    let base = parts::target(look, say, false);
     let cut = room >= p.name;
     let mut base = parts::felt(base, 1.)
         .absolute(inset, inset)
@@ -795,8 +797,16 @@ fn song(
                 s.navigate(lyrics::destination(s))
             }
         });
+    if let Some(exit) = &exit {
+        base = base
+            .description(format!("{label} {by}"))
+            .help(exit.as_str());
+    }
     if cut {
-        base = lid(s, "bar-current", base.help(name.as_ref()).help_row(by), inset);
+        base = base.help(name.as_ref()).help_row(by);
+    }
+    if cut || exit.is_some() {
+        base = lid(s, "bar-current", base, inset);
     }
     base = base.child(ground);
     base = match out {

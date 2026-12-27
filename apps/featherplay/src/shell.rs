@@ -330,7 +330,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let picks = tx.focus_within("queue-panel");
             if menus::close(s)
                 || search::dismiss(s)
-                || lyrics::exit_immersive(s)
+                || lyrics::back_from_full_screen(s)
                 || picks && crate::queue::let_go(s)
                 || preferences::escape(s, tx)
                 || crate::queue::let_go(s)

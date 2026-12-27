@@ -550,6 +550,12 @@ pub(crate) fn exit_immersive(s: &mut State) -> bool {
     active
 }
 
+/// One step back leaves full screen. Until the host draws the window
+/// again, another press still belongs to the same full-screen control.
+pub(crate) fn back_from_full_screen(s: &mut State) -> bool {
+    exit_immersive(s) || immersive(s)
+}
+
 pub(crate) fn reset(s: &mut State) {
     // The local timing file is per PC. Keep any queued writes and the window
     // handle, but no session's results or pending callbacks.

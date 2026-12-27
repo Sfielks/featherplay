@@ -471,7 +471,7 @@ impl State {
         if account::pending(self) {
             return;
         }
-        if menus::close(self) || search::dismiss(self) || lyrics::exit_immersive(self) {
+        if menus::close(self) || search::dismiss(self) || lyrics::back_from_full_screen(self) {
             return;
         }
         if self.queue_sheet_open() {
