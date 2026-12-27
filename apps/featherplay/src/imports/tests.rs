@@ -41,7 +41,7 @@ fn adding_to_an_import_does_not_reconfirm_removed_songs() {
     assert_eq!(book.lock().unwrap().made[0].2.remove(0), old.id);
     rt.update(|s, _| {
         // A later visit with a fresh membership cache.
-        s.playlists = Default::default();
+        *s.playlists = Default::default();
         s.playlists.pretend = Some(book.clone());
         marks::ask(s, &s.source(), std::slice::from_ref(&old));
         assert_eq!(marks::of(s, &list), None);
