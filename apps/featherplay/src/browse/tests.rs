@@ -6,6 +6,46 @@ use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
 #[test]
+fn playlist_change_does_not_queue_the_refreshed_tail_twice() {
+    use featherplay_controller::controller::Action as Sent;
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    s.browse.edit_order(|p| {
+        p.tracks[1] = p.tracks[0].clone();
+        Some(())
+    });
+    let mut first = playlist(&s).unwrap().clone();
+    let expected = first.tracks.clone();
+    let rest = PlaylistPart::More {
+        tracks: first.tracks.split_off(2),
+        entries: first.entries.split_off(2),
+        added: vec![],
+        gone: 0,
+        gone_at: vec![],
+    };
+    let mut actions = s.transport.capture_actions();
+    s.browse.forget_playlist(&first.summary.id);
+    refresh_playlist(&mut s);
+    let visit = s.browse.generation;
+    let source = playlist_source(&s).unwrap();
+    s.browse.pick(0, 0).activate(&mut s, Action::Play);
+    for part in [PlaylistPart::First(Box::new(first)), rest] {
+        receive(&mut s, visit, source.clone(), Update::Part(part));
+    }
+    let queued: Vec<_> = std::iter::from_fn(|| actions.try_recv().ok())
+        .flat_map(|action| match action {
+            Sent::QueueFrom(
+                QueueAction::PlayFrom { tracks, .. } | QueueAction::Extend { tracks, .. },
+                ..,
+            ) => tracks,
+            _ => vec![],
+        })
+        .collect();
+    assert_eq!(queued.len(), expected.len());
+    assert_eq!(queued, expected);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_refreshed_song_can_replace_a_confirmed_rating_but_not_a_pending_one() {
     use crate::menus;
     use featherplay_core::model::LikeStatus::{Dislike, Indifferent, Like};

@@ -129,6 +129,8 @@ pub(crate) struct Browse {
     // Edits and in-place Library refreshes retire row handlers but keep the viewport.
     pub(crate) visit: u64,
     generation: u64,
+    /// Only First from this request makes the displayed songs its prefix.
+    received_first: bool,
     task: Option<JoinHandle<()>>,
     source: Option<Arc<Source>>,
     /// When what is on its way was asked for.
@@ -290,6 +292,7 @@ impl Browse {
     }
 
     fn finish_request(&mut self) {
+        self.received_first = false;
         self.removals.clear();
         self.order.gap = None;
         self.order.open = None;
@@ -1323,6 +1326,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             b.reorder();
         }
         Update::Part(PlaylistPart::First(mut p)) if active => {
+            b.received_first = true;
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
             s.menus.received(&p.tracks, b.asked, playing);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
@@ -1587,6 +1591,7 @@ impl Pick {
                 });
                 if let Some(from) = from {
                     let streaming = matches!(&group.rows, Rows::Playlist(_))
+                        && b.received_first
                         && b.task.is_some()
                         && custom_order(s);
                     // The page has a few of the artist's songs, and the list all of them.
