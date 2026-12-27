@@ -722,30 +722,53 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     rt.frame(0.);
     crate::probe::press(&mut rt, Key::Up);
     rt.frame(0.);
-    let delete_visible = |rt: &Runtime<State>| {
-        assert_eq!(rt.presented_focus_key(), Some("sidebar-delete"));
+    let visible = |rt: &Runtime<State>, key: &str| {
+        assert_eq!(rt.presented_focus_key(), Some(key));
         let [_, y, _, h] = rt.presented("sidebar-menu-rows").unwrap().0;
-        let [_, top, _, high] = rt.presented("sidebar-delete").unwrap().0;
+        let [_, top, _, high] = rt.presented(key).unwrap().0;
         top >= y && top + high <= y + h
     };
-    assert!(delete_visible(&rt));
+    assert!(visible(&rt, "sidebar-delete"));
     rt.set_viewport((1045., 400.), 1.);
     rt.frame(0.);
     // The resized layout requests the reveal for the next frame.
     rt.frame(0.);
-    assert!(delete_visible(&rt), "Delete after shrinking");
+    assert!(visible(&rt, "sidebar-delete"), "Delete after shrinking");
     for key in [Key::Enter, Key::Text(" ".into())] {
         rt.wheel(x + w * 0.5, y + h * 0.5, 180.);
         rt.frame(0.);
         rt.frame(0.);
-        assert!(!delete_visible(&rt), "before {key:?}");
+        assert!(!visible(&rt, "sidebar-delete"), "before {key:?}");
         crate::probe::press(&mut rt, key.clone());
         rt.frame(0.);
         assert!(
-            !dialog_open(&rt.state) && delete_visible(&rt),
+            !dialog_open(&rt.state) && visible(&rt, "sidebar-delete"),
             "after {key:?}"
         );
     }
+    // A screen reader can ask for focus again on the same row.
+    rt.wheel(x + w * 0.5, y + h * 0.5, 150.);
+    rt.frame(0.);
+    rt.frame(0.);
+    assert!(!visible(&rt, "sidebar-delete"));
+    assert!(rt.accessibility_action("sidebar-delete", rune::a11y::Action::Focus, None));
+    rt.frame(0.);
+    rt.frame(0.);
+    assert!(
+        visible(&rt, "sidebar-delete"),
+        "Delete after accessibility focus"
+    );
+    assert!(rt.accessibility_action("sidebar-play", rune::a11y::Action::Focus, None));
+    rt.frame(0.);
+    rt.frame(0.);
+    assert!(visible(&rt, "sidebar-play"));
+    rt.update(|_, tx| tx.focus("sidebar-delete", true));
+    rt.frame(0.);
+    rt.frame(0.);
+    assert!(
+        visible(&rt, "sidebar-delete"),
+        "Delete after programmatic focus"
+    );
     crate::probe::press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
     crate::probe::press(&mut rt, Key::Escape);
@@ -778,7 +801,8 @@ fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it(
     wait(&mut rt, "PLmine", Some(("𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥", true)));
 
     open(&mut rt, first);
-    rt.click("sidebar-delete");
+    assert!(rt.accessibility_action("sidebar-delete", rune::a11y::Action::Click, None));
+    rt.frame(0.);
     assert!(rt.find("playlist-delete-confirm").is_some());
     assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
     rt.key(Key::Escape.into());

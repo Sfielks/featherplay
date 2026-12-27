@@ -1,9 +1,9 @@
 //! Menus and the small panels beside a button. The rows are one group for the
 //! keyboard: arrows, Home, End and the first letter go through them.
 
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
-use rune::{FocusGroupAxis, Live, ScrollSource};
+use rune::{FocusGroupAxis, Live, ScrollSource, a11y::Action};
 
 use super::*;
 use crate::ui::parts::choice::Turn;
@@ -38,12 +38,22 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
+fn reveal(scope: &str, tx: &mut rune::Tx) {
+    tx.live_only();
+    if tx.focus_within(scope)
+        && let Some(row) = tx.focused()
+    {
+        tx.scroll_center_unless_visible_in_instant(scope, row.to_owned());
+    }
+}
+
 /// Keep the surface, modal and keyboard group on the anchor. Its contents
 /// can scroll together when the anchor has less room than the rows need.
 pub(crate) fn scrolling(mut panel: El) -> El {
     let rows = std::mem::take(&mut panel.children);
     let key = format!("{}-rows", panel.key_ref().unwrap());
     let viewport = Live::new([0.; 4]);
+    let mut commands = Vec::new();
     let guard = |mut row: El| {
         let Some(press) = row.handlers.on_press.take() else {
             return row;
@@ -52,10 +62,13 @@ pub(crate) fn scrolling(mut panel: El) -> El {
         let clip = viewport.clone();
         let scope = key.clone();
         let name = row.key_ref().unwrap().to_owned();
-        let mut row = row.drawn_rect_into(&bounds);
+        commands.push((name.clone(), press.clone()));
+        let mut row = row
+            .drawn_rect_into(&bounds)
+            .a11y_actions(&[Action::Focus, Action::Click]);
         // Check at activation, including Space released after a scroll. Neither
         // measurement drives a view or needs a frame of its own.
-        row.handlers.on_press = Some(std::rc::Rc::new(move |s, tx| {
+        row.handlers.on_press = Some(Rc::new(move |s, tx| {
             if tx.by_keys() {
                 let [_, y, _, h] = bounds.get();
                 let [_, top, _, high] = clip.get();
@@ -69,24 +82,42 @@ pub(crate) fn scrolling(mut panel: El) -> El {
             }
             press(s, tx);
         }));
-        row
+        let list = key.clone();
+        row.chain_on_focus_change(move |_: &mut State, focused, tx| {
+            if focused {
+                reveal(&list, tx);
+            } else {
+                tx.live_only();
+            }
+        })
     };
+    let mut list = col()
+        .key(&key)
+        .drawn_rect_into(&viewport)
+        .children(rows.into_iter().map(guard));
+    // Rune sends no focus change when a screen reader asks again for the
+    // focused row after a scroll. Handle that request and keep named clicks.
+    let scope = key.clone();
+    list.handlers.on_a11y_action = Some(Rc::new(move |s, name, action, tx| {
+        let Some((_, press)) = commands.iter().find(|(key, _)| key == name) else {
+            return false;
+        };
+        match action {
+            Action::Focus => {
+                tx.focus_in(&*scope, name, true);
+                tx.scroll_center_unless_visible_in_instant(&*scope, name);
+                tx.live_only();
+            }
+            Action::Click => press(s, tx),
+            _ => return false,
+        }
+        true
+    }));
     // The title bar takes presses above the page, including over a drawer.
     let panel = panel.anchored_in("page-body");
     // at_chosen owns the scroll listener while a menu is open.
     panel.child(
-        col()
-            .key(&key)
-            .drawn_rect_into(&viewport)
-            .children(rows.into_iter().map(guard))
-            .on_layout_tx(move |_: &mut State, _, tx| {
-                tx.live_only();
-                if tx.focus_within(&key)
-                    && let Some(row) = tx.focused()
-                {
-                    tx.scroll_center_unless_visible_in_instant(&*key, row.to_owned());
-                }
-            })
+        list.on_layout_tx(move |_: &mut State, _, tx| reveal(&key, tx))
             .w_full()
             .shrink()
             .min_h(0.)
