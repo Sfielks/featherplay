@@ -1,12 +1,9 @@
 <!--
   The hero and tiles in .github/readme/ come from the Rune probe's offscreen snapshots
   (see CONTRIBUTING.md). Use the demo fixtures only, with featherplay's own covers,
-  the made-up Listener account and the CC BY songs and lyrics credited under Features.
+  the made-up Listener account and the CC BY songs and lyrics credited below.
   The hero shows still-lyrics at 1600 x 1037, 136 seconds into California Lullabye.
   Older pictures stay in that folder for the site, release notes and social preview.
-
-  The three figures under the pitch and the How light? table are the same measurement: change
-  them together, with site/src/data/numbers.ts.
 -->
 
 <p align="center">
@@ -16,25 +13,21 @@
 <h1 align="center">featherplay</h1>
 
 <p align="center">
-  <b>Light enough to forget it's running.</b><br>
-  A free, native player for YouTube Music on Windows and Linux.
+  <b>A free, native player for YouTube Music on Windows and Linux.</b><br>
+  One small app plays the audio and shows synced lyrics without loading the website.<br>
+  You don't need an account or YouTube Music Premium to listen.
 </p>
 
 <p align="center">
-  <a href="https://github.com/candygoogy/featherplay/releases/latest"><picture><source media="(prefers-color-scheme: light)" srcset=".github/readme/button-windows-light.svg"><img src=".github/readme/button-windows-dark.svg" height="48" alt="Download for Windows"></picture></a>&nbsp;
+  <a href="#download"><picture><source media="(prefers-color-scheme: light)" srcset=".github/readme/button-windows-light.svg"><img src=".github/readme/button-windows-dark.svg" height="48" alt="Download for Windows"></picture></a>&nbsp;
   <a href="#linux-experimental"><picture><source media="(prefers-color-scheme: light)" srcset=".github/readme/button-linux-light.svg"><img src=".github/readme/button-linux-dark.svg" height="48" alt="Linux, experimental"></picture></a>
 </p>
 
 <p align="center">
-  <sub>
-    Windows 10 and 11, x64 and ARM64 &nbsp;·&nbsp;
-    <a href="https://github.com/candygoogy/featherplay/releases/latest">Every file and checksum</a> &nbsp;·&nbsp;
-    <a href="https://featherplay.candygoogy.dev">Website, with a live demo</a> &nbsp;·&nbsp;
-    <a href="CHANGELOG.md">Changelog</a>
-  </sub>
-</p>
-
-<p align="center">
+  <a href="https://github.com/candygoogy/featherplay/releases/latest">All files and checksums</a> &nbsp;·&nbsp;
+  <a href="https://featherplay.candygoogy.dev">Website and live demo</a> &nbsp;·&nbsp;
+  <a href="docs/features.md">Feature guide</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
   <a href="https://rustyard.store/apps/featherplay/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard"></a>
 </p>
 
@@ -45,353 +38,339 @@
   </picture>
 </p>
 
-<p align="center">
-  <sub>Now playing with synced lyrics and Up next in the new Rune interface</sub><br>
-  <sub>Measured with featherplay 0.11.0 playing a song on Windows &nbsp;·&nbsp; <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub>
-</p>
-
-featherplay plays your YouTube Music library, playlists, search and radio in one small native
-program. It plays the music itself instead of loading the website, which is what keeps it
-light. Scrobbling, media keys, SponsorBlock, Discord status and synced lyrics are built in.
-No Premium needed, and no account just to listen.
-
-**Status:** young, actively developed by one person with help from contributors, with a
-release every few days since 3 November 2026. Windows is the main platform; the
-[Linux build](#linux-experimental) is experimental, and macOS can be
-[built from source](docs/macos.md) but has no download yet. In English and Português (Brasil).
-Free and open source under the [MIT licence](LICENSE).
-
-The [feature guide](docs/features.md) covers the new [Rune](https://github.com/anomalyco/rune)
-interface, from [importing a playlist](docs/features.md#import-a-playlist) to
-[replaying an earlier song](docs/features.md#up-next). The screenshots use featherplay's
-demo library.
-
-> [!NOTE]
-> **Unofficial.** featherplay isn't made, endorsed or supported by Google or YouTube. It uses
-> YouTube Music's private web interface, which can change without notice: **if playback
-> breaks, update first.**
-
-## Why
-
-I listen to YouTube Music every day, and until featherplay that meant
-[Pear Desktop](https://github.com/pear-devs/pear-desktop): a plugin for everything, but the
-whole website running in Electron underneath. featherplay keeps the handful of things I used
-every day and leaves the rest out.
-
-<table>
-  <tr>
-    <td width="50%" valign="top"><b>Native playback</b><br><sub>Browse and play music without a browser. Signing in can open one temporarily.</sub></td>
-    <td width="50%" valign="top"><b>No Electron</b><br><sub>One Rust program draws the window and plays the music.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><b>No video</b><br><sub>A music video with a song version plays as the song.</sub></td>
-    <td width="50%" valign="top"><b>No telemetry</b><br><sub>No analytics or tracking. Listening stats stay on your PC.</sub></td>
-  </tr>
-</table>
-
-Pear also offers picture-in-picture. If you watch the videos, use YouTube Music itself.
-
-## How light?
-
-Each app played a song on repeat for 5 minutes, then paused for 3, window minimised, on the
-same Windows PC. Lower is better.
-
-<!-- Figures: featherplay 0.11.0's of 18 December 2026 (release build of its code with the build
-     keys, three runs, the median, drawing with the graphics card; start to music playing the
-     median of 12 warm starts); Pear's and Edge's of 1 November, not repeated. On the next
-     measurement, replace the version, the figures, the three under the pitch and the small
-     print together. The Download row is the latest release's installer. -->
-
-| | featherplay 0.11.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
-|---|--:|--:|--:|
-| Memory while playing | **51 MB** | 798 MB | 988 MB |
-| Memory while paused | **39 MB** | 782 MB | 973 MB |
-| CPU while playing | **0.050 %** | 0.17 % | 0.14 % |
-| CPU while paused | **0.002 %** | 0.05 % | 0.018 % |
-| Processes | **1** | 6 to 7 | 9 to 11 |
-| Start to music playing | **0.18 s** | not measured | not measured |
-| Download | **13.87 MB** | 274 MB | comes with Windows |
-
-<sub>These measurements predate the move to Rune. Memory and CPU figures for featherplay are the median of three runs with the graphics card drawing the window. In one run with the processor drawing it, featherplay used 21 MB while playing. Pear Desktop's and Edge's figures are from 1 November 2026. Memory is the private memory of all the app's processes, CPU a share of the whole machine (16 logical processors, a 3840 × 2160 display at 150 %). [How these were measured](https://featherplay.candygoogy.dev/method) has every run. See [featherplay on Linux](docs/linux.md#how-light-on-linux) for the Linux figures.</sub>
+> **Unofficial player.** Google and YouTube don't make, endorse or support featherplay.
+> It uses YouTube Music's private web interface, which can change without notice.
+> **If playback breaks, update first.**
 
 ## Download
 
-<table>
-  <tr>
-    <th width="50%" align="left">The installer <sub>(recommended)</sub></th>
-    <th width="50%" align="left">The portable exe</th>
-  </tr>
-  <tr>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/download/v0.11.1/featherplay-setup-0.11.1.exe"><code>featherplay-setup-0.11.1.exe</code></a>, 13.87 MB</td>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 40.55 MB</td>
-  </tr>
-  <tr>
-    <td valign="top">For your Windows user only, no admin prompt. Adds featherplay to the Start menu and Settings > Apps.</td>
-    <td valign="top">Runs from any folder and needs nothing installed.</td>
-  </tr>
-  <tr>
-    <td valign="top">Downloads updates in the background. Click <b>Restart to update</b> to install one.</td>
-    <td valign="top">Tells you when a new version is out.</td>
-  </tr>
-</table>
+Windows is the main platform. Both files run on Windows 10 and 11 (x64).
 
-These are for x64. An ARM64 PC, such as a Snapdragon laptop, takes the files with `arm64` in
-their names from the [latest release](https://github.com/candygoogy/featherplay/releases/latest),
-which also lists every file's SHA256. Uninstalling removes everything featherplay keeps
-([Removing featherplay](docs/privacy.md#removing-featherplay) has the list).
+<!-- FIGURES: Update the installer link and name, both file sizes and the Get-FileHash example from the release. -->
+
+| Windows x64 | How it works |
+|---|---|
+| [Installer](https://github.com/candygoogy/featherplay/releases/download/v0.11.1/featherplay-setup-0.11.1.exe) (recommended) <br>`featherplay-setup-0.11.1.exe` · 13.87 MB | Installs for your user without an admin prompt. Adds featherplay to the Start menu and Settings > Apps. Downloads updates in the background. Choose **Restart to update** when you're ready. |
+| [Portable exe](https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe) <br>`featherplay.exe` · 40.55 MB | Runs from any folder without installation and lets you know when there's an update. |
+
+- **Windows ARM64** PCs, including Snapdragon laptops, use the files with `arm64` in
+  their names on the [latest release](https://github.com/candygoogy/featherplay/releases/latest).
+  The release lists the SHA256 checksum for each file.
+- [Linux (experimental)](#linux-experimental) has an AppImage, a `.deb` for Ubuntu
+  and Debian, an `.rpm` for Fedora and a `.tar.gz`. Both x86_64 and aarch64 need glibc
+  2.35 or newer.
+- **macOS (experimental)** has no download yet. You can [build it from source](docs/macos.md).
 
 <!-- TODO(release): once the manifests in packaging/ are accepted, show
      `winget install candygoogy.featherplay` and `scoop bucket add extras` +
      `scoop install featherplay` here. -->
 
-**Linux (experimental):** an AppImage, a `.deb` (Ubuntu, Debian), an `.rpm` (Fedora) and a
-`.tar.gz` for x86_64 and aarch64, glibc 2.35 or newer. See [Linux (experimental)](#linux-experimental).
-
-**macOS (experimental):** no download yet; [build it from source](docs/macos.md).
+On Windows, uninstalling from Settings > Apps removes
+[everything featherplay keeps](docs/privacy.md#removing-featherplay).
 
 ### "Windows protected your PC"
 
-featherplay isn't code-signed yet, so SmartScreen may warn you the first time. Choose
-**More info**, then **Run anyway**. To check the file first, compare
-`Get-FileHash featherplay-setup-0.11.1.exe` in PowerShell with the hash on the release page, or
-[build it yourself](#build-from-source).
+featherplay isn't code-signed yet, so SmartScreen may warn you the first time.
+To check the installer, run `Get-FileHash featherplay-setup-0.11.1.exe` in PowerShell
+and compare the result with the release page. Choose **More info**, then **Run anyway**
+to continue, or [build from source](#build-from-source).
 
 ## Features
 
-If you still use 0.11.1, see the
-[guide to the older interface](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
+[Import a playlist](docs/features.md#import-a-playlist) from another service or
+[replay an earlier song](docs/features.md#up-next) without losing your queue.
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-lyrics.png" width="100%" alt="The current line of Invisible Light glows beside the blue cover as the surrounding lyrics fade.">
       <h3>Follow the lyrics</h3>
-      Synced lyrics from LRCLIB or YouTube Music, in the cover's colour. Click a line to jump
-      there. Word-by-word timing, a translation, Latin letters for other scripts,
-      karaoke, and a strip over other apps when you want them.
+      Click a line to jump to it. Synced lyrics from LRCLIB or YouTube Music follow
+      the song in the cover's colour. Read along word by word, try karaoke or keep
+      the words above other apps.
     </td>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-library.png" width="100%" alt="Library shows five playlists in a grid with cover art and song counts, and lists them in the sidebar.">
-      <h3>Browse your library</h3>
-      Search, Home, artists, albums and radio without an account. Sign in for Library,
-      Liked songs, History and podcasts. Make a playlist, copy one or
-      <a href="docs/features.md#import-a-playlist">bring one over from another service</a>.
+      <h3>Find your music</h3>
+      Browse Home, search, explore artists and albums or start a radio without
+      signing in. Sign in for Library, Liked songs, History and podcasts.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-windows.png" width="100%" alt="The mini player shows five lines of Invisible Light above the cover, progress bar and playback controls.">
       <h3>Play from the Windows tray</h3>
-      Media keys, the Windows media overlay and taskbar buttons. A click on the tray icon opens
-      a mini player with lyrics, and closing the window can keep it playing there.
+      Choose <b>Keep playing in the tray</b> when you close the window. Click the tray
+      icon for a mini player with lyrics, or use media keys, the Windows media overlay or taskbar buttons.
     </td>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-sharing.png" width="100%" alt="Discord status preview for Origami with the cover, a progress bar and a Play song button.">
       <h3>Share what you're playing</h3>
-      Scrobbling to Last.fm, ListenBrainz or both, Discord status, SponsorBlock
-      for the talking in music videos, and a <a href="#local-api">local API</a> for Stream Deck
-      and overlays. Built in, no add-ons to find.
+      Scrobble to Last.fm, ListenBrainz or both. Show the song on Discord or
+      connect Stream Deck and overlays to the <a href="#local-api">local API</a>.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-sound.png" width="100%" alt="The five-band equalizer with the Vocal preset selected, boosting 1 kHz and 4 kHz.">
-      <h3>Adjust the equalizer</h3>
-      An equalizer with presets or five bands of your own, Even out loudness, Match song
-      volumes, Skip silence, Crossfade, and speed from 0.5× to 2× at
-      the same pitch.
+      <h3>Shape the sound</h3>
+      Pick an equalizer preset or set all five bands yourself. Change playback
+      speed from 0.5× to 2× without changing pitch.
     </td>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-themes.png" width="100%" alt="The Quiet hours playlist in Dark, Light and Catppuccin Mocha, side by side.">
       <h3>Choose a theme</h3>
-      Dark, light or System, an accent from the cover or one you pick, themes such as
-      Catppuccin, Dracula, Nord and Gruvbox, or <a href="docs/themes.md">your own</a>.
-      Optional Mica and Mica Alt backgrounds on Windows 11 22H2 or later.
+      Start with Dark, Light or System. Try a built-in theme or
+      <a href="docs/themes.md">make your own</a>. Pick an accent colour or use one
+      from the cover.
     </td>
   </tr>
 </table>
 
 <details>
-<summary><b>More features</b></summary>
+<summary><b>More features and shortcuts</b></summary>
 
-### Find your music
+### Library and playlists
 
-- Home has shortcuts to your music. Library filters as you type, sorts A to Z and shows
-  albums, artists and playlists as a grid or a list. Keep the whole library in the sidebar
-  or show just pins and recent visits. Fold it to icons with `Ctrl+B`.
-- Make, rename and delete playlists, and reorder their songs. Save albums and playlists to
-  your library, subscribe to artists, go from a song to its artist or album, and copy a song's link.
-- Select several songs or albums and drag them to a playlist in the sidebar or into
-  **Up next**. **Add to playlist** shows which lists already contain the song.
-- **Liked songs** has a separate **Videos** list. Unfinished podcast episodes resume on
-  this PC.
-- Search (`Ctrl+K`) by song, video, album, artist or playlist, or paste a YouTube Music link.
-  **Quick search from anywhere** lets you start a search from another app.
+- Press `Ctrl+K` to search for songs, videos, albums, artists or playlists, or paste a
+  YouTube Music link. **Quick search from anywhere** works from other apps.
+- Home has shortcuts to your music. In Library, filter as you type, sort A to Z
+  or switch between a list and a grid of Small, Medium or Large cards.
+  Keep your whole library in the sidebar, show only pins and recent visits or
+  fold it to icons with `Ctrl+B`.
+- Save albums and playlists, subscribe to artists, copy a song's link or open its
+  artist or album. **Liked songs** keeps **Videos** separate. Unfinished podcast
+  episodes resume on this PC.
+- Create, copy, rename or delete playlists and reorder their songs. Drag several
+  songs or albums to a playlist in the sidebar or into **Up next**.
+  **Add to playlist** shows which lists already contain the song.
+- Switch between Google accounts and their brand channels.
 
-### Listen
+### Playback
 
-- Radio from any song, and similar songs when a list ends. Songs you add to the queue play before
-  Autoplay's.
-- Audio only, with Opus and AAC. The player opens paused with your queue, song and position.
-  In **Up next** (`U`), replay an earlier song, undo a queue edit or save the queue as a playlist.
-- A sleep timer, and the option to skip songs you marked as not for you.
-- Block an artist, or skip explicit songs (Settings > Playback): radio, autoplay and playlists
-  pass over them, and a song you pick still plays.
-- **Play on** sends the music to a speaker on your network (TVs, AV receivers and network
-  speakers that speak DLNA), with the equalizer still on it, or to another output of this PC.
-- Press `F` for **Now playing**. Under **More > Timing**, choose **Sync by tapping** to fix
-  lyrics that drift. Click the lines as you hear them start.
+- featherplay opens paused with your queue, song and position. Press `Space` to play
+  or pause, `U` for **Up next** and `Ctrl+/` for all shortcuts. You can undo queue
+  edits or save the queue as a playlist.
+- Start a radio from any song. Autoplay can add similar songs when a list ends.
+  Songs you add play first. Set a sleep timer to stop after a song or at the end of the list.
+- **Block artist** skips songs by the main artist. Settings > Playback lets you skip
+  explicit songs and songs marked **Not for me**. These filters apply to radio,
+  Autoplay and playlists. Songs you choose yourself still play.
+- **Play on** switches outputs on your PC or sends music to a DLNA speaker, TV or
+  AV receiver on your network, with the equalizer still on.
+- Start a room with **Listen together** and send friends the link or code.
+  Each copy of featherplay plays the same song at the same time.
 
-### Shape the sound
+### Sound and lyrics
 
-All off until you turn them on, except Match song volumes. Crossfade runs over 2, 5, 8 or 12
-seconds. Songs on the same album play without an automatic fade. **Fade on skip** lets you
-fade when you change songs yourself.
+- **Match song volumes** is on by default. The equalizer, **Even out loudness**,
+  **Skip silence** and **Crossfade** are off until you turn them on.
+- **Crossfade** blends songs over 2, 5, 8 or 12 seconds. Songs on the same album play
+  in order without an automatic fade. **Fade on skip** lets you fade between songs
+  when you skip one yourself. **Mono** and **Balance** are in Settings > Sound.
+- Press `F` for **Now playing** and `Ctrl+L` to show or hide lyrics. **Lyrics glow and depth**
+  highlights the current line. **Romanize** adds the pronunciation in Latin letters
+  and **Translate** adds a translation.
+- If the timing drifts, choose **More > Timing > Sync by tapping**. Click each line
+  when you hear it start.
 
-### Fits into Windows
+### Desktop and appearance
 
-- `Space` plays and pauses, `Ctrl+L` shows lyrics, and `Ctrl+/` lists shortcuts.
-- Can start with Windows, paused (off by default).
-- On Linux, media keys go through MPRIS, and the tray works where the desktop has one.
+- **Start when you sign in to Windows** opens featherplay paused. It's off by default.
+  On Linux, media keys use MPRIS and the tray works where the desktop has one.
+- [Themes](docs/themes.md) include Catppuccin Mocha and Latte, Dracula, Nord and
+  Gruvbox Dark and Light. Custom themes use a small TOML file. Windows 11 22H2 or
+  later also supports Mica and Mica Alt backgrounds with the Default theme.
+- In Settings > Look, set **Zoom** from 80% to 150%, turn on **Reduce motion**
+  or switch to **High contrast**.
+- The **Player bar visualizer** is off by default. Choose **Bars** or **Line** and
+  press `F11` in **Now playing** to see it below the cover in full screen.
+- featherplay follows your system language unless you choose English or Português (Brasil).
 
-### Keep track and share
+### Stats and sharing
 
-- Plays that couldn't be scrobbled go later.
-- **Stats** in the sidebar shows what you've played by week, month, year or all time.
-  The record stays on this PC.
-- Discord status and the local API are off until you turn them on; the local API is
-  compatible with Pear's, with [Amuse](docs/local-api.md#amuse) support.
-- Switch between your Google accounts and their brand channels.
-- **Listen together**: start a room, send its link or code, and friends hear the same song at
-  the same moment, each in their own featherplay.
-
-### Make it yours
-
-- [Themes](docs/themes.md) include Catppuccin Mocha and Latte, Dracula, Nord, Gruvbox Dark and Light,
-  or your own as a small TOML file.
-- **Lyrics glow and depth** highlights the line being sung.
-- **Player bar visualizer** has **Bars** and **Line**. It's off by default. Press
-  `F11` in **Now playing** to see it below the cover in full screen.
-- Small, Medium or Large cards, zoom from 80% to 150%, Reduce motion, High contrast,
-  Mono and Balance.
-- English or Português (Brasil), following your system's language unless you pick one.
+- **Stats** in the sidebar shows your plays by week, month, year or all time.
+  If a scrobble can't be sent, featherplay tries again later.
+- Discord status and the local API are off by default. [Amuse](docs/local-api.md#amuse)
+  has its own switch.
 
 </details>
 
-[What featherplay does](docs/features.md) lists the controls, settings and shortcuts.
+The [feature guide](docs/features.md) covers the new interface and its shortcuts.
+If you're still using 0.11.1, see the
+[guide for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
 
-<sub>The songs in the pictures are free to share: "California Lullabye", "Invisible Light" and "She Dreams in Blue" by [Josh Woodward](https://www.joshwoodward.com/) (lyrics too), "Origami" and "In This Moment" by [Scott Buckley](https://www.scottbuckley.com.au/), all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); "Watching Seabirds Soar (Harmony)" by [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Their cover art is featherplay's own, and the account is a made-up one.</sub>
+## Why
+
+I listen to YouTube Music every day. I wanted the features I used most in
+[Pear Desktop](https://github.com/pear-devs/pear-desktop) without keeping the whole
+site open in Electron. In featherplay, one small Rust program draws the window
+and plays the music without loading the website. Signing in can open a browser briefly.
+
+featherplay plays audio only, in Opus or AAC. **Prefer song versions** plays the song
+in place of a music video when available. SponsorBlock skips marked intros and outros.
+To watch videos, use YouTube Music itself or Pear's picture-in-picture mode.
+
+I maintain featherplay with help from contributors. It's a young project, with
+releases every few days since 3 November 2026. The code is open source under
+the [MIT licence](LICENSE).
+
+## How light?
+
+These Windows measurements predate the new [Rune](https://github.com/anomalyco/rune)
+interface. With the window minimised on the same PC, each app played a song on
+repeat for 5 minutes, then paused for 3 minutes.
+
+<!-- FIGURES: Refresh the measured version, results and method together with site/src/data/numbers.ts.
+     The 18 December 2026 release build included the build keys. Keep earlier results dated
+     if a test wasn't repeated. The installer size is in Download. -->
+
+| | featherplay 0.11.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
+|---|--:|--:|--:|
+| Memory while playing | 51 MB | 798 MB | 988 MB |
+| Memory while paused | 39 MB | 782 MB | 973 MB |
+| CPU while playing | 0.050 % | 0.17 % | 0.14 % |
+| CPU while paused | 0.002 % | 0.05 % | 0.018 % |
+| Processes | 1 | 6 to 7 | 9 to 11 |
+| Start to music playing | 0.18 s | not measured | not measured |
+| Download | [Installer](#download) | 274 MB | comes with Windows |
+
+[See the method and every run](https://featherplay.candygoogy.dev/method) or
+[check the Linux figures](docs/linux.md#how-light-on-linux).
+
+<details>
+<summary>Windows test conditions</summary>
+
+Memory is the total private memory of each app's processes. CPU is a share of
+the whole PC (16 logical processors, a 3840 × 2160 display at 150 %).
+
+The featherplay results are from 18 December 2026. CPU and memory are medians of
+three runs with the graphics card drawing the window. In one run with the processor
+drawing it, featherplay used 21 MB while playing. Startup time is the median of
+12 warm starts. The Pear Desktop and Edge results are from 1 November 2026.
+
+</details>
 
 ## The first run
 
-featherplay finds most songs' audio itself, answering YouTube's player challenges with
-yt-dlp's solver scripts in a JavaScript engine built into the app
-([QuickJS-NG](https://github.com/quickjs-ng/quickjs)). On the first run it prepares YouTube's
-current player in the background, which takes a few seconds; songs play meanwhile. For a song
-it can't get that way, it falls back to yt-dlp and Deno, which it downloads in the background
-on the first run. [The helpers](docs/privacy.md#the-helpers) says where they come from and how
-each file is checked.
+Search for a song with `Ctrl+K` and start listening. While you listen, featherplay
+takes a few seconds to prepare YouTube's current player in the background.
+
+featherplay finds the audio for most songs itself. It runs yt-dlp's scripts in
+[QuickJS-NG](https://github.com/quickjs-ng/quickjs), a built-in JavaScript engine,
+to answer YouTube's player challenges. For the rest, it uses yt-dlp and Deno.
+On first run, featherplay downloads both in the background.
+[See where the helpers come from and how featherplay checks them](docs/privacy.md#the-helpers).
 
 ### Signing in
 
-You don't need an account to listen; your library, likes, history and playlists need one.
-Three ways in:
+Choose **Sign in** in the sidebar for your library, likes, History and playlists.
 
-- **Sign in with Google** on Windows opens Google's page in Microsoft Edge WebView2.
-- Choose a browser such as Microsoft Edge, Google Chrome, Brave or Vivaldi (on Linux,
-  Chromium and Firefox too). The button names the browser. **Another browser** lists
-  other choices when available. Sign in, then close the browser window. featherplay
-  keeps the session and deletes the temporary profile.
-- **Paste from any browser**: a request copied as cURL from its developer tools, a `Cookie`
-  header or a cookies.txt file.
+- On Windows, **Sign in with Google** opens Google's page beside the player in
+  Microsoft Edge WebView2.
+- Choose a browser such as Microsoft Edge, Google Chrome, Brave or Vivaldi. Linux
+  also supports Chromium and Firefox. The button names the browser.
+  **Another browser** lists other choices when available. Sign in, then close the
+  browser window. featherplay saves the session and deletes the temporary profile.
+- **Paste from any browser** accepts a request copied as cURL from developer tools,
+  a `Cookie` header or the contents of a `cookies.txt` file.
 
-featherplay never reads your password. It saves the session in Windows Credential Manager,
-your keyring on Linux or the login keychain on macOS. Treat the session like a password.
-**Sign out** removes it. [Signing in](docs/signing-in.md) explains the options and what
-to weigh before you use your main account.
+featherplay never reads your password. It saves the session in Windows Credential
+Manager, the Linux keyring or the macOS login keychain. Treat the session like a
+password. **Sign out** removes it. Read [Signing in](docs/signing-in.md) before
+deciding whether to use your main account.
 
 ## Coming from Pear?
 
-Most of Pear's plugins are settings in featherplay: the scrobbler, taskbar controls,
-SponsorBlock, Discord Rich Presence, synced lyrics, the equalizer, crossfade, skip silences,
-playback speed, album colours, the visualizer, the API server and Amuse, among others.
-Listen together is featherplay's version of Music Together. Transparency is limited to
-Mica and Mica Alt on Windows 11. There's no picture-in-picture or Clock plugin.
-[Coming from Pear](docs/coming-from-pear.md) goes through every plugin, row by row.
+Most Pear plugins have a built-in equivalent in featherplay, including scrobbling,
+taskbar controls, SponsorBlock, Discord Rich Presence, synced lyrics, the equalizer,
+crossfade, Skip silence, playback speed, cover colours, the visualizer, the API server
+and Amuse.
+
+**Listen together** is featherplay's version of Music Together. Window transparency
+is limited to Mica and Mica Alt on Windows 11. There's no picture-in-picture or Clock
+plugin. [Coming from Pear](docs/coming-from-pear.md) covers each plugin in turn.
 
 ## Linux (experimental)
 
-On Linux you sign in through your browser. Media keys work through MPRIS. The player has
-no taskbar buttons or Mica. On Wayland, global hotkeys, the
-quick search shortcut and desktop lyrics are unavailable. Stock GNOME shows no tray.
-
-Automatic tests start the AppImage, play a song and let it update itself on Ubuntu 22.04
-and 24.04, Debian stable, the latest Fedora and Arch (x86_64), and
-aarch64 on Ubuntu, Debian and Fedora. Few people have used it on a real desktop yet, so
-[reports help](https://github.com/candygoogy/featherplay/issues), good or bad.
-
-Download `featherplay-x86_64.AppImage` (or `featherplay-aarch64.AppImage`) from the
-[latest release](https://github.com/candygoogy/featherplay/releases/latest), then:
+Get `featherplay-x86_64.AppImage` or `featherplay-aarch64.AppImage` from the
+[latest release](https://github.com/candygoogy/featherplay/releases/latest).
+On x86_64, run the following in the folder where you saved it.
 
 ```sh
 chmod +x featherplay-x86_64.AppImage
 ./featherplay-x86_64.AppImage
 ```
 
-It needs FUSE's `fusermount`; without it, add `--appimage-extract-and-run`. In a folder you can
-write to, it updates itself. **Show in the app menu** (Settings > General) puts it in your
-desktop's app list and makes `featherplay://` links open it.
+Without FUSE's `fusermount`, add `--appimage-extract-and-run`. The AppImage updates
+itself in a folder you can write to. **Show in the app menu** in Settings > General
+adds it to your desktop's app list and makes `featherplay://` links open it.
 
-Or install the package for your system. For updates, **Install update** opens the new
-package in your desktop's installer. If there's no installer, featherplay shows the
-command to copy.
+If you prefer a package, get the `.deb` or `.rpm` for your system and install it
+with your package manager.
 
 ```sh
 sudo apt install ./featherplay_*_amd64.deb      # Ubuntu, Debian
 sudo dnf install ./featherplay-*.x86_64.rpm     # Fedora
 ```
 
-[featherplay on Linux](docs/linux.md) has the ARM files, the `.tar.gz` steps, the packages a
-minimal system needs and every [known limit](docs/linux.md#known-limits).
+For package updates, **Install update** opens your desktop's installer. If there's
+no installer, featherplay shows the command to copy.
+
+Sign in through your browser. Media keys work through MPRIS. featherplay has no
+taskbar buttons or Mica on Linux. On Wayland, global hotkeys, the Quick search
+shortcut and desktop lyrics are unavailable. Stock GNOME has no tray.
+
+Automated tests start the AppImage, play a song and let it update itself on Ubuntu
+22.04 and 24.04, Debian stable, the latest Fedora and Arch (x86_64), and on Ubuntu,
+Debian and Fedora (aarch64). Few people have tried it on a real desktop yet.
+[Reports help](https://github.com/candygoogy/featherplay/issues), good or bad.
+
+[featherplay on Linux](docs/linux.md) covers ARM files, the `.tar.gz`, packages
+for minimal systems and [known limits](docs/linux.md#known-limits).
 
 ## Troubleshooting
 
 **If playback stops working, update first.** If the latest version fails too,
-[open an issue](https://github.com/candygoogy/featherplay/issues) with the text from
-**Copy diagnostics** in Settings > About (Settings > Account > About featherplay in 0.11.1).
-It holds versions, which services are on, the kind of proxy, the DNS
-check, the country YouTube sees you in, the last errors and how the last songs got their
-stream. It names no song and no account.
+[open an issue](https://github.com/candygoogy/featherplay/issues) and include the text
+from **Copy diagnostics** in Settings > About (Settings > Account > About featherplay
+in 0.11.1).
+
+The report includes versions, enabled services, proxy type, DNS check, the country
+YouTube sees you in, recent errors and how the player found the last few streams.
+It leaves out song and account names.
 
 ### Many songs "can't play", but they play in a browser or in Pear
 
-Usually a DNS service that routes YouTube through another country, as NextDNS's YouTube option
-and some smart-DNS services do. Turn that option off, or turn on **Look up YouTube directly** in
-Settings > Network.
-[Songs can't play](docs/troubleshooting.md#many-songs-cant-play-but-they-play-in-a-browser-or-in-pear)
-has how to check it.
+Some smart DNS services, including NextDNS's YouTube option, route YouTube through
+another country. [Check your DNS](docs/troubleshooting.md#many-songs-cant-play-but-they-play-in-a-browser-or-in-pear),
+then turn off that option or enable **Look up YouTube directly** in Settings > Network.
 
-[Troubleshooting](docs/troubleshooting.md) covers the rest: signing in, VPNs and proxies, boxes
-instead of text on Linux, and what to put in a bug report. Security problems:
-[SECURITY.md](SECURITY.md).
+[Troubleshooting](docs/troubleshooting.md) covers sign-in, VPNs and proxies, boxes
+instead of text on Linux and what to put in a bug report. For security problems,
+see [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
-featherplay sends no telemetry. It connects to YouTube Music, YouTube and Google for music and
-sign-in, and to GitHub for its helpers and updates. [Listen together](docs/privacy.md#listen-together)
-uses a relay to keep room members in sync. Other services
-hear from it only when a feature you use needs them: LRCLIB for lyrics, SponsorBlock (asked by
-a hash prefix, so it doesn't learn the video), and, once you turn them on, Last.fm,
-ListenBrainz, Discord, word-timed lyrics, Google Translate and DNS over HTTPS.
-[Privacy](docs/privacy.md) says what each is sent, which folders featherplay uses, and how to
-remove everything.
+featherplay sends no telemetry and has no analytics or tracking.
+Your listening stats stay on your PC.
+It connects to YouTube Music, YouTube and Google for music and sign-in, and to
+GitHub for helpers and updates. [Listen together](docs/privacy.md#listen-together)
+uses a relay to keep everyone in sync.
+
+Other connections depend on the features you use. LRCLIB supplies lyrics.
+SponsorBlock gets a hash prefix so it doesn't learn which video you're playing.
+Last.fm, ListenBrainz, Discord, word-timed lyrics, Google Translate and DNS over HTTPS
+are optional. [Privacy](docs/privacy.md) explains what each service receives, where
+featherplay keeps its files and how to remove everything.
 
 ## Local API
 
-For stream overlays, Stream Deck plugins and scripts on your PC. Turn on **API server** in
-Settings > Network. featherplay then answers
-apps on this PC at `http://127.0.0.1:26538`, with Pear Desktop's routes under `/api/v1/`
-and its WebSocket events. Copy the token from Settings and use it with every request.
+For stream overlays, Stream Deck plugins and scripts, turn on **API server** in
+Settings > Network. featherplay answers apps on this PC at `http://127.0.0.1:26538`
+with Pear Desktop's routes under `/api/v1/` and its WebSocket events. Copy the
+token from Settings and use it with every request. To see the current song, set
+`TOKEN` to that value and run the following command.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:26538/api/v1/song
@@ -410,7 +389,7 @@ listed below first. Run this command from the repository root.
 cargo build --release --locked -p featherplay
 ```
 
-The program lands in `target/release/`. The default build includes both GPU and CPU rendering.
+You'll find the program in `target/release/`. The default build includes both GPU and CPU rendering.
 
 <details>
 <summary>Linux packages, build keys and packaging</summary>
@@ -424,11 +403,12 @@ sudo apt-get install pkg-config clang libfontconfig1-dev libfreetype-dev libasou
   libxcursor1 libxi6
 ```
 
-Official builds compile in a Last.fm API key and secret and a Discord application ID, from
-`LASTFM_API_KEY`, `LASTFM_API_SECRET` and `DISCORD_CLIENT_ID`; without them, Last.fm works with
-your own API key and Discord status with your own Custom app ID. Packagers who supply their own
-yt-dlp and Deno: `FEATHERPLAY_SIDECARS_DIR` names the folder featherplay takes them from.
-macOS: [featherplay on macOS](docs/macos.md#building).
+Official builds include a Last.fm API key and secret and a Discord application ID
+from `LASTFM_API_KEY`, `LASTFM_API_SECRET` and `DISCORD_CLIENT_ID`. Without them,
+you can use your own Last.fm API key and enter your Discord **Custom app ID**.
+
+If you package your own copies of yt-dlp and Deno, set `FEATHERPLAY_SIDECARS_DIR`
+to their folder. For Mac builds, see [featherplay on macOS](docs/macos.md#building).
 
 </details>
 
@@ -441,9 +421,9 @@ macOS: [featherplay on macOS](docs/macos.md#building).
 - [ytmapi-rs](https://github.com/nick42d/youtui), a Rust port of
   [ytmusicapi](https://github.com/sigma67/ytmusicapi), talks to YouTube Music.
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) and its challenge solver scripts
-  ([yt-dlp-ejs](https://github.com/yt-dlp/ejs)) find the audio streams, run in
-  [QuickJS-NG](https://github.com/quickjs-ng/quickjs) through
-  [rquickjs](https://github.com/DelSkayn/rquickjs), or by yt-dlp in [Deno](https://deno.com).
+  ([yt-dlp-ejs](https://github.com/yt-dlp/ejs)) help find audio streams. featherplay runs
+  the scripts in [QuickJS-NG](https://github.com/quickjs-ng/quickjs) through
+  [rquickjs](https://github.com/DelSkayn/rquickjs). yt-dlp runs them in [Deno](https://deno.com).
 - [Symphonia](https://github.com/pdeljanov/Symphonia) and
   [opus-decoder](https://github.com/TadeuszWolfGang/Rusopus) decode the audio, and
   [rodio](https://github.com/RustAudio/rodio) and [cpal](https://github.com/RustAudio/cpal)
@@ -459,11 +439,23 @@ macOS: [featherplay on macOS](docs/macos.md#building).
 - [Pear Desktop](https://github.com/pear-devs/pear-desktop), whose plugins set the list of what
   featherplay had to do.
 
+The screenshots show featherplay's demo library, its own covers and a fictional account.
+The music and lyrics are free to share under the following licences.
+
+- [Josh Woodward](https://www.joshwoodward.com/) wrote "California Lullabye",
+  "Invisible Light" and "She Dreams in Blue", including the lyrics.
+  [Scott Buckley](https://www.scottbuckley.com.au/) wrote "Origami" and "In This Moment".
+  All five are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- "Watching Seabirds Soar (Harmony)" by
+  [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925)
+  is [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
 Every crate and its licence is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Licence
 
-featherplay is free and MIT-licensed; see [LICENSE](LICENSE). There's no paid tier and no
+featherplay is free under the [MIT licence](LICENSE). There's no paid tier and no
 featherplay account.
 
-<sub>featherplay is an unofficial player for YouTube Music. It is not made by, endorsed by or affiliated with Google or YouTube. YouTube Music is a trademark of Google LLC.</sub>
+featherplay is an unofficial player for YouTube Music. It is not made by, endorsed by
+or affiliated with Google or YouTube. YouTube Music is a trademark of Google LLC.
