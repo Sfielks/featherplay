@@ -529,8 +529,9 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
         return;
     }
     if let Err(halt) = &end
-        && missing(halt, wish.unseen())
+        && missing(halt, makes && wish.unseen())
     {
+        forget_creation(s, &id);
         let line = s.tr("This playlist isn't in your library any more");
         let message = message(s, &job, line).failed();
         s.tell(message.act(s.tr("Make a new one"), move |s: &mut State| {

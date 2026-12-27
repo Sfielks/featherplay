@@ -907,6 +907,50 @@ fn an_import_keeps_its_id_when_the_first_count_cannot_find_it() {
     check_again(ApiError::NotFound);
 }
 
+#[test]
+fn a_missing_import_on_recheck_stays_out_of_the_library_and_batch_creation() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(
+        mine(Book {
+            check_failure: Some(ApiError::NotFound),
+            ..Book::default()
+        }),
+        folder.path(),
+    );
+    rt.update(|s, tx| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists);
+        preview(s, "exact", tx).unwrap();
+    });
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(stands(&rt.state), Some(Stand::Unseen));
+    book.lock().unwrap().made.clear();
+    rt.click("import-check");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    crate::browse::tests::absent_after_refresh(&mut rt.state, "PLcopy1");
+    let wish = rt.state.imports.wish().unwrap();
+    assert!(wish.playlist().is_none() && wish.deleted);
+    assert!(book.lock().unwrap().made.is_empty());
+    // Making a second list from the file cannot offer to recreate the missing one.
+    rt.update(|s, tx| {
+        let job = &mut s.imports.jobs[0];
+        let mut other = job.lists[0].clone();
+        other.deleted = false;
+        other.name = "Other".into();
+        job.lists.push(other);
+        s.imports.at.insert(job.id, 1);
+        write::ask(s, tx);
+    });
+    rt.frame(0.1);
+    assert!(rt.find("import-same").is_none());
+    book.lock().unwrap().check_failure = None;
+    rt.click("playlist-submit");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(names(&book), ["Other"]);
+}
+
 fn check_again(error: ApiError) {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();

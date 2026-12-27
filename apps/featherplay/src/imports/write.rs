@@ -298,11 +298,15 @@ pub(crate) fn deleted(s: &mut State, target: &PlaylistId) {
     let id = s.imports.jobs[job].id;
     s.imports.writes.take_if(|w| w.is(id, list));
     s.imports.looked.remove(&(id, list));
-    let wish = &mut s.imports.jobs[job].lists[list];
-    wish.unmade();
-    wish.deleted = true;
+    unlink(&mut s.imports.jobs[job].lists[list]);
     save_edit(s, id, Unkept::List(list));
     changed(s);
+}
+
+// A missing playlist can only be replaced by an explicit request for this list.
+fn unlink(wish: &mut Wish) {
+    wish.unmade();
+    wish.deleted = true;
 }
 
 /// Asks for a name, over the page.
@@ -722,9 +726,12 @@ fn ended(
     let target = wish.playlist().cloned();
     let whole = wish.lacks() == Some(0);
     let gone = matches!(&end, Err(Stop::Write(halt))
-        if crate::playlists::copy::missing(halt, does == Does::Adds && unseen));
-    if gone && !quiet {
-        wish.unmade();
+        if crate::playlists::copy::missing(halt, makes && unseen));
+    if gone && let Some(target) = &target {
+        if !quiet {
+            unlink(wish);
+        }
+        crate::playlists::forget_creation(s, target);
     }
     // A create can succeed even when a later append or the count fails.
     let playlist = target.as_ref().and_then(|target| {

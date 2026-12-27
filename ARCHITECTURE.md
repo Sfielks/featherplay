@@ -456,7 +456,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `playlists::confirmed` puts acknowledged playlists into the sidebar and picker,
   even if the first count cannot find them. A local deletion takes precedence
   over a late count. Later checks and additions can restore a missing row without
-  registering a new creation. **Delete…** on a copy or import success message
+  registering a new creation. If a later check or a refused append reports
+  the playlist missing, the next complete library can remove it. An explicit check
+  also ends the import's link and excludes it from **Do the same**.
+  **Delete…** on the initial copy or import success message
   opens the sidebar's confirmation for the current name and ID. Only confirmation
   sends the delete request. A confirmed rename or its undo saves the new
   name in the import linked to that account and playlist ID.

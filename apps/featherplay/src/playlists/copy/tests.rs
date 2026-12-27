@@ -357,6 +357,7 @@ fn a_missing_copy_on_resume_offers_to_make_another() {
     until(&mut rt, |s| s.playlists.copying.is_none());
     assert!(rt.find_by_role("button", "Make a new one").is_ok());
     assert_eq!(book.lock().unwrap().writes, 2);
+    crate::browse::tests::absent_after_refresh(&mut rt.state, "PLcopy1");
 }
 
 #[test]

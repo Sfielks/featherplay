@@ -169,7 +169,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    **Delete…**. You can check the name before confirming deletion of the whole
    playlist. Adding more songs later offers **Open**.
 
-If you delete that playlist in featherplay, an unfinished import keeps your choices.
+An unfinished import keeps your choices if you delete the playlist in featherplay
+or if you check it again and the service says it's gone.
 Open **Playlist deleted** in Library to **Make a new one**, or choose **More** and
 **Remove this import**. Making another playlist from the file skips deleted playlists
 even with **Do the same**.

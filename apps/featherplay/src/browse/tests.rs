@@ -309,6 +309,26 @@ pub(crate) fn opened(tab: &str) -> rune::Runtime<State> {
 }
 
 #[cfg(feature = "probe")]
+pub(crate) fn absent_after_refresh(s: &mut State, id: &str) {
+    let list = featherplay_store::LibraryList::Playlists;
+    let mut items = Vec::new();
+    s.browse
+        .saves
+        .mend_kind(list, &mut items, std::time::Instant::now(), true);
+    crate::home::library(&mut s.home, &items, list);
+    assert!(s.home.sidebar_playlist(id).is_none());
+    assert!(
+        !s.home
+            .destinations()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.id.0 == id)
+    );
+    assert!(!crate::playlists::made(s, id));
+}
+
+#[cfg(feature = "probe")]
 #[track_caller]
 pub(crate) fn wait_for(
     rt: &mut rune::Runtime<State>,

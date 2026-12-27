@@ -617,6 +617,12 @@ fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
     bare_playlist_id(&a.0) == bare_playlist_id(&b.0)
 }
 
+/// Let the next complete library decide. Only a confirmed delete is permanent.
+pub(crate) fn forget_creation(s: &mut State, id: &PlaylistId) {
+    s.playlists.created.retain(|other| !same(other, id));
+    s.browse.saves.forget_creation(id);
+}
+
 fn refresh(s: &mut State, id: &PlaylistId) {
     s.browse.forget_playlist(id);
     // An add can also overtake a new visit's first page.
