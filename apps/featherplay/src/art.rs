@@ -45,6 +45,9 @@ enum Crop {
     Video,
 }
 
+/// Prefiltered square sizes. A smaller source only provides a prefix of these.
+const LEVELS: [u32; 5] = [24, 40, 64, 104, 224];
+
 fn physical_width(size: f32, scale: f32) -> u32 {
     (size * if scale > 0. { scale } else { 1. }).round() as u32
 }
@@ -198,7 +201,7 @@ impl Cover {
 /// without a new view.
 #[derive(Default)]
 struct Waiting {
-    /// One picture for each physical width a tile is drawn at.
+    /// One picture per requested level, including the full image.
     pixels: Vec<(u32, Pixels)>,
     /// The largest edge a tile asked for.
     edge: u32,
@@ -1155,13 +1158,19 @@ impl State {
         let mut all = self.art.waiting[crop as usize].borrow_mut();
         let waiting = all.entry(url.clone()).or_default();
         waiting.edge = waiting.edge.max(request_edge(width, self.art.scale.get()));
-        let pixels = match waiting.pixels.iter().find(|(side, _)| *side == physical) {
+        // Widths in the same interval always resolve to the same picture,
+        // even when a small source has fewer levels. Videos have only one.
+        let level = LEVELS
+            .into_iter()
+            .find(|side| crop == Crop::Square && *side >= physical)
+            .unwrap_or(u32::MAX);
+        let pixels = match waiting.pixels.iter().find(|(side, _)| *side == level) {
             Some((_, pixels)) => pixels.clone(),
             None => {
                 // A clear dot rather than no picture: Rune keeps drawing a tile
                 // whose picture is missing in every frame.
                 let pixels = Pixels::from_rgba(1, 1, vec![0; 4]);
-                waiting.pixels.push((physical, pixels.clone()));
+                waiting.pixels.push((level, pixels.clone()));
                 pixels
             }
         };

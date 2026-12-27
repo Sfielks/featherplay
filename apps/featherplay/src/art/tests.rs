@@ -238,6 +238,35 @@ fn pressure_releases_the_oldest_pixels_before_the_recent_ones() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn resizing_waits_for_one_picture_per_cover_level() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let held = load::hold();
+    let mut state = crate::probe::start("still-home-returning", true).unwrap();
+    crate::home::lengthen(&mut state);
+    let mut rt = crate::probe::reduced(state, (808., 1040.));
+    for width in (808..=940).step_by(4) {
+        rt.set_viewport((width as f32, 1040.), 1.);
+        rt.step_headless(0.);
+    }
+    {
+        let covers = rt.state.art.waiting[0].borrow();
+        assert!(!covers.is_empty());
+        for waiting in covers.values() {
+            let large = waiting
+                .pixels
+                .iter()
+                .filter(|(width, _)| (105..=224).contains(width))
+                .count();
+            assert_eq!(large, 1, "{large} placeholders for the same level");
+        }
+    }
+    drop(held);
+    rest(&mut rt);
+    assert!(rt.state.art.waiting[0].borrow().is_empty());
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_cover_fills_in_its_waiting_tile_and_the_playing_or_last_one_builds_a_view() {
     use rune::{App, AppSpec, Env, Runtime, tooling::HeadlessScopeGuard};
 

@@ -109,7 +109,7 @@ fn cover(image: RgbaImage, file: &[u8], physical: u32, crop: Crop) -> super::Cov
         };
     // Raw Rune pixels have no mip chain. Prefilter the common small squares
     // here so a sleeve shared with Now playing still reads well in a row.
-    let smaller: Vec<_> = [24, 40, 64, 104, 224]
+    let smaller: Vec<_> = super::LEVELS
         .into_iter()
         .take_while(|side| side * 3 <= image.width() * 2)
         .map(|side| {
