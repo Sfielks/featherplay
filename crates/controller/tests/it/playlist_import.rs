@@ -270,13 +270,17 @@ proptest! {
         mark in prop::sample::select(vec!["?", "#", "&", "="]),
         token in "[a-zA-Z0-9]{1,32}",
         suffix in prop::sample::select(vec!["", ".mp3", ".mp3?ticket=abc", "#fragment"]),
-        punct in prop::sample::select(vec!["|", ",", "=", "(", "’"]),
+        punct in r"[[:punct:]\p{P}]",
+        host in prop::sample::select(vec!["radio.invalid", "radio:8080", "LOCALHOST", "[::1]"]),
+        name in prop::sample::select(vec!["AC//DC", "Face//Off", "one // two"]),
     ) {
-        for marker in ["://", r":\\"] {
-            let url = format!("Song{punct}https{marker}radio.invalid/live?ticket=PRIVATE{token}");
+        let plain = read(format!("Ana - {name}").as_bytes(), "a.txt").unwrap();
+        prop_assert_eq!(&plain.lists[0].songs[0].title, name);
+        for marker in ["https://", r"https:\\", "//"] {
+            let url = format!("Song{punct}{marker}{host}/live?ticket=PRIVATE{token}");
             for (file, body) in [
                 ("a.txt", format!("Ana - {url}\nAna - Other")),
-                ("a.csv", format!("Title,Artist\n\"{url}\",Ana\nOther,Ana")),
+                ("a.csv", format!("Title,Artist\n\"{}\",Ana\nOther,Ana", url.replace('"', "\"\""))),
                 ("a.m3u", format!("#EXTM3U\n#EXTINF:30,Ana - {url}\npath\n#EXTINF:30,Ana - Other\npath")),
             ] {
                 let got = read(body.as_bytes(), file).unwrap();

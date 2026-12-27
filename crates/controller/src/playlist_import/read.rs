@@ -574,6 +574,26 @@ fn scheme(word: &str) -> Option<(&str, &str)> {
 /// Look for addresses before taking a filename or splitting an artist and title.
 fn network(text: &str) -> bool {
     let text = text.trim();
+    // Test each slash, including overlapping pairs in e.g. "Song///radio.example".
+    // The host ends before the path. AC//DC and Face//Off are names.
+    if text.match_indices('/').any(|(at, _)| {
+        let Some(rest) = text[at + 1..].strip_prefix('/') else {
+            return false;
+        };
+        let host = rest
+            .split(|c: char| c.is_whitespace() || "/\\?#".contains(c))
+            .next()
+            .unwrap_or_default();
+        let host = host.rsplit('@').next().unwrap_or_default();
+        host.contains('.')
+            || host.eq_ignore_ascii_case("localhost")
+            || host.starts_with('[') && host.contains(']')
+            || host.split_once(':').is_some_and(|(name, port)| {
+                !name.is_empty() && port.starts_with(|c: char| c.is_ascii_digit())
+            })
+    }) {
+        return true;
+    }
     // A field may join the address to a title with punctuation and no space.
     if ["://", r":\\"].iter().any(|mark| {
         text.split(mark)
