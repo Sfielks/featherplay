@@ -711,6 +711,7 @@ fn lead(s: &State) -> f32 {
     let class = s.class();
     match s.library() {
         Page::Library
+        | Page::Explore
         | Page::History
         | Page::Stats
         | Page::Room
@@ -740,8 +741,20 @@ fn library(
     let settings = header.filter(|_| s.library() == Page::Settings);
     let shelf = s.library() == Page::Library;
     let gutter = class.inset();
-    let main_width = (available - 2. * gutter).max(1.);
-    let under = if home::runs_on(s) { scene.push() } else { 0. };
+    let room = (available - 2. * gutter).max(1.);
+    let mut column = crate::stage::Column::new(room, scene, settings.is_some());
+    // When the sidebar folds with Up next it gives some of the panel's
+    // width back to Home. Size continuous shelves for the closed position.
+    let under = if home::runs_on(s) {
+        let back = if class == Class::Wide && !s.settings.sidebar_collapsed {
+            sidebar::FULL - rail
+        } else {
+            0.
+        };
+        (scene.push() - back).max(0.)
+    } else {
+        0.
+    };
     let top = chrome::HEIGHT;
     let main_height = (height - top - class.page_end()).max(1.);
     s.sidebar.inline.clear();
@@ -757,18 +770,20 @@ fn library(
     if shelf {
         s.browse.shelf.room.set(browse::Room {
             window: scene.size,
-            width: main_width,
+            width: column.width,
             rail: match class {
                 Class::Narrow => 0.,
                 Class::Medium | Class::Wide => sidebar::RAIL,
                 Class::ExtraWide => sidebar::FULL,
             },
-            right: class.song(width),
+            // Keep the grid stable and leave room for Last added on a wide page.
+            right: class
+                .song(width)
+                .max(width - sidebar::FULL - 2. * gutter - ui::size::SONG_COLUMN),
         });
     }
     // What a search finds is counted by the page and told by the sections.
     let clear = main_height + class.page_end() - class.foot();
-    let mut column = crate::stage::Column::new(main_width, scene);
     let mut inside = content(s, cx, &mut column, clear, gutter, under);
     let mut view = col().w_full().h_full();
     if let Some(header) = settings {
@@ -814,7 +829,7 @@ fn library(
         .w(available + under)
         .h(tall)
         .shrink_by(0.)
-        .px(gutter)
+        .px(gutter + column.inset)
         .child(inside);
     let mut page = col().key("page-end").w(available + under).child(page);
     let mut ends = Vec::new();

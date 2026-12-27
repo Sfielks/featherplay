@@ -369,15 +369,10 @@ pub(crate) fn view(
     )
 }
 
-/// Whether the page is shelves. Up next covers their ends, so that no cover
-/// changes its size or its place, and each scrolls far enough to show its last
-/// one beside the panel. Every other page ends at the panel's line.
+/// Home's continuous shelves run behind Up next. Explore shows whole cards
+/// and keeps its arrow controls in view instead.
 pub(crate) fn runs_on(s: &State) -> bool {
-    matches!(s.library(), crate::Page::Home | crate::Page::Explore)
-        && matches!(
-            s.home.tab,
-            Tab::Feed | Tab::Releases | Tab::Charts | Tab::Mood(_)
-        )
+    s.library() == Page::Home && s.home.tab == Tab::Feed
 }
 
 #[cfg(feature = "probe")]

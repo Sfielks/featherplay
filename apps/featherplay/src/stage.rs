@@ -89,26 +89,36 @@ pub(crate) fn next_at(w: f32) -> f32 {
     }
 }
 
-/// Space between the gutters in this layout, and with Up next closed.
+/// One margin for every music page. A shorter row can leave space to its
+/// right, but it does not centre itself a second time.
 pub(crate) struct Column {
     pub width: f32,
-    pub full: f32,
+    pub inset: f32,
     travel: f32,
+    margins: bool,
 }
 
 impl Column {
-    pub(crate) fn new(width: f32, frame: &Frame) -> Self {
+    pub(crate) fn new(room: f32, frame: &Frame, settings: bool) -> Self {
+        // Settings has its own section list, with the form under its search.
+        let limit = if settings {
+            f32::INFINITY
+        } else {
+            crate::browse::PAGE_WIDTH
+        };
+        let width = room.min(limit);
+        let travel = (room + frame.push() - limit).clamp(0., PANEL) * 0.5;
         Self {
             width,
-            full: width + frame.push(),
-            travel: 0.,
+            inset: (room - width) * 0.5,
+            travel,
+            margins: travel > 0.,
         }
     }
 
-    /// Only a layout that centres its content loses any left margin.
-    /// Remember how much while fitting the column to its final width.
+    /// The space beside a shorter column should still scroll its list.
     pub(crate) fn fit(&mut self, limit: f32) -> f32 {
-        self.travel = (self.full - limit).clamp(0., PANEL) * 0.5;
+        self.margins |= self.width > limit;
         self.width.min(limit)
     }
 }
@@ -119,7 +129,7 @@ pub(crate) fn centred(s: &State, f: &Frame, column: Column, page: El) -> El {
     let distance = column.travel;
     // Let the blank margins turn the same list as the column. The handler
     // glides wheel notches, while Rune routes continuous trackpad movement.
-    let page = if distance > 0. {
+    let page = if column.margins {
         let list = crate::scene::list(s);
         crate::wheel::over(page.wheel_scrolls(list.clone()), list)
     } else {

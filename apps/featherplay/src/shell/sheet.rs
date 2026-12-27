@@ -60,7 +60,7 @@ const BEGINS: [Begins; 16] = [
     ("home", "home-feature", 0., None),
     ("home, bad offline", "home-name", 6., None),
     ("home, guest", "Start with a song", 6., None),
-    ("explore", "tab-releases", 0., None),
+    ("explore", "Explore", 6., None),
     ("history", "History", 6., None),
     ("library", "Library", 6., None),
     ("stats", "Stats", 6., None),
@@ -98,7 +98,6 @@ const BEGINS: [Begins; 16] = [
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn every_page_begins_as_far_below_the_edge() {
-    use crate::ui::tokens::space::TAB_REACH;
     use rune::{Env, tooling::HeadlessScopeGuard};
 
     let _scope = HeadlessScopeGuard::enter();
@@ -159,10 +158,13 @@ fn every_page_begins_as_far_below_the_edge() {
                 let mut there = there.iter();
                 let it = there.find(|e| is(&e.key) || is(&e.label) || is(&e.text));
                 let it = it.unwrap_or_else(|| panic!("no {first} in {place}"));
-                // The steps of an import stand in the middle.
-                if at == 0 && first != "Import playlists" {
-                    let reach = if page == "explore" { TAB_REACH } else { 0. };
-                    assert_eq!(it.rect[0] - sheet, side - reach, "{place}");
+                if at == 0 {
+                    assert_eq!(it.rect[0] - sheet, side, "{place}");
+                    if page == "explore" {
+                        let [tab, y, ..] = rt.presented("tab-releases").unwrap().0;
+                        assert_eq!(tab + crate::ui::tokens::space::TAB_REACH, it.rect[0]);
+                        assert!(y > it.rect[1] + it.rect[3]);
+                    }
                 }
             }
         }

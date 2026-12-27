@@ -15,7 +15,6 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
     let t = &s.theme;
     // Keep the counts close to the songs, as in History.
     let width = column.fit(crate::ui::size::SONG_COLUMN);
-    let inset = (column.width - width) * 0.5;
     // Room for the focus ring outside the first filter.
     let reach = 4.;
     let mut page = scroll("stats-page")
@@ -26,7 +25,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, column: &mut crate::stage::Co
             tx.live_only();
         })
         .w(width + 2. * reach)
-        .mx(inset - reach)
+        .ml(-reach)
         .px(reach)
         .gap(20.)
         .pb(32.)

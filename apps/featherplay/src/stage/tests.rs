@@ -363,18 +363,64 @@ fn up_next_keeps_time_however_it_is_turned() {
 }
 
 #[test]
+fn explore_and_history_share_the_page_edge_on_both_sides_of_a_fold() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, key, reach) in [
+        (
+            "still-explore",
+            "home-releases",
+            crate::ui::tokens::space::TAB_REACH,
+        ),
+        (
+            "still-history",
+            "home-history",
+            crate::ui::tokens::space::ROW_REACH,
+        ),
+    ] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        s.settings.queue_open = false;
+        s.settings.reduce_motion = ReduceMotion::Off;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 960.), Env::new(true, 1.));
+        for (width, shut, open) in [
+            (1100., 272., 112.),
+            (1568., 272., 272.),
+            (2560., 596., 396.),
+            (3840., 1236., 1036.),
+        ] {
+            rt.set_viewport((width, 960.), 1.);
+            rt.frame(0.);
+            for target in [open, shut] {
+                rt.update(|s, _| s.toggle_queue());
+                for _ in 0..40 {
+                    rt.frame(FRAME);
+                    let left = rt.presented(key).unwrap().0[0] + reach;
+                    let expected = shut + (open - shut) * rt.state.scene.beside();
+                    assert!(
+                        (left - expected).abs() <= 1.,
+                        "{page} {width}: {left} vs {expected}"
+                    );
+                }
+                assert_eq!(rt.presented(key).unwrap().0[0] + reach, target);
+            }
+        }
+    }
+}
+
+#[test]
 fn centred_pages_follow_the_panel_even_when_it_turns_around() {
     let _scope = HeadlessScopeGuard::enter();
-    for (page, key, at_1800) in [
-        ("album", "browse-head", 0.),
-        ("artist", "browse-head", 0.),
-        ("search", "browse-head", 0.),
-        ("history", "home-history", 104.),
-        ("still-home", "home-feed", 0.),
-        ("playlist", "browse-head", 0.),
-        ("stats", "stats-periods", 104.),
-        ("import", "import-page", 198.),
-        ("job", "import-head", 0.),
+    for (page, key) in [
+        ("album", "browse-head"),
+        ("artist", "browse-head"),
+        ("search", "browse-head"),
+        ("history", "home-history"),
+        ("still-home", "home-feed"),
+        ("explore", "home-releases"),
+        ("library", "library-shelf"),
+        ("playlist", "browse-head"),
+        ("stats", "stats-periods"),
+        ("import", "import-page"),
+        ("job", "import-head"),
     ] {
         let import = matches!(page, "import" | "job");
         let mut state =
@@ -385,7 +431,7 @@ fn centred_pages_follow_the_panel_even_when_it_turns_around() {
             let what = if page == "job" { "done" } else { "start" };
             rt.update(|s, tx| crate::imports::preview(s, what, tx).unwrap());
         }
-        for (width, travel) in [(2560., super::PANEL * 0.5), (1800., at_1800)] {
+        for (width, travel) in [(2560., super::PANEL * 0.5), (2120., 104.), (1800., 0.)] {
             rt.set_viewport((width, 850.), 1.);
             rt.frame(0.);
             rt.frame(0.25);

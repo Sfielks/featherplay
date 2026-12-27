@@ -161,7 +161,7 @@ pub(crate) fn view(
                     false
                 })
                 .child(head);
-            let list = column.fit(super::PAGE_WIDTH) - layout.side - layout.gap;
+            let list = layout.list;
             let songs = results(s, list, gutter, None);
             layout.beside(s, aside, songs, (list, gutter))
         }

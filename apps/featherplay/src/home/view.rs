@@ -27,7 +27,7 @@ pub(super) fn page(
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
-    let bleed = if *tab == Tab::Feed || under > 0. {
+    let bleed = if *tab == Tab::Feed {
         gutter + under
     } else {
         0.
@@ -36,30 +36,27 @@ pub(super) fn page(
     let reach = space::ROW_REACH;
     let mut page = scroll(super::list_key(home)).gap(14.).pl(reach);
     let width = if *tab == Tab::Feed {
-        let span = column.fit(crate::browse::PAGE_WIDTH);
-        page = page
-            .ml((width - span) * 0.5 - reach)
-            .w(reach + span + bleed)
-            .pb(24.)
-            .gap(32.);
-        span
+        page = page.ml(-reach).w(reach + width + bleed).pb(24.).gap(32.);
+        width
     } else if *tab == Tab::History {
         // Keep a song and its controls in one column, even on a wide screen.
         let span = column.fit(crate::ui::size::SONG_COLUMN);
-        page = page.ml((width - span) * 0.5 - reach).w(span + 2. * reach);
+        page = page.ml(-reach).w(span + 2. * reach);
         span
     } else {
         // The ground of the first tab reaches out of the page's line.
         page = page
             .ml(-space::TAB_REACH)
             .pl(space::TAB_REACH)
-            .w(space::TAB_REACH + width + bleed.max(reach));
+            .w(space::TAB_REACH + width + reach);
         width
     };
     if *tab == Tab::History {
         page = page.child(page_title(t, &s.tr("History")));
     } else if *tab != Tab::Feed {
-        page = page.child(tabs(s, width));
+        page = page
+            .child(page_title(t, &s.tr("Explore")))
+            .child(tabs(s, width));
         if *tab == Tab::Charts
             && let Some(picker) = super::charts::picker(s, width)
         {
@@ -497,9 +494,6 @@ fn history_keeps_controls_with_the_song_on_a_wide_screen() {
     rt.frame(0.25);
     let [x, _, w, _] = rt.presented(key).unwrap().0;
     assert_eq!(w, width, "the song and its buttons moved apart");
-    assert_eq!(
-        x - left,
-        (2560. - 1700.) / 2.,
-        "the list did not stay centred"
-    );
+    assert_eq!(left + space::ROW_REACH, 272.);
+    assert_eq!(x + space::ROW_REACH, 596., "the list left the page edge");
 }

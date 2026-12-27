@@ -618,10 +618,7 @@ pub(super) fn view(
         songs(s, job, at, width, gutter, Some(head))
     } else {
         let head = crate::ui::plain_scroll("import-head").child(head);
-        // The cover can get smaller beside Up next. Measure the margin with
-        // the cover at full width, before the panel takes any space.
-        let full = Layout::new(column.full, window.1);
-        let list = column.fit(full.side + full.gap + 1160.) - layout.side - layout.gap;
+        let list = column.fit(layout.side + layout.gap + 1160.) - layout.side - layout.gap;
         let songs = songs(s, job, at, list, gutter, None);
         layout.beside(s, head, songs, (list, gutter))
     };

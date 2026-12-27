@@ -233,7 +233,8 @@ impl Rail {
         let pos = offsets
             .entry(self.index)
             .or_insert_with(|| Position::new(self.step));
-        if self.pages {
+        // Explore also settles on a whole column after a horizontal gesture.
+        if self.pages || s.home.tab != super::Tab::Feed {
             if !matches!(action, Move::Wheel(_)) {
                 pos.turn(goal, now, duration == 0.);
                 return;
@@ -289,7 +290,7 @@ impl Rail {
         let next = self.goal(pos.at, &Move::Wheel(-dx));
         let needs_layout = pos.glide.take().is_some() || !same_column(pos.at, next);
         let moved = next != pos.at;
-        if self.pages && moved {
+        if (self.pages || s.home.tab != super::Tab::Feed) && moved {
             // `poll_rail` moves this on for as long as it is pulled.
             let page = pos.lands.map_or(pos.goal, |(page, _)| page);
             pos.lands = Some((page, 0.));
@@ -385,7 +386,7 @@ impl Rail {
         parts::felt(button.child(face.group_fill(t.selected())), 0.96)
     }
 
-    /// Keep a clipped preview at either end clickable, but only whole columns
+    /// Keep a clipped Home preview at either end clickable, but only whole columns
     /// in the keyboard order. Mount the path to the destination on input.
     pub(super) fn view(
         self,
@@ -408,6 +409,10 @@ impl Rail {
             if pos.step != self.step || pos.goal > last || pos.at > last {
                 pos.step = self.step;
                 pos.goal = pos.goal.min(last);
+                if s.home.tab != super::Tab::Feed {
+                    pos.goal = pos.goal.round();
+                    pos.lands = None;
+                }
                 pos.glide = None;
                 pos.place(pos.goal);
             }
@@ -448,7 +453,7 @@ impl Rail {
         if last > 0. {
             let held = ["prev", "next"].map(|id| s.holds(&format!("shelf-{id}-{}", self.index)));
             let arrows = row().key("shelf-arrows").absolute(width - 76., -4.);
-            let arrows = if held.contains(&true) {
+            let arrows = if s.home.tab != super::Tab::Feed || held.contains(&true) {
                 arrows
             } else {
                 arrows.group_opacity(0., 1.)

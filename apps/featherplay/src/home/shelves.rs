@@ -312,11 +312,7 @@ fn shelf(
         return col();
     };
     let feed = s.home.tab == Tab::Feed;
-    let full = if feed {
-        (width + under).min(crate::browse::PAGE_WIDTH)
-    } else {
-        width + under
-    };
+    let full = (width + under).min(crate::browse::PAGE_WIDTH);
     let mut layout = Shape::of(&shelf.items, feed).layout(full, feed, sheet);
     // A short set of picks can use the columns already in view. Decide
     // before counting how many Up next covers, so it never shuffles the songs.
@@ -351,12 +347,19 @@ fn shelf(
             0.
         },
     };
+    // Keep Explore's clip in the gap after the last complete card. At rest
+    // neither the next cover nor part of its caption should show.
+    let span = if feed {
+        width
+    } else {
+        layout.per_page as f32 * rail.step - layout.gap
+    };
     let block = rail.view(
         s,
-        width,
+        span,
         bleed,
         layout.height,
-        heading(s, i, shelf, width, layout.shape),
+        heading(s, i, shelf, span, layout.shape),
         |index, whole| {
             let start = index * rows;
             let mut stack = col().key(format!("column-{index}")).w(layout.cell);
@@ -623,6 +626,50 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
 #[cfg(test)]
 mod tests {
     use super::{HomeItem, Shape, captions};
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn explore_stops_at_whole_covers_and_pages_to_the_last_one() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-explore", true).unwrap();
+        crate::probe::wait(&mut s, crate::home::perf_ready).unwrap();
+        let shelf = &mut s.home.discovery[0];
+        shelf.items = vec![shelf.items[0].clone(); 17];
+        s.settings.queue_open = true;
+        let mut rt = crate::probe::reduced(s, (1568., 960.));
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.presented("shelf-next-0").unwrap().1, 1.);
+        let (x, y) = rt.find("home-card-0-0").unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel_event(rune::WheelEvent::new(-65., 0.).at(x, y).precise(true));
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.find("home-card-0-1").unwrap().0, x);
+        for _ in 0..17 {
+            rt.frame(0.5);
+            let all = rt.elements();
+            let cards = all.iter().filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("home-card-0-"))
+                    && e.visible[2] > 0.
+            });
+            let mut last = false;
+            for card in cards {
+                assert_eq!(card.visible[2], card.rect[2], "{}", card.path);
+                assert!(card.rect[0] + card.rect[2] <= 1568. - 400. - 40.);
+                last |= card.key.as_deref() == Some("home-card-0-16");
+            }
+            if last {
+                return;
+            }
+            rt.click("shelf-next-0");
+        }
+        panic!("last album never appeared");
+    }
 
     #[cfg(feature = "probe")]
     #[test]

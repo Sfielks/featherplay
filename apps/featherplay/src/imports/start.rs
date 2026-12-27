@@ -104,7 +104,6 @@ pub(super) fn view(s: &State, column: &mut crate::stage::Column) -> El {
         .grow(1.)
         .min_h(0.)
         .items_start()
-        .justify_center()
         .gap(gap - REACH)
         .child(page)
         .child(place)

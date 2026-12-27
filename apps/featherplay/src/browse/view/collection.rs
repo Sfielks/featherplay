@@ -77,7 +77,6 @@ impl Layout {
             .grow(1.)
             .min_h(0.)
             .items_start()
-            .justify_center()
             .gap(self.gap)
             .child(head.h_full())
             .child(list.max_w(width + 2. * gutter).h_full())

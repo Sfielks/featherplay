@@ -301,7 +301,6 @@ impl Layout {
         // The page keeps its share of the width beside Up next.
         let tight = class == Class::Wide
             && ways.is_none()
-            && !crate::home::runs_on(s)
             && width - FULL - crate::scene::PANEL < class.library();
         let short = match ways {
             Some((_, narrow)) => narrow,
