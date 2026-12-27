@@ -938,12 +938,46 @@ fn failure(s: &State) -> El {
     line
 }
 
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn empty_search_names_the_filter_even_with_a_playable_top_result() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (filter, heading) in [
+        (SearchFilter::Songs, "No songs found"),
+        (SearchFilter::Albums, "No albums found"),
+        (SearchFilter::Artists, "No artists found"),
+        (SearchFilter::Videos, "No videos found"),
+        (SearchFilter::Playlists, "No playlists found"),
+    ] {
+        let mut s = crate::probe::start("search", true).unwrap();
+        super::select_filter(&mut s, filter);
+        crate::probe::wait(&mut s, super::perf_ready).unwrap();
+        s.browse.content.groups.clear();
+        let rt = super::tests::still(s, (480., 700.));
+        assert!(rt.find("search-play").is_some());
+        let text = rt.elements();
+        for expected in [heading, "Top result overall"] {
+            assert!(
+                text.iter().any(|e| e.text.as_deref() == Some(expected)),
+                "{expected}"
+            );
+        }
+    }
+}
+
 fn empty(s: &State) -> String {
     let b = &s.browse;
     s.tr(match s.library() {
         Page::Search => {
-            if let Some((q, _)) = &b.search {
-                return tr!("No results for “{}”", q);
+            if let Some((q, filter)) = &b.search {
+                return match filter {
+                    SearchFilter::All => tr!("No results for “{}”", q),
+                    SearchFilter::Songs => s.tr("No songs found"),
+                    SearchFilter::Albums => s.tr("No albums found"),
+                    SearchFilter::Artists => s.tr("No artists found"),
+                    SearchFilter::Videos => s.tr("No videos found"),
+                    SearchFilter::Playlists => s.tr("No playlists found"),
+                };
             }
             "No matches"
         }

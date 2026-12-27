@@ -1808,6 +1808,26 @@ msgstr "O serviço de música enviou algo inesperado."
 msgid "No results for “{}”"
 msgstr "Nenhum resultado para “{}”"
 
+#: src/browse/view.rs:965
+msgid "No playlists found"
+msgstr "Nenhuma playlist encontrada"
+
+#: src/browse/view.rs:964
+msgid "No videos found"
+msgstr "Nenhum vídeo encontrado"
+
+#: src/browse/view.rs:963
+msgid "No artists found"
+msgstr "Nenhum artista encontrado"
+
+#: src/browse/view.rs:951 src/browse/view.rs:962
+msgid "No albums found"
+msgstr "Nenhum álbum encontrado"
+
+#: src/browse/view.rs:961
+msgid "No songs found"
+msgstr "Nenhuma música encontrada"
+
 #: src/browse/view.rs:948 src/browse/view/library.rs:1216
 #: src/preferences/page.rs:1117 src/quick/view.rs:780
 msgid "No matches"
@@ -1913,6 +1933,10 @@ msgstr "Salvar na biblioteca"
 #: src/browse/view/found.rs:118
 msgid "Top result"
 msgstr "Melhor resultado"
+
+#: src/browse/view/found.rs:121
+msgid "Top result overall"
+msgstr "Melhor resultado geral"
 
 #: src/browse/view/library.rs:561
 msgid "Recent first"

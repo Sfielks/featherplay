@@ -1389,6 +1389,26 @@ msgstr ""
 msgid "No results for “{}”"
 msgstr ""
 
+#: src/browse/view.rs:965
+msgid "No playlists found"
+msgstr ""
+
+#: src/browse/view.rs:964
+msgid "No videos found"
+msgstr ""
+
+#: src/browse/view.rs:963
+msgid "No artists found"
+msgstr ""
+
+#: src/browse/view.rs:951 src/browse/view.rs:962
+msgid "No albums found"
+msgstr ""
+
+#: src/browse/view.rs:961
+msgid "No songs found"
+msgstr ""
+
 #: src/browse/view.rs:948 src/browse/view/library.rs:1216 src/preferences/page.rs:1117 src/quick/view.rs:780
 msgid "No matches"
 msgstr ""
@@ -1483,6 +1503,10 @@ msgstr ""
 
 #: src/browse/view/found.rs:118
 msgid "Top result"
+msgstr ""
+
+#: src/browse/view/found.rs:121
+msgid "Top result overall"
 msgstr ""
 
 #: src/browse/view/library.rs:561

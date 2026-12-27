@@ -115,7 +115,12 @@ pub(super) fn head(s: &State, layout: Layout) -> El {
         [one] => one.id.as_ref().filter(|id| !id.0.is_empty()),
         _ => None,
     };
-    let info = layout.info_by(s, &s.tr("Top result"), &name, &by, maker, |title| {
+    let heading = if matches!(b.search, Some((_, SearchFilter::All))) {
+        s.tr("Top result")
+    } else {
+        s.tr("Top result overall")
+    };
+    let info = layout.info_by(s, &heading, &name, &by, maker, |title| {
         // The picture already takes a Tab stop for this result.
         title
             .key("search-name")

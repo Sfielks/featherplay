@@ -1390,6 +1390,26 @@ msgstr "[The music service sent something unexpected.]"
 msgid "No results for “{}”"
 msgstr "[No results for “{}”]"
 
+#: src/browse/view.rs:965
+msgid "No playlists found"
+msgstr "[No playlists found]"
+
+#: src/browse/view.rs:964
+msgid "No videos found"
+msgstr "[No videos found]"
+
+#: src/browse/view.rs:963
+msgid "No artists found"
+msgstr "[No artists found]"
+
+#: src/browse/view.rs:951 src/browse/view.rs:962
+msgid "No albums found"
+msgstr "[No albums found]"
+
+#: src/browse/view.rs:961
+msgid "No songs found"
+msgstr "[No songs found]"
+
 #: src/browse/view.rs:948 src/browse/view/library.rs:1216 src/preferences/page.rs:1117 src/quick/view.rs:780
 msgid "No matches"
 msgstr "[No matches]"
@@ -1485,6 +1505,10 @@ msgstr "[Save to library]"
 #: src/browse/view/found.rs:118
 msgid "Top result"
 msgstr "[Top result]"
+
+#: src/browse/view/found.rs:121
+msgid "Top result overall"
+msgstr "[Top result overall]"
 
 #: src/browse/view/library.rs:561
 msgid "Recent first"
