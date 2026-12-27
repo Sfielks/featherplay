@@ -40,25 +40,26 @@ fn action(s: &State, key: &str, label: &str, icon: Icon, pick: Pick) -> El {
 fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     let item =
         |key: &str, label: &'static str, icon, pick| Some(action(s, key, &s.tr(label), icon, pick));
-    let copy_name = item(
-        "menu-copy-name",
-        /* tr */ "Copy name and artist",
-        Icon::Copy,
-        Pick::CopyName,
-    );
+    let copy_name = super::song_name(track).map(|_| {
+        item(
+            "menu-copy-name",
+            /* tr */ "Copy name and artist",
+            Icon::Copy,
+            Pick::CopyName,
+        )
+    });
+    let mut items = Vec::new();
     if track.id.0.starts_with(NAMED) {
-        return vec![
-            item(
-                "song-search",
-                "Search for this song",
-                Icon::Search,
-                Pick::Search,
-            ),
-            copy_name,
-        ];
+        items.push(item(
+            "song-search",
+            "Search for this song",
+            Icon::Search,
+            Pick::Search,
+        ));
+        items.extend(copy_name);
+        return items;
     }
 
-    let mut items = Vec::new();
     if !s.following() {
         let asked = s.menus.shown().upcoming;
         // A move or skip can finish before the closing menu has disappeared.
@@ -224,7 +225,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
             Pick::Save,
         ));
     }
-    items.push(copy_name);
+    items.extend(copy_name);
     items.push(item("menu-copy", "Copy link", Icon::Link, Pick::Copy));
     items
 }

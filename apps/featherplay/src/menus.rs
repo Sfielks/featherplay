@@ -699,15 +699,26 @@ fn copy_link(s: &mut State, tx: &mut Tx, link: &Link) {
     }
 }
 
-pub(crate) fn copy_name(track: &Track, tx: &mut Tx) {
+fn song_name(track: &Track) -> Option<String> {
     let line = |text: &str| crate::search::query::single_line(&featherplay_core::text::plain(text));
-    let artist = line(&crate::controls::artists(track));
+    let artist = track
+        .artists
+        .iter()
+        .map(|a| line(&a.name))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
     let title = line(&track.display_title());
-    let name = if artist.is_empty() {
-        title
-    } else {
-        format!("{artist} - {title}")
-    };
+    match (artist.is_empty(), title.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(title),
+        (false, true) => Some(artist),
+        (false, false) => Some(format!("{artist} - {title}")),
+    }
+}
+
+pub(crate) fn copy_name(track: &Track, tx: &mut Tx) {
+    let Some(name) = song_name(track) else { return };
     tx.copy_then(name, |s: &mut State, result, _| {
         s.copied(
             result.is_ok(),

@@ -82,6 +82,7 @@ Notable changes to featherplay, newest first. The format follows
   Click the arrow there to close the page.
 - Click the title on **Now playing** or choose **Copy name and artist** in the
   song menu to copy `Artist - Title` ([#54](https://github.com/candygoogy/featherplay/issues/54)).
+  If either is missing, featherplay copies the other on its own.
 - In **Word by word**, the words already sung stand out more clearly from the
   rest of the line on both light and dark covers.
 - **Pause** and **Play** on the page you started from now control the current song.

@@ -43,6 +43,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   [#41](https://github.com/candygoogy/featherplay/pull/41)).
   Choose **Copy name and artist** beside **Copy link** to copy `Artist - Title`
   with all the artists on one line. Clicking the title on **Now playing** does the same.
+  If only the artist or title is known, you get that alone. If both are missing,
+  the menu leaves out **Copy name and artist**.
 - Open **Album menu** (⋯) on an album and choose **Like all songs** or **Mark all as
   “Not for me”**. To clear a rating across the album, choose **Remove likes** or
   **Remove all “Not for me”**. These change the ratings of the songs in your account.

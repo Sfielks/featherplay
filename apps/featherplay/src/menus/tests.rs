@@ -28,6 +28,29 @@ fn the_title_and_song_menu_copy_the_same_name_and_artists() {
 }
 
 #[test]
+fn copying_a_song_with_missing_names_uses_only_what_is_there() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = crate::probe::start("still-now-playing", true).unwrap();
+    let track = state.player.as_mut().unwrap().current.as_mut().unwrap();
+    track.title.clear();
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
+    assert!(rt.presented("now-title").is_none());
+    crate::lyrics::open_song_menu(&mut rt);
+    rt.click("menu-copy-name");
+    assert_eq!(&*rt.take_copy_request().unwrap(), "Josh Woodward");
+    rt.update(|s, _| {
+        let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+        track.artists.clear();
+    });
+    rt.frame(0.);
+    crate::lyrics::open_song_menu(&mut rt);
+    assert!(rt.find("menu-copy-name").is_none());
+    let mut track = rt.state.current().unwrap().clone();
+    track.title = "Quiet night".into();
+    assert_eq!(song_name(&track).as_deref(), Some("Quiet night"));
+}
+
+#[test]
 fn a_sparse_song_keeps_only_its_own_accounts_latest_pair_of_library_actions() {
     use featherplay_core::model::LibraryToggle;
     let mut s = crate::probe::start("still-home", true).unwrap();

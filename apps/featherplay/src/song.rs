@@ -658,38 +658,41 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
     };
     let name = track.display_title();
     let label = plain(&name);
-    let copy = s.tr("Copy name and artist");
-    let mut block = col().w(wide).items_start().child(
-        parts::target(&s.look, Say::new("now-title", &label), false)
-            .radius(4.)
-            .hover_group_pointer()
-            .help(s.theme.tooltip(&copy))
-            .description(&copy)
-            .child(
-                text(label.as_ref())
-                    .font(heading(big.0, big.1))
-                    .color(inks.name)
-                    .max_w(wide)
-                    .max_lines(rows)
-                    .help_when_truncated(label.as_ref()),
-            )
-            .child(
-                col()
-                    .absolute(0., 0.)
-                    .h_full()
-                    .w_full()
-                    .justify_end()
-                    .child(el().h(1.).w_full().group_fill(inks.name)),
-            )
-            .on_aimed_press(
-                |s| s.current().map(|t| t.id.clone()),
-                |s, tx| {
-                    if let Some(track) = s.current() {
-                        menus::copy_name(track, tx);
-                    }
-                },
-            ),
-    );
+    let mut block = col().w(wide).items_start();
+    if !label.trim().is_empty() {
+        let copy = s.tr("Copy name and artist");
+        block = block.child(
+            parts::target(&s.look, Say::new("now-title", &label), false)
+                .radius(4.)
+                .hover_group_pointer()
+                .help(s.theme.tooltip(&copy))
+                .description(&copy)
+                .child(
+                    text(label.as_ref())
+                        .font(heading(big.0, big.1))
+                        .color(inks.name)
+                        .max_w(wide)
+                        .max_lines(rows)
+                        .help_when_truncated(label.as_ref()),
+                )
+                .child(
+                    col()
+                        .absolute(0., 0.)
+                        .h_full()
+                        .w_full()
+                        .justify_end()
+                        .child(el().h(1.).w_full().group_fill(inks.name)),
+                )
+                .on_aimed_press(
+                    |s| s.current().map(|t| t.id.clone()),
+                    |s, tx| {
+                        if let Some(track) = s.current() {
+                            menus::copy_name(track, tx);
+                        }
+                    },
+                ),
+        );
+    }
     let artist = artists(track);
     if !artist.is_empty() {
         let to = controls::first_artist_page(&track.artists)
