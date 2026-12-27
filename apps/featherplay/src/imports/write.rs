@@ -725,12 +725,10 @@ fn ended(
     let unseen = wish.unseen();
     let target = wish.playlist().cloned();
     let whole = wish.lacks() == Some(0);
-    let gone = matches!(&end, Err(Stop::Write(halt))
-        if crate::playlists::copy::missing(halt, makes && unseen));
+    // A background check or a count after writing cannot unlink an import.
+    let gone = !quiet && !known && matches!(end, Err(Stop::Write(Halt::Read(ApiError::NotFound))));
     if gone && let Some(target) = &target {
-        if !quiet {
-            unlink(wish);
-        }
+        unlink(wish);
         crate::playlists::forget_creation(s, target);
     }
     // A create can succeed even when a later append or the count fails.
@@ -768,6 +766,7 @@ fn ended(
                 Halt::Unanswered => crate::playlists::copy::unanswered(s),
                 Halt::Visibility(p) => crate::playlists::copy::visibility(s, *p),
                 Halt::Unkept => s.tr("Couldn't save the import. Writing stopped."),
+                Halt::Read(_) if known => s.tr("The song count isn't available yet."),
                 Halt::Read(_) => s.tr("Couldn't check the playlist."),
                 Halt::Failed(_) => s.tr("Couldn't add the songs."),
             };

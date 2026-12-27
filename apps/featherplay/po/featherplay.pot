@@ -4259,6 +4259,10 @@ msgid_plural "In your library, {} songs"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/imports/write.rs:769 src/playlists/copy.rs:566
+msgid "The song count isn't available yet."
+msgstr ""
+
 #: src/imports/write.rs:661 src/playlists/copy.rs:526
 msgid "Couldn't check the playlist."
 msgstr ""

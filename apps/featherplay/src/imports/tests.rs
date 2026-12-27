@@ -55,12 +55,8 @@ fn a_resumed_import_appears_in_both_playlist_lists() {
     assert!(rt.find_by_role("button", "Delete…").is_err());
 }
 
-#[test]
-fn adding_to_an_import_does_not_reconfirm_removed_songs() {
-    use crate::playlists::marks;
-    let _scope = HeadlessScopeGuard::enter();
-    let folder = tempfile::tempdir().unwrap();
-    let (mut rt, book) = library(mine(Book::default()), folder.path());
+fn two_of_three(folder: &Path) -> (Runtime<State>, Shared) {
+    let (mut rt, book) = library(mine(Book::default()), folder);
     rt.update(|s, tx| {
         preview(s, "done", tx).unwrap();
         let tracks = songs(s);
@@ -75,6 +71,50 @@ fn adding_to_an_import_does_not_reconfirm_removed_songs() {
     rt.frame(0.1);
     makes(&mut rt);
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    (rt, book)
+}
+
+#[test]
+fn a_late_count_preserves_the_resumed_import() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = two_of_three(folder.path());
+    rt.update(|s, _| {
+        s.dismiss_notice();
+        page::put_back(s, 2);
+    });
+    rt.frame(0.1);
+    book.lock().unwrap().takes = Duration::from_millis(80);
+    press(&mut rt, "import-add");
+    until(&mut rt, |_| book.lock().unwrap().made[0].2.len() == 3);
+    book.lock().unwrap().check_failure = Some(ApiError::NotFound);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(
+        rt.state
+            .transport
+            .runtime
+            .block_on(task::writes_done(Duration::from_secs(10)))
+    );
+    assert!(
+        rt.state
+            .said()
+            .unwrap()
+            .contains("The song count isn't available yet.")
+    );
+    let saved = Job::load_all(folder.path()).0;
+    for wish in [rt.state.imports.wish().unwrap(), &saved[0].lists[0]] {
+        assert_eq!(wish.playlist().map(|p| p.0.as_str()), Some("PLcopy1"));
+        assert_eq!(wish.sent(), 3);
+        assert!(!wish.deleted);
+    }
+}
+
+#[test]
+fn adding_to_an_import_does_not_reconfirm_removed_songs() {
+    use crate::playlists::marks;
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = two_of_three(folder.path());
     let wish = rt.state.imports.wish().unwrap();
     let list = wish.playlist().unwrap().clone();
     let old = wish.songs[0].track().unwrap().clone();

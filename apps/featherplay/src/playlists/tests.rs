@@ -2006,7 +2006,7 @@ fn a_new_playlist_with_picks_keeps_doubles_and_reports_only_checked_counts() {
         assert_eq!(book.made[0].2, [a.id.clone(), b.id, a.id]);
         let line = rt.state.said().unwrap();
         if mute {
-            assert!(!line.contains("song"), "{line}");
+            assert_eq!(line, "Picks: The song count isn't available yet.");
         } else {
             assert!(line.contains("2 of 3 songs"), "{line}");
         }

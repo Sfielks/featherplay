@@ -106,7 +106,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   Check the playlist name and choose **Keep it** or **Delete**.
   Deletion is permanent on every device.
   Once the service creates the playlist, it appears in the sidebar and **Add to playlist**
-  even if adding songs stops or the first count fails.
+  even if adding songs stops or the count fails after a write.
   **Add the rest** continues on that playlist. On success, the message offers only **Open**.
   For a copy or a new playlist made from selected songs, the count includes every
   row featherplay read back, even songs it couldn't identify. If checking the count
@@ -167,7 +167,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the service confirms creation, the
    playlist appears in the sidebar and **Add to playlist**, even if adding songs
-   stops or the first count fails. Only the initial creation offers both **Open** and
+   stops. If the count fails after a write, your import still lists the songs sent.
+   Only the initial creation offers both **Open** and
    **Delete…**. You can check the name before confirming deletion of the whole
    playlist. Adding more songs later offers **Open**.
 

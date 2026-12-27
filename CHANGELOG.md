@@ -38,7 +38,8 @@ Notable changes to featherplay, newest first. The format follows
   song on **Liked songs** to like it. You can undo additions and renames.
 - When a copy or import creates a playlist, the success message offers **Open**
   and **Delete…**. After **Add the rest**, it offers **Open** only.
-  featherplay asks for confirmation before deleting the playlist.
+  featherplay asks for confirmation before deleting the playlist. If the count
+  is late, the import keeps its playlist and the record of songs sent.
 - Playlists include the audio of videos that aren't music. The last line tells you
   how many items were unavailable.
 - Mixes, Recaps and personalised playlists show their covers. If a cover fails to

@@ -398,16 +398,6 @@ pub(crate) fn success(s: &State, id: &PlaylistId, message: Message, created: boo
     message.act(s.tr("Delete…"), delete).plain()
 }
 
-/// A first count can lag behind a successful write. Only a later check
-/// or a refused append can report a missing destination.
-pub(crate) fn missing(halt: &Halt, first_count: bool) -> bool {
-    match halt {
-        Halt::Read(ApiError::NotFound) => !first_count,
-        Halt::Failed(ApiError::NotFound) => true,
-        _ => false,
-    }
-}
-
 /// Count playlist rows even when the service couldn't name some of them.
 pub(crate) fn counted(has: usize, wanted: usize) -> String {
     let n = count(has as u64);
@@ -529,9 +519,7 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
     if s.browse.saves.gone(&id.0) {
         return;
     }
-    if let Err(halt) = &end
-        && missing(halt, makes && wish.unseen())
-    {
+    if !wish.unseen() && matches!(end, Err(Halt::Read(ApiError::NotFound))) {
         forget_creation(s, &id);
         let line = s.tr("This playlist isn't in your library any more");
         let message = message(s, &job, line).failed();
@@ -575,7 +563,7 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
                 menus::failed(s, &job.new.name, tr!("Couldn't check the playlist."), &e)
                     .covers(s, [job.art.as_deref()])
             } else {
-                done(tr!("In your library").to_owned())
+                done(s.tr("The song count isn't available yet."))
             }
         }
         Err(halt) => {

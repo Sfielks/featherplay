@@ -349,6 +349,27 @@ fn a_copy_keeps_its_id_when_the_first_count_cannot_find_it() {
 }
 
 #[test]
+fn a_late_count_on_resume_does_not_offer_another_copy() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, _) = interrupted_copy();
+    book.lock().unwrap().takes = Duration::from_millis(70);
+    rt.click("notice-act");
+    until(&mut rt, |s| {
+        s.said()
+            .is_some_and(|line| line.contains("Checking the playlist"))
+    });
+    book.lock().unwrap().check_failure = Some(ApiError::NotFound);
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    assert!(rt.find_by_role("button", "Make a new one").is_err());
+    assert!(
+        rt.state
+            .said()
+            .unwrap()
+            .contains("The song count isn't available yet.")
+    );
+}
+
+#[test]
 fn a_missing_copy_on_resume_offers_to_make_another() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, _) = interrupted_copy();

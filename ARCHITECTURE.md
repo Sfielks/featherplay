@@ -461,11 +461,11 @@ Under `apps/featherplay/src/`, start with these modules.
   eligible for **Add the rest**. If the read fails, `write::look` can repeat it
   without writing to the account.
   `playlists::confirmed` puts acknowledged playlists into the sidebar and picker,
-  even if the first count cannot find them. A local deletion takes precedence
+  even if the count cannot find them. A local deletion takes precedence
   over a late count. Later checks and additions can restore a missing row without
-  registering a new creation. If a later check or a refused append reports
-  the playlist missing, the next complete library can remove it. An explicit check
-  also ends the import's link and excludes it from **Do the same**.
+  registering a new creation. Only a read before resuming or a check the person
+  requested can report the playlist missing and end the import's link. A count
+  after writing and a background check both preserve the link and delivery record.
   **Delete…** on the initial copy or import success message
   opens the sidebar's confirmation for the current name and ID. Only confirmation
   sends the delete request. A confirmed rename or its undo saves the new
