@@ -4,8 +4,14 @@ use rune::{Anim, Color, El, Live, Spring, el};
 
 use super::{Look, Say, Type, motion, say, target};
 
-/// From the left of the row to its words. The picture is centred in this space.
+/// From the left of the row to the name beside a cover. As wide is a rail.
 pub(crate) const NAME: f32 = 48.;
+/// To the name beside an icon. An icon is smaller than a cover: it starts under
+/// the covers' left edge and has the same space after it.
+pub(crate) const WORD: f32 = 35.;
+/// The left of an icon, and of its middle in a rail.
+pub(crate) const ICON: f32 = 8.;
+pub(crate) const RAIL_ICON: f32 = (NAME - 20.) / 2.;
 pub(crate) const HIGH: f32 = 40.;
 
 pub(crate) fn ink(look: &Look, selected: bool) -> Color {

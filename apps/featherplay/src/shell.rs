@@ -402,7 +402,7 @@ struct Header {
 }
 
 /// What stands beside the logo.
-const WORDMARK: f32 = parts::navigation::NAME - 14.;
+const WORDMARK: f32 = parts::navigation::WORD - parts::navigation::ICON;
 
 /// From a labelled sidebar to the field, including the buttons before it.
 const SEARCH_INSET: f32 = 176.;
@@ -452,8 +452,8 @@ impl Header {
             } else {
                 end
             },
-            // Over the middle of the sidebar's icons.
-            logo: logo.then_some(left + 26.),
+            // Over the sidebar's icons.
+            logo: logo.then_some(left + 12. + parts::navigation::ICON),
             named,
         }
     }
@@ -486,11 +486,8 @@ impl Header {
             .h(chrome::HEIGHT)
             .window_drag();
         if let Some(x) = self.logo {
-            let brand = ui::brand(20.)
-                .key("header-brand")
-                .absolute(x, 14.)
-                .a11y_hidden();
-            bar = bar.child(brand);
+            let brand = ui::brand(20.).key("header-brand").a11y_hidden();
+            bar = bar.child(fold.icon(brand, x, 14.));
             // It is still there as the sidebar folds, and there already as that opens.
             if fold.labelled() && (self.named || self.rides) {
                 let name = title(t, "featherplay", 14.)

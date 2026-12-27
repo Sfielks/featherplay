@@ -537,7 +537,10 @@ pub(crate) fn sidebar(s: &State, drawn: SidebarRows, room: Option<f32>) -> El {
     if slot != SHORT || pins > MANY {
         if above(slot) > 0. {
             let name = s.tr("New playlist");
+            // As large as the covers under it.
             let plus = Glyph::Plus.el(18., look.ink2).group_color(look.ink);
+            let plus = row().size(28., 28.).radius(3.).center().child(plus);
+            let plus = plus.fill(look.tone);
             let new = drawn.line(s, Say::new(NEW, &name), plus, false);
             let new = drops::on_new(s, new).on_press(create(&source));
             list = list.child(sc.glide.on(NEW, new));

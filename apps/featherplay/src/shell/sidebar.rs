@@ -10,7 +10,7 @@ use rune::live::LiveValue;
 use rune::{Color, El, Live, Tx, WakeKey, col, el, row};
 
 use crate::ui::motion::{self, Followers, Swell, Tick, speed};
-use crate::ui::parts::navigation::{self as nav, HIGH, NAME};
+use crate::ui::parts::navigation::{self as nav, HIGH, NAME, WORD};
 use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -531,6 +531,17 @@ impl<'a> Fold<'a> {
         el.live_offset(&self.follow(move |at| [edge(at.fold) - rest, 0.]))
     }
 
+    /// An icon beside its name goes to the middle of the rail.
+    pub fn icon(&self, el: El, x: f32, y: f32) -> El {
+        const WAY: f32 = nav::RAIL_ICON - nav::ICON;
+        if self.moves {
+            el.absolute(x, y)
+                .live_offset(&self.follow(|at| [WAY * at.fold, 0.]))
+        } else {
+            el.absolute(x + WAY * self.fold, y)
+        }
+    }
+
     /// Whether any text can be seen. If not it is not there, and tips name
     /// what is left.
     pub fn labelled(&self) -> bool {
@@ -634,7 +645,12 @@ impl SidebarRows {
         .w(self.wide)
     }
 
+    /// With a cover, or what is as large.
     pub fn line(&self, s: &State, of: Say<'_>, picture: El, selected: bool) -> El {
+        self.named(s, of, cover(picture), selected)
+    }
+
+    fn named(&self, s: &State, of: Say<'_>, picture: El, selected: bool) -> El {
         self.with_name(s, of, picture, selected, || {
             nav::title(&s.look, of.name, selected).grow(1.).min_w(0.)
         })
@@ -648,14 +664,23 @@ impl SidebarRows {
         selected: bool,
         name: impl FnOnce() -> El,
     ) -> El {
-        let base = self
-            .row(s, of, selected, false)
-            .child(row().size(NAME, HIGH).shrink_by(0.).center().child(picture));
+        let base = self.row(s, of, selected, false).child(picture);
         match &self.fade {
             Some(fade) => base.child(fade.on(name())),
             None => base.help(of.name),
         }
     }
+}
+
+fn cover(picture: El) -> El {
+    row().size(NAME, HIGH).shrink_by(0.).center().child(picture)
+}
+
+fn icon_of(fold: &Fold, icon: El) -> El {
+    let icon = row().size(20., HIGH).center().child(icon);
+    el().size(WORD, HIGH)
+        .shrink_by(0.)
+        .child(fold.icon(icon, nav::ICON, 0.))
 }
 
 /// The frame: what the sidebar and the top row stand on, round the page. The
@@ -669,7 +694,7 @@ pub(crate) fn under(s: &State) -> Color {
     }
 }
 
-fn account(s: &State, rows: &SidebarRows, selected: bool) -> El {
+fn account(s: &State, fold: &Fold, rows: &SidebarRows, selected: bool) -> El {
     let look = &s.look;
     let identity = crate::account::named(s);
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
@@ -692,6 +717,11 @@ fn account(s: &State, rows: &SidebarRows, selected: bool) -> El {
     };
     let menu = crate::account::popover(s);
     let face = comes("account-face", face);
+    let face = if identity.is_none() {
+        icon_of(fold, face)
+    } else {
+        cover(face)
+    };
     let mut base = rows
         .with_name(s, Say::new("account", name), face, selected, || {
             let title = say(name, Type::RowTitle, if selected { ink } else { look.ink })
@@ -742,8 +772,8 @@ fn heading(s: &State, end: f32) -> El {
     let close_name = s.tr("Close");
     el().absolute(0., 0.)
         .size(FULL, chrome::HEIGHT)
-        .child(ui::brand(20.).absolute(26., 14.))
-        .child(ui::title(&s.theme, "featherplay", 14.).absolute(12. + NAME, 13.))
+        .child(ui::brand(20.).absolute(12. + nav::ICON, 14.))
+        .child(ui::title(&s.theme, "featherplay", 14.).absolute(12. + WORD, 13.))
         .child(
             button::round(
                 &s.look,
@@ -817,7 +847,7 @@ fn navigation(
         let picture = icon
             .element(20., ink)
             .group_color(if selected { ink } else { look.ink });
-        rows.line(s, Say::new(key, &name), picture, selected)
+        rows.named(s, Say::new(key, &name), icon_of(fold, picture), selected)
             .a11y_selected(selected)
             .on_press(move |s: &mut State| {
                 if page == Page::Library {
@@ -874,7 +904,7 @@ fn navigation(
     };
     let settings = ("settings", "Settings", Icon::Settings, Page::Settings);
     let mut settings = link(&settings);
-    let account = account(s, &rows, library == Page::Account);
+    let account = account(s, fold, &rows, library == Page::Account);
     let space = if head.is_some() { HEAD } else { 0. };
     top = top
         .children(pages.iter().map(link))
@@ -954,10 +984,11 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
         assert_eq!(node.is_selected(), selected, "{key}");
     }
     let all = rt.elements();
-    for (key, name) in [
-        ("home", "Home"),
-        ("liked-songs", "Liked songs"),
-        ("sidebar-create", "New playlist"),
+    for (key, name, left) in [
+        ("home", "Home", 12. + WORD),
+        ("settings", "Settings", 12. + WORD),
+        ("liked-songs", "Liked songs", 12. + NAME),
+        ("sidebar-create", "New playlist", 12. + NAME),
     ] {
         let [x, y, w, h] = rt.presented(key).unwrap().0;
         assert_eq!([x, w, h], [12., 208., 40.], "{key}");
@@ -969,7 +1000,7 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
                     && (y..y + h).contains(&e.rect[1])
             })
             .unwrap();
-        assert_eq!(label.rect[0], 60., "{key}");
+        assert_eq!(label.rect[0], left, "{key}");
     }
     let [_, y, ..] = rt.presented("liked-songs").unwrap().0;
     assert_eq!(
@@ -982,6 +1013,8 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.presented("sidebar-top").unwrap().0[2], RAIL);
+    let [x, ..] = rt.presented("header-brand").unwrap().0;
+    assert_eq!(x + 10., 36.);
     let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
     assert_eq!(x + w * 0.5, 36.);
     assert_eq!(w, 48.);

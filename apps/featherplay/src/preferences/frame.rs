@@ -477,8 +477,8 @@ pub(crate) fn sections(s: &State, height: f32, above: f32, foot: f32) -> El {
     .size(room.list - 24., 44.)
     .justify_start()
     .radius(11.)
-    .pl(14.)
-    .gap(14.)
+    .pl(nav::ICON)
+    .gap(nav::WORD - nav::ICON - 20.)
     .hover_fill(look.hover)
     .help(&label)
     .child(Glyph::Back.el(20., tint.name))
@@ -590,7 +590,7 @@ impl Ways {
         let wide = room.list - 24.;
         let fits = |section: &Section| {
             let hint = s.tr(section.hint);
-            crate::controls::measured(&hint, 13., 400.) <= wide - nav::NAME - 12.
+            crate::controls::measured(&hint, 13., 400.) <= wide - nav::WORD - 12.
         };
         // All or none of them: a list with gaps would look broken.
         let hints = room.list >= 292. && room.height >= 957. && SECTIONS.iter().all(fits);
@@ -640,7 +640,7 @@ impl Ways {
             _ => 12.,
         };
         let mut words = col()
-            .w(self.wide - nav::NAME - end)
+            .w(self.wide - nav::WORD - end)
             .justify_center()
             .gap(2.)
             .child(nav::title(look, label, chosen));
@@ -651,7 +651,7 @@ impl Ways {
             .size(self.wide, self.at[i][1])
             .center_y()
             .a11y_hidden()
-            .child(row().w(nav::NAME).center().child(glyph))
+            .child(row().w(nav::WORD).pl(nav::ICON).child(glyph))
             .child(words)
     }
 }
