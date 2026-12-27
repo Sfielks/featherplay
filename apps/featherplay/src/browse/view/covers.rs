@@ -79,6 +79,15 @@ pub(crate) fn of_songs(s: &State, id: &PlaylistId, side: f32, gap: f32) -> Optio
     Some(el().size(side, side).children(four))
 }
 
+/// Its picture in a row or a dialog: its own, the covers of its songs, or a note.
+pub(crate) fn sleeve(s: &State, id: &PlaylistId, art: Option<&str>, side: f32) -> El {
+    match art {
+        None => of_songs(s, id, side, 1.).map(|four| four.clip_rounded(5.).a11y_hidden()),
+        Some(_) => None,
+    }
+    .unwrap_or_else(|| crate::ui::parts::dialog::sleeve(s, art, side))
+}
+
 async fn pictures<F: Future<Output = Result<Vec<Track>, ApiError>>>(
     recent: bool,
     mut read: impl FnMut() -> F,

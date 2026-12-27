@@ -12,9 +12,9 @@ use featherplay_ytm::convert::bare_playlist_id;
 use rune::{El, HasPopup, Key, KeyEvent, Live, Mods, PointerEvent, Tx, col, el};
 
 use super::Pick;
+use crate::browse::sleeve;
 use crate::playlists::marks::{self, Holds};
 use crate::ui::parts::Glyph;
-use crate::ui::parts::dialog::sleeve;
 use crate::ui::parts::pop::{Aimed as _, Entry as _, Pop, meant};
 use crate::ui::{body, hit, meta};
 use crate::{State, chrome, playlists};
@@ -478,19 +478,25 @@ fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
     let key = format!("{LIST}{i}");
     // Both the tick and the end of a row are lit by their own.
     let tick = playlists::tick(s, has).key(format!("{key}-tick"));
-    line(s, &key, &list.title, &spoken, sleeve(s, art, COVER))
-        .h(HIGH)
-        .children(told.then(|| meta(&s.theme, &s.tr("Already in it")).shrink_by(0.)))
-        .child(el().child(tick))
-        // The mark can come while the pointer is down.
-        .on_aimed_press(
-            move |s| (id.clone(), marks::of(s, &id)),
-            move |s, tx| {
-                if meant(s, tx) {
-                    choose(s, tx, to.clone());
-                }
-            },
-        )
+    line(
+        s,
+        &key,
+        &list.title,
+        &spoken,
+        sleeve(s, &list.id, art, COVER),
+    )
+    .h(HIGH)
+    .children(told.then(|| meta(&s.theme, &s.tr("Already in it")).shrink_by(0.)))
+    .child(el().child(tick))
+    // The mark can come while the pointer is down.
+    .on_aimed_press(
+        move |s| (id.clone(), marks::of(s, &id)),
+        move |s, tx| {
+            if meant(s, tx) {
+                choose(s, tx, to.clone());
+            }
+        },
+    )
 }
 
 /// Beside the song's menu, which lies at `menu`, and `low` is as far down as a menu goes.

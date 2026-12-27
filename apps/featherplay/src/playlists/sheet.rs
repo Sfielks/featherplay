@@ -9,9 +9,9 @@ use featherplay_ytm::PlaylistPrivacy;
 use rune::{El, Tx, col, el, row};
 
 use super::copy::{self, ORDERS, Order, Ready};
-use super::{Mode, State};
+use super::{Mode, PlaylistId, State, browse};
 use crate::chrome;
-use crate::ui::motion::Followers;
+use crate::ui::motion::{self, Followers};
 use crate::ui::parts::opening::Opening;
 use crate::ui::parts::{self, choice, dialog, pop, pop::Entry};
 use crate::ui::parts::{Glyph, Say, say};
@@ -41,6 +41,8 @@ const WHO: [(PlaylistPrivacy, &str); 3] = [
 #[derive(Clone, Default)]
 struct Said {
     art: Option<String>,
+    /// The playlist it is about, which can show its songs' covers.
+    list: Option<PlaylistId>,
     detail: Option<String>,
     action: String,
     /// Of a copy.
@@ -385,6 +387,10 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     if mode.is_some() {
         let said = Said {
             art,
+            list: match mode {
+                Some(Mode::Rename(target)) => Some(target.id.clone()),
+                _ => None,
+            },
             detail,
             action,
             order: copy::asked(s).map(|copy| copy.order).unwrap_or_default(),
@@ -399,6 +405,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     }
     let Said {
         art,
+        list,
         detail,
         action,
         order,
@@ -409,7 +416,10 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     let said_note = note.as_ref().map(|(_, line)| line.clone());
     let picture = match &making {
         Some((_, covers)) => crate::imports::mosaic(s, covers, 56., 5.),
-        None => dialog::sleeve(s, art.as_deref(), 56.),
+        None => match &list {
+            Some(list) => browse::sleeve(s, list, art.as_deref(), 56.),
+            None => dialog::sleeve(s, art.as_deref(), 56.),
+        },
     };
     let title = dialog::head(s, picture, &name, detail.as_deref())
         .absolute(PAD, PAD)
@@ -686,7 +696,7 @@ pub(crate) fn view(s: &State, window: (f32, f32), bar_top: f32) -> Option<El> {
     });
     // Another one once it leaves, so that the focus goes back at once.
     let over = |el: El| el.absolute(0., 0.).size(window.0, window.1);
-    let shade = over(el()).live_fill(&dim);
+    let shade = motion::filled(over(el()), &dim);
     if !open {
         // The page has the presses again, but for a second one in the same place.
         let again = sheet.closed.map(|[x, y]| {

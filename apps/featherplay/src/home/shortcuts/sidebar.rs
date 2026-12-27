@@ -721,14 +721,7 @@ fn sidebar_item(
         name.to_string()
     };
     let round = if entry.kind == Kind::Artist { 14. } else { 3. };
-    let four = match &place {
-        Place::Playlist(id) if entry.thumbnail.is_none() => browse::of_songs(s, id, 28., 1.),
-        _ => None,
-    };
-    let art = match four {
-        Some(four) => four.clip_rounded(round),
-        None => s.image_in(entry.thumbnail.as_deref(), 28., round),
-    };
+    let art = picture(s, &entry, 28., round);
     let mut item = drawn
         .row(s, Say::new(key, &label), active, marked)
         .a11y_selected(active);
@@ -897,7 +890,7 @@ fn context_menu(s: &State) -> Option<El> {
                         .child(Icon::Like.element(20., t.dim))
                 } else {
                     let corner = if entry.kind == Kind::Artist { 20. } else { 4. };
-                    s.image_in(entry.thumbnail.as_deref(), 40., corner)
+                    picture(s, &entry, 40., corner)
                 })
                 .child(caption),
         )

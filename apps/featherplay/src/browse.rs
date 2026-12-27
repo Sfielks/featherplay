@@ -50,7 +50,7 @@ pub(crate) use saves::{Saves, changed};
 #[cfg(feature = "probe")]
 pub(crate) use view::Book;
 pub(crate) use view::{
-    Layout, Room, can_find, carried, close_sort, loading_rows, of_songs, pick_key, view,
+    Layout, Room, can_find, carried, close_sort, loading_rows, of_songs, pick_key, sleeve, view,
 };
 pub(crate) use view::{offers_removal, remove, removes, wait, waits};
 

@@ -1260,6 +1260,18 @@ fn details(s: &State, i: usize) -> (String, String, bool) {
     (plain(&entry.title).into_owned(), subtitle, *pin)
 }
 
+/// A playlist without a picture of its own shows the covers of its songs.
+fn picture(s: &State, entry: &Entry, side: f32, corner: f32) -> El {
+    let four = match entry.place() {
+        Place::Playlist(id) if entry.thumbnail.is_none() => browse::of_songs(s, &id, side, 1.),
+        _ => None,
+    };
+    match four {
+        Some(four) => four.clip_rounded(corner),
+        None => s.image_in(entry.thumbnail.as_deref(), side, corner),
+    }
+}
+
 fn caption(s: &State, name: &str, subtitle: &str, pin: bool, size: f32) -> El {
     let t = &s.theme;
     let mut detail = row().h(17.).gap(4.).center_y();
@@ -1340,8 +1352,7 @@ fn artwork(s: &State, i: usize, size: f32, radius: f32) -> El {
     } else {
         radius
     };
-    s.image_in(entry.thumbnail.as_deref(), size, radius)
-        .border(1., t.overlay(0.078, 0.102))
+    picture(s, entry, size, radius).border(1., t.overlay(0.078, 0.102))
 }
 
 fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) -> El {

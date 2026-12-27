@@ -42,7 +42,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
                 s.tr("It's removed from your library on every device. This can't be undone.");
             let (keep, remove) = (s.tr("Keep it"), s.tr("Delete"));
             let (art, count) = edit_head(s, target);
-            let picture = frame_parts::sleeve(s, art.as_deref(), 56.);
+            let picture = browse::sleeve(s, &target.id, art.as_deref(), 56.);
             let says = [
                 frame_parts::head(s, picture, &heading, count.as_deref()),
                 parts::words(&detail, Type::Text, s.look.ink2),
@@ -555,7 +555,7 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
         .thumbnail
         .as_deref()
         .or_else(|| s.home.playlist_detail(bare_playlist_id(&p.id.0)).0);
-    let picture = frame_parts::sleeve(s, art, 36.);
+    let picture = browse::sleeve(s, &p.id, art, 36.);
     let holds = s.playlists.marks.of(&p.id);
     let id = p.id.clone();
     let on = holds == Some(Holds::All);
