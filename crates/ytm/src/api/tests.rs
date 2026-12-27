@@ -662,9 +662,15 @@ async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
     let (url, reads) = read_twice(REFUSED, "{}");
     let query = AccountSwitcherQuery(&url);
     assert_eq!(
-        api.read_account(&query, Need::Catalogue, &page, &query, http::denied)
-            .await
-            .as_deref(),
+        api.read_account(
+            &query,
+            Need::Catalogue,
+            &page,
+            Check::Switcher(&url),
+            http::denied
+        )
+        .await
+        .as_deref(),
         Ok("{}")
     );
     let requests = reads.join().unwrap();
@@ -686,6 +692,166 @@ const SIGNED_OUT: &str = include_str!("../../tests/fixtures/account_switcher_sig
 
 fn reply(body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}")
+}
+
+const LOGIN: &str = "https://accounts.google.com/v3/signin/identifier?continue=music";
+const CONSENT: &str = "https://consent.youtube.com/m?continue=music";
+const CONSENT_PAGE: &str = r#"<html><form action="https://consent.youtube.com/save"><input name="continue"></form></html>"#;
+
+#[tokio::test]
+async fn session_check_requires_a_complete_successful_page_at_the_right_address() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let cases = [
+        (LOGIN, reply(LOGIN_PAGE), Some(Evidence::SignedOut)),
+        (CONSENT, reply(CONSENT_PAGE), Some(Evidence::Consent)),
+        (LOGIN, reply(CONSENT_PAGE), None),
+        (CONSENT, reply(LOGIN_PAGE), None),
+        (LOGIN, reply("<html>Proxy sign in</html>"), None),
+        (LOGIN, reply(&LOGIN_PAGE.replace("id=", "data-id=")), None),
+        (
+            "https://accounts.google.com.example.org/v3/signin/identifier",
+            reply(LOGIN_PAGE),
+            None,
+        ),
+        (
+            "https://accounts.google.com/preferences",
+            reply(LOGIN_PAGE),
+            None,
+        ),
+        (
+            "http://accounts.google.com/v3/signin/identifier",
+            reply(LOGIN_PAGE),
+            None,
+        ),
+        (
+            "https://accounts.google.com:444/v3/signin/identifier",
+            reply(LOGIN_PAGE),
+            None,
+        ),
+        (LOGIN, reply(LOGIN_PAGE.trim_end_matches("</html>")), None),
+        (
+            LOGIN,
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n{LOGIN_PAGE}"
+            ),
+            None,
+        ),
+        (
+            LOGIN,
+            reply(LOGIN_PAGE).replacen("200 OK", "429 Too Many Requests", 1),
+            None,
+        ),
+        (
+            LOGIN,
+            reply(LOGIN_PAGE).replacen("200 OK", "500 Server Error", 1),
+            None,
+        ),
+        (
+            query::SWITCHER.0,
+            reply(SIGNED_OUT).replacen("200 OK", "500 Server Error", 1),
+            None,
+        ),
+        (
+            query::SWITCHER.0,
+            reply(&format!(")]}}'\n{SIGNED_IN}")),
+            Some(Evidence::SignedIn),
+        ),
+    ];
+    for (to, response, expected) in cases {
+        let (url, _) = serve_once(response.clone());
+        assert_eq!(
+            api.check_account(Check::Recorded(&url, to)).await,
+            expected,
+            "{to}"
+        );
+        if expected.is_none() {
+            let (page, _) = serve_once(reply("no version"));
+            let (url, _) = serve_once(response);
+            assert_eq!(
+                write_once(&api, &page, Check::Recorded(&url, to)).await,
+                refusal()
+            );
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/closed", listener.local_addr().unwrap());
+    drop(listener);
+    assert_eq!(api.check_account(Check::Switcher(&url)).await, None);
+    let menu = include_str!("../../tests/fixtures/account_menu.json");
+    let (url, served) = serve_once(reply(menu));
+    assert_eq!(
+        api.check_account(Check::Menu(&url)).await,
+        Some(Evidence::SignedIn)
+    );
+    let head = served.join().unwrap();
+    assert!(head.starts_with("post ") && head.contains("cookie: sapisid=a"));
+}
+
+#[tokio::test]
+async fn session_check_after_a_failed_renewal_and_a_write_agrees_with_a_read() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    for (to, body, expected) in [
+        (LOGIN, LOGIN_PAGE, ApiError::AuthExpired),
+        (CONSENT, CONSENT_PAGE, ApiError::ConsentRequired),
+        (query::SWITCHER.0, LOGIN_PAGE, refusal()),
+    ] {
+        for renews in [false, true] {
+            let (page, _) = serve_once(reply(if renews {
+                r#"{"INNERTUBE_CLIENT_VERSION":"1.2"}"#
+            } else {
+                "no version"
+            }));
+            let read = if renews {
+                read_twice(LOGGED_OUT, LOGGED_OUT).0
+            } else {
+                serve_once(reply(LOGGED_OUT)).0
+            };
+            let (url, _) = serve_once(reply(body));
+            let got = api
+                .read_account(
+                    &AccountSwitcherQuery(&read),
+                    Need::Account,
+                    &page,
+                    Check::Recorded(&url, to),
+                    http::denied,
+                )
+                .await;
+            if to == query::SWITCHER.0 {
+                assert!(matches!(
+                    got,
+                    Err(ApiError::Network(_) | ApiError::Parse(_))
+                ));
+            } else {
+                assert_eq!(got, Err(expected.clone()));
+            }
+        }
+
+        let (page, _) = serve_once(reply("no version"));
+        let (url, _) = serve_once(reply(body));
+        let got = write_once(&api, &page, Check::Recorded(&url, to)).await;
+        assert_eq!(got, expected);
+        assert_eq!(api.cookie_header().as_deref(), Some("SAPISID=a"));
+    }
+}
+
+const LOGIN_PAGE: &str = r#"<!doctype html><html><head><base href="https://accounts.google.com/v3/signin/"></head><body><input id="identifierId" type="email" name="identifier"></body></html>"#;
+
+#[tokio::test]
+async fn a_signed_out_read_confirmed_by_google_sign_in_ends_the_session() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let (page, _) = renewal_page();
+    let (url, _) = read_twice(LOGGED_OUT, LOGGED_OUT);
+    let (check, _) = serve_once(reply(LOGIN_PAGE));
+    let got = api
+        .read_account(
+            &AccountSwitcherQuery(&url),
+            Need::Account,
+            &page,
+            Check::Recorded(&check, LOGIN),
+            http::denied,
+        )
+        .await;
+    assert_eq!(got, Err(ApiError::AuthExpired));
 }
 
 #[tokio::test]
@@ -716,7 +882,7 @@ async fn a_second_refusal_ends_the_session_only_if_the_account_check_says_signed
                 &AccountSwitcherQuery(&url),
                 need,
                 &page,
-                &AccountSwitcherQuery(&check),
+                Check::Switcher(&check),
                 http::denied,
             )
             .await;
@@ -735,7 +901,7 @@ async fn an_unclear_account_check_keeps_the_session() {
             &AccountSwitcherQuery(&url),
             Need::Account,
             &page,
-            &AccountSwitcherQuery(&check),
+            Check::Switcher(&check),
             http::denied,
         )
         .await;
@@ -762,7 +928,7 @@ async fn a_refused_catalogue_read_keeps_a_passing_session() {
                 &AccountSwitcherQuery(&url),
                 Need::Catalogue,
                 &page,
-                &AccountSwitcherQuery(&check),
+                Check::Switcher(&check),
                 http::denied,
             )
             .await;
@@ -795,7 +961,13 @@ async fn a_history_that_asks_to_sign_in_is_retried_and_checked() {
     let (url, reads) = read_twice(&asks, "{}");
     let query = AccountSwitcherQuery(&url);
     let got = api
-        .read_account(&query, Need::Account, &page, &query, history_denied)
+        .read_account(
+            &query,
+            Need::Account,
+            &page,
+            Check::Switcher(&url),
+            history_denied,
+        )
         .await;
     assert_eq!(got.as_deref(), Ok("{}"));
     reads.join().unwrap();
@@ -812,7 +984,7 @@ async fn a_history_that_asks_to_sign_in_is_retried_and_checked() {
                 &AccountSwitcherQuery(&url),
                 Need::Account,
                 &page,
-                &AccountSwitcherQuery(&check),
+                Check::Switcher(&check),
                 history_denied,
             )
             .await;
@@ -820,36 +992,38 @@ async fn a_history_that_asks_to_sign_in_is_retried_and_checked() {
     }
 }
 
-#[tokio::test]
-async fn a_refused_write_is_sent_once() {
-    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+async fn write_once(api: &YtMusic, page: &str, check: Check<'_>) -> ApiError {
     let writes = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/write", writes.local_addr().unwrap());
     let served = std::thread::spawn(move || {
         answer(&writes, &reply(REFUSED));
         writes
     });
-    let (page, _) = renewal_page();
-    let (check, _) = serve_once(reply(SIGNED_IN));
     let got = api
-        .write_to(
-            AccountSwitcherQuery(&url),
-            &page,
-            &AccountSwitcherQuery(&check),
-        )
-        .await;
-    assert!(matches!(got, Err(ref e) if *e == refusal()));
+        .write_to(AccountSwitcherQuery(&url), page, check)
+        .await
+        .unwrap_err();
     let writes = served.join().unwrap();
     writes.set_nonblocking(true).unwrap();
     assert!(writes.accept().is_err(), "the write was sent again");
-    assert!(got.unwrap_err().refused());
+    assert!(got.refused());
+    got
+}
+
+#[tokio::test]
+async fn a_refused_write_is_sent_once() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let (page, _) = renewal_page();
+    let (check, _) = serve_once(reply(SIGNED_IN));
+    assert_eq!(
+        write_once(&api, &page, Check::Switcher(&check)).await,
+        refusal()
+    );
 
     for (answer, expired) in [(SIGNED_IN, false), (SIGNED_OUT, true), ("<html/>", false)] {
         let (page, _) = serve_once(reply("no version"));
         let (check, _) = serve_once(reply(answer));
-        let error = api
-            .refused_write(&page, &AccountSwitcherQuery(&check))
-            .await;
+        let error = api.refused_write(&page, Check::Switcher(&check)).await;
         assert!(error.refused(), "{error}");
         assert_eq!(error == ApiError::AuthExpired, expired);
     }

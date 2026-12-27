@@ -31,6 +31,7 @@ mod window;
 pub(crate) use form::close_list as close_dropdown;
 pub(crate) use frame::{LISTED, Room, beside, escape, head, numbered, sections, seek};
 pub(crate) use page::{interrupt, list_key, page_key, poll, view, wheel};
+pub(crate) use services::open as open_link;
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 pub(crate) use update::{perf_about, perf_check, perf_restart};
 #[cfg(not(feature = "probe"))]

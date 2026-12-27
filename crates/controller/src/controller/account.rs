@@ -164,6 +164,8 @@ pub enum ListenBrainzStatus {
 pub enum AccountEvent {
     /// The cookie header didn't work; the text says why (never the header).
     SignInFailed(String),
+    /// The account check reached Google's consent form. Keep the current login.
+    ConsentRequired,
     /// "Session expired, sign in again". `UiEvent::Account { signed_in: false }` follows.
     SessionExpired,
     /// An outstanding removal and whether this copy can stay signed out on restart.
@@ -188,7 +190,7 @@ pub(super) enum AccountMsg {
     /// The previous login number, the session and whether it was stored for the next start.
     SignedIn(
         u64,
-        Result<(YtMusic, bool, featherplay_store::LibraryCache), String>,
+        Result<(YtMusic, bool, featherplay_store::LibraryCache), ApiError>,
     ),
     /// Which sign-out, whether it was marked, and whether deletion failed.
     LoginChecked(u64, bool, bool),
@@ -436,8 +438,11 @@ impl Controller {
                 for apply in self.account.signing_in.take().unwrap_or_default() {
                     apply(self);
                 }
-                log!("sign-in failed: {why}");
-                (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SignInFailed(why)));
+                let event = match why {
+                    ApiError::ConsentRequired => AccountEvent::ConsentRequired,
+                    e => AccountEvent::SignInFailed(sign_in::sign_in_error(&e)),
+                };
+                (self.ui.events)(UiEvent::AccountNotice(event));
             }
             AccountMsg::LastfmChecked {
                 look,

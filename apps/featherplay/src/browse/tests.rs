@@ -745,11 +745,78 @@ fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {
     assert_eq!(s.browse.content.groups[0].rows.len(), rows);
 
     refresh(&mut s);
+    let consent = Update::End(Err(ApiError::ConsentRequired));
+    let check = s.browse.generation;
+    receive(&mut s, check, source.clone(), consent);
+    assert_eq!(s.browse.error, Some(ApiError::ConsentRequired));
+    assert_eq!(s.browse.content.groups[0].rows.len(), rows);
+
+    refresh(&mut s);
     assert!(s.browse.error.is_none());
     let retry = s.browse.generation;
     receive(&mut s, retry, source, expired());
     assert!(matches!(s.browse.error, Some(ApiError::AuthExpired)));
     assert!(s.browse.content.groups.is_empty());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn session_check_offers_the_matching_library_action() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for (error, title, action, label) in [
+        (
+            ApiError::AuthExpired,
+            "Your session has ended",
+            "browse-login",
+            "Sign in",
+        ),
+        (
+            ApiError::ConsentRequired,
+            crate::home::CONSENT,
+            "review-consent",
+            "Open in browser",
+        ),
+        (
+            ApiError::Network("API error code 403".into()),
+            crate::home::REFUSED,
+            "browse-retry",
+            "Try again",
+        ),
+        (
+            ApiError::Network("offline".into()),
+            "Can't reach the music service",
+            "browse-retry",
+            "Try again",
+        ),
+    ] {
+        let mut s = crate::probe::start("library", true).unwrap();
+        s.browse.finish_visit();
+        s.browse.error = Some(error);
+        let mut rt = still(s, (480., 700.));
+        for width in [480., 1100.] {
+            rt.set_viewport((width, 700.), 1.);
+            rt.frame(0.25);
+            assert!(rt.find(action).is_some(), "{action}");
+            for text in [title, label] {
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.text.as_deref() == Some(text)),
+                    "{text}"
+                );
+            }
+        }
+        rt.click(action);
+        match action {
+            "browse-login" => {
+                assert_eq!(rt.state.page, Page::Account);
+                rt.frame(0.25);
+                assert!(rt.find("account-methods").is_some());
+            }
+            "review-consent" => assert_eq!(rt.state.page, Page::Library),
+            _ => assert!(rt.state.browse.error.is_none()),
+        }
+    }
 }
 
 #[cfg(feature = "probe")]

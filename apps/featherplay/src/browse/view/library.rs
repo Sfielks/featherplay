@@ -1129,7 +1129,7 @@ fn away(s: &State) -> El {
         .error
         .as_ref()
         .or(s.browse.tried.as_ref())
-        .is_some_and(|e| !matches!(e, ApiError::SignInRequired | ApiError::AuthExpired))
+        .is_some_and(|e| !matches!(e, ApiError::SignInRequired))
     {
         return failed(s);
     }
@@ -1156,10 +1156,16 @@ fn failed(s: &State) -> El {
     let b = &s.browse;
     let again = home::again(s, "browse-retry", b.task.is_some(), retry);
     match b.error.as_ref().or(b.tried.as_ref()) {
-        Some(e @ ApiError::Network(_)) => {
+        Some(
+            e @ (ApiError::Network(_)
+            | ApiError::ConsentRequired
+            | ApiError::AuthExpired
+            | ApiError::SignInRequired),
+        ) => {
             let what = Trouble::of(e);
             let line = what.line.unwrap_or_default();
-            note(s, what.glyph, what.title, line, again)
+            let act = what.action(s, "browse-login", true).unwrap_or(again);
+            note(s, what.glyph, what.title, line, act)
         }
         _ => note(
             s,
@@ -1290,13 +1296,21 @@ fn trouble(s: &State, width: f32) -> Option<El> {
         return None;
     }
     let name = names.join(", ");
-    let why = if b.content.groups.iter().any(|g| g.fill == Fill::Failed) {
+    let why = if let Some(e) = b.error.as_ref().filter(|e| e.refused()) {
+        s.tr(Trouble::of(e).title)
+    } else if b.content.groups.iter().any(|g| g.fill == Fill::Failed) {
         s.tr("The music service didn't answer. Nothing is lost.")
     } else {
         s.tr("Only part of this list loaded.")
     };
     let again = s.tr("Try again");
-    let button = if b.loading() {
+    let button = if let Some(act) = b
+        .error
+        .as_ref()
+        .and_then(|e| Trouble::of(e).action(s, "browse-login", false))
+    {
+        act
+    } else if b.loading() {
         el()
     } else {
         button::pill(&s.look, Say::new("browse-retry", &again), false, None)

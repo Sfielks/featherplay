@@ -8,6 +8,24 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 "X-Language-Name: Português (Brasil)\n"
 
+msgid "Review Google's consent options in your browser."
+msgstr "Confira as opções de consentimento do Google no navegador."
+
+msgid "The music service refused this request."
+msgstr "O serviço de música recusou esta solicitação."
+
+msgid "Open in browser"
+msgstr "Abrir no navegador"
+
+msgid "{} Review Google's consent options in your browser."
+msgstr "{} Confira as opções de consentimento do Google no navegador."
+
+msgid "review Google's consent options in your browser"
+msgstr "confira as opções de consentimento do Google no navegador"
+
+msgid "Couldn't change the rating."
+msgstr "Não foi possível alterar a avaliação."
+
 #: ../../crates/controller/src/controller.rs:1213
 msgid "No sound output found. Connect speakers or headphones."
 msgstr ""

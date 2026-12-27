@@ -715,6 +715,9 @@ fn ended(
         }
         Err(Stop::Write(halt)) => {
             let line = match &halt {
+                Halt::Read(ApiError::ConsentRequired) | Halt::Failed(ApiError::ConsentRequired) => {
+                    s.tr(crate::home::CONSENT)
+                }
                 Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound)
                     if matches!(does, Does::Looks { .. }) || !unseen =>
                 {
@@ -730,6 +733,9 @@ fn ended(
             };
             let message = about(s, line).failed();
             let message = match &halt {
+                Halt::Read(ApiError::ConsentRequired) | Halt::Failed(ApiError::ConsentRequired) => {
+                    menus::consent(s, message)
+                }
                 Halt::Failed(e) | Halt::Read(e) if menus::signed_out(e) => {
                     menus::sign_in(s, message)
                 }

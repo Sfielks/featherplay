@@ -60,6 +60,18 @@ pub(super) async fn sign_in(
             break;
         }
     }
+    // A redirect during renewal can explain what to do next, but never proves
+    // expiry on its own. Leave that to the independent account check.
+    if scan.page.len() <= MAX_ANSWER
+        && page.status() == reqwest::StatusCode::OK
+        && let Ok(body) = std::str::from_utf8(&scan.page)
+        && matches!(
+            super::check::google_page(page.url(), body),
+            Some(super::check::Evidence::Consent)
+        )
+    {
+        return Err(ApiError::ConsentRequired);
+    }
     Err(scan.end())
 }
 

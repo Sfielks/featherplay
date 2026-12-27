@@ -7,6 +7,24 @@ msgstr ""
 "Language: \n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+msgid "Review Google's consent options in your browser."
+msgstr ""
+
+msgid "The music service refused this request."
+msgstr ""
+
+msgid "Open in browser"
+msgstr ""
+
+msgid "{} Review Google's consent options in your browser."
+msgstr ""
+
+msgid "review Google's consent options in your browser"
+msgstr ""
+
+msgid "Couldn't change the rating."
+msgstr ""
+
 #: ../../crates/controller/src/controller.rs:1214
 msgid "No sound output found. Connect speakers or headphones."
 msgstr ""

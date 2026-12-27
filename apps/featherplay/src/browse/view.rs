@@ -12,7 +12,6 @@ use super::{
 };
 use crate::home::{self, Trouble};
 use crate::menus;
-use crate::messages::Message;
 use crate::ui::parts::quiet::quiet;
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::tokens::{Type, space};
@@ -567,8 +566,7 @@ fn failed(s: &State, width: f32) -> El {
     let what = error.map(Trouble::of);
     let again = home::again(s, "browse-retry", b.task.is_some(), retry);
     let list = s.library() == Page::List && super::playlist_id(s).is_some();
-    let lost =
-        !matches!(error, Some(ApiError::NotFound)) && what.as_ref().is_none_or(|w| !w.account);
+    let lost = !error.is_some_and(ApiError::refused);
     let page = if super::showing_videos(s) && lost {
         let title = s.tr(/* tr */ "Your videos didn't load");
         let line = s.tr(
@@ -591,13 +589,9 @@ fn failed(s: &State, width: f32) -> El {
             glyph: Glyph::Note,
             title: "This page didn't load",
             line: None,
-            account: false,
+            help: None,
         });
-        let act = if what.account {
-            home::sign_in(s, "browse-login")
-        } else {
-            again
-        };
+        let act = what.action(s, "browse-login", true).unwrap_or(again);
         let title = match error {
             Some(ApiError::SignInRequired) if super::showing_liked(s) => {
                 /* tr */
@@ -718,12 +712,7 @@ pub(super) fn toggle_saved(s: &mut State, generation: u64) {
 }
 
 fn save_failure(s: &mut State, message: String, error: ApiError) {
-    if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
-        let message = Message::new(tr!("{} Sign in again, then try once more.", message));
-        s.tell(menus::sign_in(s, message.failed()));
-    } else {
-        s.notice(message);
-    }
+    s.tell(menus::failed(s, "", &message, &error));
 }
 
 pub(crate) fn loading_rows(s: &State, width: f32) -> El {
@@ -913,7 +902,9 @@ fn failure(s: &State) -> El {
     let msg = match error {
         Some(ApiError::SignInRequired) => "Sign in to see this.",
         Some(ApiError::AuthExpired) => "Your session has ended. Sign in to see this.",
+        Some(ApiError::ConsentRequired) => home::CONSENT,
         Some(ApiError::NotFound) => "This isn't available.",
+        Some(e @ ApiError::Network(_)) if e.refused() => home::REFUSED,
         Some(ApiError::Network(_)) => {
             "Can't reach the music service. Check the connection, then try again."
         }
@@ -925,14 +916,8 @@ fn failure(s: &State) -> El {
         }
     };
     let mut line = tabs().child(body(t, &s.tr(msg)).shrink().min_w(0.).grow(1.));
-    if matches!(
-        error,
-        Some(ApiError::SignInRequired | ApiError::AuthExpired)
-    ) {
-        line = line.child(
-            button(t, "browse-login", &s.tr("Sign in"), true)
-                .on_press(|s: &mut State| s.navigate(Page::Account)),
-        );
+    if let Some(act) = error.and_then(|e| Trouble::of(e).action(s, "browse-login", true)) {
+        line = line.child(act);
     } else {
         line = line.child(button(t, "browse-retry", &s.tr("Try again"), false).on_press(retry));
     }

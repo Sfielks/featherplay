@@ -797,7 +797,7 @@ fn step_minutes(minutes: u32, longer: bool) -> u32 {
     next.unwrap_or(minutes.min(DiscordOptions::MAX_MINUTES))
 }
 
-pub(super) fn open(s: &mut State, url: &str) {
+pub(crate) fn open(s: &mut State, url: &str) {
     let url = url.to_owned();
     let open = move || featherplay_platform::open::url(&url).is_ok();
     opens(s, open, /* tr */ "Couldn't open the link.");

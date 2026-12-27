@@ -21,6 +21,22 @@ fn live() -> Source {
 }
 
 #[test]
+fn session_check_sign_in_opens_the_methods_without_signing_out() {
+    use crate::{Page, State, transport::Transport};
+    let mut s = State::new(Transport::stalled(), crate::state::bridge().1).started();
+    let source = live();
+    s.transport.catalog.set(source.clone());
+    s.account.source = Some(std::sync::Arc::new(source));
+    s.signed_in = true;
+    s.account.identities = vec![item(Identity::default(), true)];
+    crate::account::sign_in(&mut s);
+    assert_eq!(s.page, Page::Account);
+    assert!(s.account.step == Step::Methods);
+    assert_eq!(s.account.identities.len(), 1);
+    assert!(matches!(s.transport.catalog.source(), Source::Live(_)));
+}
+
+#[test]
 fn confirmation_is_required_and_only_works_once() {
     let mut account = Account::default();
     assert!(account.confirm_out().is_none());

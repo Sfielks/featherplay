@@ -13,6 +13,7 @@ mod view;
 pub(crate) use band::pick_cover;
 #[cfg(feature = "probe")]
 pub(crate) use quiet::preview;
+pub(crate) use quiet::{CONSENT, REFUSED};
 pub(crate) use quiet::{Trouble, act, again, find_music, music, page as quiet_page, sign_in};
 pub(crate) use rail::{continue_wheel, poll_rail};
 pub(crate) use shelves::{artwork, captions, cover_url};
@@ -575,7 +576,11 @@ fn request(s: &mut State, append: bool) {
                         let tab = s.home.tab.clone();
                         reset(s);
                         s.home.tab = tab;
-                    } else if page == Page::Home && !append && s.home.cached_at.is_some() {
+                    } else if page == Page::Home
+                        && !append
+                        && s.home.cached_at.is_some()
+                        && !error.refused()
+                    {
                         return;
                     }
                     s.home.error = Some(error);

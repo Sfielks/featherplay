@@ -223,11 +223,9 @@ fn failure(s: &State, error: &ApiError, width: f32) -> El {
         ApiError::SignInRequired if history => "Sign in to see your history",
         _ => what.title,
     };
-    let act = if what.account {
-        quiet::sign_in(s, "home-sign-in")
-    } else {
-        quiet::again(s, "home-retry", s.home.loading(), retry)
-    };
+    let act = what
+        .action(s, "home-sign-in", true)
+        .unwrap_or_else(|| quiet::again(s, "home-retry", s.home.loading(), retry));
     let line = what.line.map(|line| s.tr(line)).unwrap_or_default();
     let words = [&s.tr(title), line.as_str()];
     let page = quiet::page(s, what.glyph, words, Some(act), width);
@@ -277,11 +275,11 @@ fn more_failed(s: &State, error: &ApiError, width: f32) -> El {
     ];
     let title = match error {
         ApiError::SignInRequired if s.library() == Page::History => "Sign in to see your history",
-        _ if s.home.appending && !what.account => next,
+        _ if s.home.appending && !error.refused() => next,
         ApiError::Parse(_) => renewed,
         _ => what.title,
     };
-    let act = quiet::way(s, what.account, retry);
+    let act = quiet::way(s, &what, retry);
     let part = quiet::part(s, &what, title, act, width).key("home-part-failed");
     motion::answers(part, s.wheel.reduced.get())
 }

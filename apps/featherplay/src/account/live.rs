@@ -9,7 +9,7 @@ use featherplay_controller::{
 };
 use featherplay_platform::{Feature, supports};
 use featherplay_store::Paths;
-use featherplay_ytm::{AccountIdentity, AccountInfo, Identity};
+use featherplay_ytm::{AccountIdentity, AccountInfo, ApiError, Identity};
 use std::sync::Arc;
 use tokio::task::AbortHandle;
 
@@ -379,6 +379,11 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
     }
     match event {
         UiEvent::AccountNotice(AccountEvent::SessionExpired) => s.account.expired = true,
+        UiEvent::AccountNotice(AccountEvent::ConsentRequired) if !pending(s) => {
+            methods(s);
+            let message = Message::new(s.tr(crate::home::CONSENT)).failed();
+            s.tell(crate::menus::consent(s, message));
+        }
         UiEvent::AccountNotice(AccountEvent::SignInFailed(reason)) if !pending(s) => {
             methods(s);
             s.account.message = Some(reason.clone());
@@ -511,20 +516,38 @@ fn read(s: &mut State, after: std::time::Duration) {
         if !after.is_zero() {
             tokio::time::sleep(after).await;
         }
-        let mut list = source.accounts().await.unwrap_or_default();
+        let mut result = source.accounts().await;
         // The switcher can suggest a channel while the session acts as the account itself.
-        if !ask
+        if let Ok(list) = &mut result
+            && !ask
             && list.len() > 1
             && identity.is_default()
             && let Ok(info) = source.account_info().await
         {
-            acts_as(&mut list, &info);
+            acts_as(list, &info);
         }
         post.send(move |s: &mut State| {
             if !current(s, revision) {
                 return;
             }
             let shown = s.page == Page::Account || s.account.menu;
+            let list = match result {
+                Ok(list) => list,
+                Err(error) => {
+                    // A failed refresh says nothing about the previous identities.
+                    s.account.loading = None;
+                    if shown {
+                        let what = crate::home::Trouble::of(&error);
+                        let message = Message::new(s.tr(what.title)).failed();
+                        match error {
+                            ApiError::ConsentRequired => s.tell(crate::menus::consent(s, message)),
+                            ApiError::AuthExpired => s.tell(crate::menus::sign_in(s, message)),
+                            _ => s.account.message = Some(s.tr(what.title)),
+                        }
+                    }
+                    return;
+                }
+            };
             if list.is_empty() && !after.is_zero() && !shown {
                 s.account.loading = None;
                 return;
@@ -559,6 +582,13 @@ fn pick(s: &mut State, identity: &Identity) {
 fn switch(s: &mut State, identity: Identity) {
     s.account.transition(Step::Switching(identity.clone()));
     send(s, Action::Account(AccountAction::SwitchIdentity(identity)));
+}
+
+pub(super) fn offer_sign_in(s: &mut State) {
+    if s.signed_in && idle(s) {
+        s.account.show_paste = false;
+        s.account.transition(Step::Methods);
+    }
 }
 
 fn methods(s: &mut State) {

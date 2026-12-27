@@ -362,6 +362,8 @@ pub enum UiEvent {
     TrackStarted(Box<Track>),
     /// The account confirmed this rating, or rejected the optimistic change.
     RatingResult(TrackId, Option<LikeStatus>),
+    /// A refusal with specific recovery advice, unlike a lost acknowledgement.
+    RatingRefused(TrackId, featherplay_ytm::ApiError),
     /// Album progress must not acknowledge an optimistic single-song click.
     AlbumRating {
         id: TrackId,

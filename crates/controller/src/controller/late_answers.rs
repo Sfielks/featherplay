@@ -108,6 +108,7 @@ impl Outside for Fake {
             match header {
                 "panic" => panic!("lost session check"),
                 "pending" => std::future::pending().await,
+                "consent" => Err(ApiError::ConsentRequired),
                 _ => YtMusic::resume(header, &Identity::default(), "1.20261101.01.00"),
             }
         })
@@ -535,6 +536,28 @@ async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
     r.seed_library();
     r.sign_in("SAPISID=C").await;
     assert!(path.exists());
+}
+
+#[tokio::test]
+async fn session_check_keeps_the_old_login_on_consent_and_local_data_through_expiry() {
+    let mut r = Rig::new("consent").await;
+    r.sign_in("SAPISID=A").await;
+    r.seed_library();
+    r.begin_login("consent");
+    r.login_checked().await;
+    assert!(
+        r.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::AccountNotice(AccountEvent::ConsentRequired)))
+    );
+    assert!(r.c.api.is_some());
+    assert_eq!(r.next_login().as_deref(), Some("SAPISID=A"));
+    r.check_library();
+    r.c.session_expired();
+    assert!(r.c.api.is_none());
+    r.restore_library(true).await;
 }
 
 #[tokio::test]

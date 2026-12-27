@@ -533,7 +533,12 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, makes: bool, end: Result<Opti
             announce(s, item, message, false);
         }
         Err(halt) => {
+            let consent = matches!(
+                &halt,
+                Halt::Failed(ApiError::ConsentRequired) | Halt::Read(ApiError::ConsentRequired)
+            );
             let line = match &halt {
+                _ if consent => s.tr(crate::home::CONSENT),
                 Halt::Unanswered => unanswered(s),
                 Halt::Visibility(p) => visibility(s, *p),
                 Halt::Read(_) => s.tr("Couldn't check the playlist."),
@@ -547,7 +552,11 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, makes: bool, end: Result<Opti
                     start(s, job.clone(), Some(wish.clone()));
                 })
             };
-            s.tell(told);
+            s.tell(if consent {
+                told.open(s.tr("Open in browser"), crate::account::consent)
+            } else {
+                told
+            });
         }
     }
 }

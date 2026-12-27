@@ -38,6 +38,7 @@ enum Told {
     Refused {
         login: bool,
     },
+    Consent,
     /// It may have been done. A new list decides.
     Lost,
     Unsure,
@@ -85,7 +86,7 @@ type Found = (HomeItem, Option<String>);
 
 impl Removal {
     fn waits(&self, id: &str) -> bool {
-        let stays = |told| matches!(told, Told::Refused { .. } | Told::Unsure);
+        let stays = |told| matches!(told, Told::Refused { .. } | Told::Consent | Told::Unsure);
         let mut cards = self.cards.iter();
         !self.on && cards.any(|card| card_id(&card.item) == id && !stays(card.told))
     }
@@ -257,6 +258,7 @@ async fn tell(
         None => match account.look_up(item).await {
             Ok(Some(target)) => target,
             Ok(None) => return (None, Told::Refused { login: false }),
+            Err(ApiError::ConsentRequired) => return (None, Told::Consent),
             Err(e) => return (None, Told::Refused { login: login(&e) }),
         },
     };
@@ -265,9 +267,8 @@ async fn tell(
     }
     let told = match account.write(item, &target, on).await {
         Ok(()) => Told::Done { shown: false },
-        Err(e) if login(&e) || matches!(e, ApiError::NotFound) => {
-            Told::Refused { login: login(&e) }
-        }
+        Err(ApiError::ConsentRequired) => Told::Consent,
+        Err(e) if e.refused() => Told::Refused { login: login(&e) },
         // A refusal can read like a lost answer.
         Err(_) => Told::Lost,
     };
@@ -505,7 +506,8 @@ fn finish(s: &mut State) {
     let (on, total) = (run.on, run.cards.len());
     let count = |is: fn(&Told) -> bool| run.all(is).count();
     let done = count(|told| matches!(told, Told::Done { .. }));
-    let refused = count(|told| matches!(told, Told::Refused { .. }));
+    let consent = count(|told| *told == Told::Consent) > 0;
+    let refused = count(|told| matches!(told, Told::Refused { .. } | Told::Consent));
     let login = count(|told| matches!(told, Told::Refused { login: true })) > 0;
     let unsure = count(|told| *told == Told::Unsure);
     let is = |card: &Card| matches!(card.told, Told::Done { .. });
@@ -551,6 +553,8 @@ fn finish(s: &mut State) {
     }
     if login {
         said.push(tr!("Sign in again, then try once more").into());
+    } else if consent {
+        said.push(s.tr(crate::home::CONSENT));
     }
     if run.own {
         said.push(s.tr("Your own playlists stay"));
@@ -595,6 +599,8 @@ fn finish(s: &mut State) {
     // The Undo of the removal before this one stays.
     s.tell(if login {
         menus::sign_in(s, message)
+    } else if consent {
+        menus::consent(s, message)
     } else {
         message
     });

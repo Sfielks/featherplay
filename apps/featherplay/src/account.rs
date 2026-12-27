@@ -59,6 +59,23 @@ pub(crate) fn open(s: &mut State) {
     enter(s);
 }
 
+/// A page can discover expiry before the controller does. In that case the
+/// account page would still show the list of identities.
+pub(crate) fn sign_in(s: &mut State) {
+    #[cfg(not(feature = "probe"))]
+    live::offer_sign_in(s);
+    #[cfg(feature = "probe")]
+    {
+        s.account.shown = Some("ways".into());
+    }
+    s.navigate(crate::Page::Account);
+}
+
+pub(crate) fn consent(s: &mut State) {
+    // Never open a redirect URL supplied by the service.
+    crate::preferences::open_link(s, "https://music.youtube.com/");
+}
+
 pub(crate) fn popover(s: &State) -> Option<El> {
     s.account.menu.then(|| menu::menu(s))
 }

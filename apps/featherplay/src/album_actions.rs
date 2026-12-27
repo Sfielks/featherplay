@@ -305,7 +305,10 @@ pub(crate) fn progress(s: &mut State, error: Option<&ApiError>, finished: bool) 
         let message = Message::of(plain(&job.title), job.result());
         s.worked();
         s.tell(match job.failure {
-            Some(ApiError::Network(_)) => message.glyph(Glyph::Offline).failed(),
+            Some(ApiError::ConsentRequired) => menus::consent(s, message.failed()),
+            Some(e @ ApiError::Network(_)) if !e.refused() => {
+                message.glyph(Glyph::Offline).failed()
+            }
             Some(_) => message.failed(),
             None => message.done().covers(s, [job.cover.as_deref()]),
         });
@@ -335,7 +338,7 @@ impl Job {
         match error {
             _ if self.done > 0 => tr!("Stopped after {} of {}: {}", self.done, total, why),
             // It can have been done all the same.
-            ApiError::Network(_) | ApiError::Parse(_) => unconfirmed().into(),
+            ApiError::Network(_) | ApiError::Parse(_) if !error.refused() => unconfirmed().into(),
             _ => tr!("Nothing changed: {}", why),
         }
     }
@@ -424,6 +427,8 @@ fn unconfirmed() -> &'static str {
 fn reason(e: &ApiError) -> &'static str {
     match e {
         ApiError::AuthExpired | ApiError::SignInRequired => tr!("sign in again"),
+        ApiError::ConsentRequired => tr!("review Google's consent options in your browser"),
+        ApiError::Network(_) if e.refused() => tr!("the music service said no"),
         ApiError::Network(_) => tr!("no connection"),
         ApiError::NotFound => tr!("a song wasn't found"),
         ApiError::Parse(_) => tr!("the music service said no"),
@@ -791,6 +796,23 @@ mod tests {
         let row = s.browse_visible_song(0).unwrap();
         assert_eq!((&row.id, row.like), (&found.id, Indifferent));
         assert_eq!(menus::rating(&s, row), Dislike);
+    }
+
+    #[test]
+    fn session_check_on_a_rating_offers_consent_without_sending_the_rating_again() {
+        let _scope = HeadlessScopeGuard::enter();
+        let (mut rt, mut sent, track) = likes();
+        let a = song(&track, "a");
+        rate(&mut rt, std::slice::from_ref(&a), true);
+        assert_eq!(sent().len(), 1);
+        tells(
+            &mut rt,
+            UiEvent::RatingRefused(a.id, ApiError::ConsentRequired),
+        );
+        assert!(says(&rt, "consent options"));
+        assert!(says(&rt, "Open in browser"));
+        rt.click("notice-act");
+        assert!(sent().is_empty());
     }
 
     #[test]

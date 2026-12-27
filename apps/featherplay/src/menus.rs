@@ -489,7 +489,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             }
             album_actions::progress(s, result.as_ref().err(), *finished);
         }
-        UiEvent::RatingResult(id, status) => {
+        UiEvent::RatingResult(id, _) | UiEvent::RatingRefused(id, _) => {
             let mut told = None;
             if let Some(pending) = s.menus.pending.get_mut(id) {
                 pending.writes -= 1;
@@ -498,13 +498,24 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                     s.menus.pending.remove(id);
                 }
             }
-            if let Some(status) = status {
+            if let UiEvent::RatingResult(_, Some(status)) = ev {
                 confirm_rating(s, id, *status);
             } else {
                 refresh_rating(s, id);
             }
+            if let UiEvent::RatingRefused(_, error) = ev {
+                if !s.menus.pending.contains_key(id) {
+                    failure(s, /* tr */ "Couldn't change the rating.", error);
+                }
+                return;
+            }
             if let Some((action, track)) = told.map(|told| *told) {
-                album_actions::answered(s, action, &track, status.is_some());
+                album_actions::answered(
+                    s,
+                    action,
+                    &track,
+                    matches!(ev, UiEvent::RatingResult(_, Some(_))),
+                );
             }
         }
         UiEvent::Account { .. }
@@ -576,7 +587,7 @@ pub(crate) fn failure_again(
     e: &ApiError,
     again: impl Fn(&mut State) + 'static,
 ) {
-    s.tell(if signed_out(e) {
+    s.tell(if signed_out(e) || matches!(e, ApiError::ConsentRequired) {
         message
     } else {
         message.act(s.tr("Try again"), again)
@@ -592,6 +603,11 @@ pub(crate) fn signed_out(e: &ApiError) -> bool {
 pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message {
     let advice = match e {
         ApiError::AuthExpired | ApiError::SignInRequired => "{} Sign in again, then try once more.",
+        ApiError::ConsentRequired =>
+        /* tr */
+        {
+            "{} Review Google's consent options in your browser."
+        }
         ApiError::Network(_) if !e.refused() => "{} Check the connection, then try again.",
         _ => "{} The music service said no.",
     };
@@ -603,6 +619,7 @@ pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message
     }
     .failed();
     match e {
+        ApiError::ConsentRequired => consent(s, message),
         ApiError::Network(_) if !e.refused() => message.glyph(Glyph::Offline),
         _ if signed_out(e) => sign_in(s, message),
         _ => message,
@@ -610,7 +627,11 @@ pub(crate) fn failed(s: &State, name: &str, what: &str, e: &ApiError) -> Message
 }
 
 pub(crate) fn sign_in(s: &State, message: Message) -> Message {
-    message.act(s.tr("Sign in"), |s| s.navigate(Page::Account))
+    message.act(s.tr("Sign in"), crate::account::sign_in)
+}
+
+pub(crate) fn consent(s: &State, message: Message) -> Message {
+    message.act(s.tr("Open in browser"), crate::account::consent)
 }
 
 /// What happened to what was saved to the library, or taken out of it.

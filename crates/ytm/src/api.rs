@@ -19,6 +19,7 @@
 //! live: each identity's library reads differently). Switching builds a new client
 //! around the same `BrowserToken`, with no request.
 
+mod check;
 mod cookies;
 mod guest;
 mod holding;
@@ -58,6 +59,7 @@ use ytmapi_rs::query::{
     RateSongQuery, SearchQuery, SubscribeArtistQuery, UnsubscribeArtistsQuery,
 };
 
+use self::check::{Check, Evidence};
 use self::cookies::Cookies;
 use self::guest::{GuestToken, plausible_version};
 use self::http::{account_client, empty, guest_error, guest_reply, http_client, refused, sized};
@@ -1048,7 +1050,7 @@ impl YtMusic {
                 &Post::of(&browse),
                 Need::Account,
                 page::PAGE_URL,
-                &query::SWITCHER,
+                check::SWITCHER,
                 history_denied,
             )
             .await?;
@@ -1080,10 +1082,14 @@ impl YtMusic {
     }
 
     async fn switcher(&self) -> Result<String, ApiError> {
-        let post = Post::of(&AccountMenuQuery);
-        let page = page::PAGE_URL;
-        self.read_account(&query::SWITCHER, Need::Account, page, &post, http::denied)
-            .await
+        self.read_account(
+            &query::SWITCHER,
+            Need::Account,
+            page::PAGE_URL,
+            check::MENU,
+            http::denied,
+        )
+        .await
     }
 
     /// The account menu's raw JSON, for recording the fixture. It holds the
@@ -1147,7 +1153,7 @@ impl YtMusic {
             query,
             Need::Catalogue,
             page::PAGE_URL,
-            &query::SWITCHER,
+            check::SWITCHER,
             http::denied,
         )
         .await
@@ -1161,12 +1167,12 @@ impl YtMusic {
     /// a refused request, and hands a catalogue read a signed-out reply, as before any
     /// check. A 401/403 error answer (`http::rejected`) carries no catalogue: while the
     /// check passes or is unclear, it's a refused request, never `AuthExpired`.
-    async fn read_account<Q: Query<BrowserToken>, C: Query<BrowserToken>>(
+    async fn read_account<Q: Query<BrowserToken>>(
         &self,
         query: &Q,
         need: Need,
         page_url: &str,
-        check: &C,
+        check: Check<'_>,
         denied: fn(&str) -> bool,
     ) -> Result<String, ApiError> {
         let (client, token) = self.account()?;
@@ -1179,7 +1185,9 @@ impl YtMusic {
             // A sign-out sent to a consent page can't renew; the check still tells.
             if let Err(e) = self.renew(page_url).await {
                 return Err(match self.check_account(check).await {
-                    Some(false) => ApiError::AuthExpired,
+                    Some(Evidence::SignedOut) => ApiError::AuthExpired,
+                    Some(Evidence::Consent) => ApiError::ConsentRequired,
+                    Some(Evidence::SignedIn) if e != ApiError::ConsentRequired => refusal(),
                     _ => e,
                 });
             }
@@ -1199,9 +1207,10 @@ impl YtMusic {
             return Ok(raw);
         }
         match (self.check_account(check).await, need) {
-            (Some(false), _) => Err(ApiError::AuthExpired),
+            (Some(Evidence::SignedOut), _) => Err(ApiError::AuthExpired),
+            (Some(Evidence::Consent), _) => Err(ApiError::ConsentRequired),
             (_, Need::Catalogue) if !http::rejected(&raw) => Ok(raw),
-            (Some(true), _) => Err(refusal()),
+            (Some(Evidence::SignedIn), _) => Err(refusal()),
             // Not the check's usual answer: the session stays, and so does the read's error.
             (None, _) => Err(ApiError::Network(format!(
                 "the read was refused ({})",
@@ -1210,29 +1219,16 @@ impl YtMusic {
         }
     }
 
-    /// What `check`, an account request independent of the refused one, says about the
-    /// session (`convert::account_check`). None when it fails or answers otherwise.
-    async fn check_account<C: Query<BrowserToken>>(&self, check: &C) -> Option<bool> {
-        let raw = self
-            .account()
-            .ok()?
-            .0
-            .raw_json_query::<C>(check)
-            .await
-            .ok()?;
-        convert::account_check(&sized(raw).ok()?)
-    }
-
     /// A write, sent once (it may have taken effect): a refusal is checked (`write_result`).
     async fn write<Q: Query<BrowserToken>>(&self, query: Q) -> Result<Q::Output, ApiError> {
-        self.write_to(query, page::PAGE_URL, &query::SWITCHER).await
+        self.write_to(query, page::PAGE_URL, check::SWITCHER).await
     }
 
     async fn write_to<Q: Query<BrowserToken>>(
         &self,
         query: Q,
         page_url: &str,
-        check: &query::AccountSwitcherQuery<'_>,
+        check: Check<'_>,
     ) -> Result<Q::Output, ApiError> {
         match self.account()?.0.query(query).await.map_err(map_error) {
             Err(ApiError::AuthExpired) => Err(self.refused_write(page_url, check).await),
@@ -1244,7 +1240,7 @@ impl YtMusic {
     async fn write_result<T>(&self, result: Result<T, ApiError>) -> Result<T, ApiError> {
         match result {
             Err(ApiError::AuthExpired) => {
-                Err(self.refused_write(page::PAGE_URL, &query::SWITCHER).await)
+                Err(self.refused_write(page::PAGE_URL, check::SWITCHER).await)
             }
             result => result,
         }
@@ -1257,13 +1253,15 @@ impl YtMusic {
     fn refused_write<'a>(
         &'a self,
         page_url: &'a str,
-        check: &'a query::AccountSwitcherQuery<'_>,
+        check: Check<'a>,
     ) -> Pin<Box<dyn Future<Output = ApiError> + Send + 'a>> {
         Box::pin(async move {
             // Renewal can change the sign-in advice, never the outcome of this write.
-            let _ = self.renew(page_url).await;
+            let renewal = self.renew(page_url).await;
             match self.check_account(check).await {
-                Some(false) => ApiError::AuthExpired,
+                Some(Evidence::SignedOut) => ApiError::AuthExpired,
+                Some(Evidence::Consent) => ApiError::ConsentRequired,
+                _ if renewal == Err(ApiError::ConsentRequired) => ApiError::ConsentRequired,
                 _ => refusal(),
             }
         })
@@ -1278,7 +1276,7 @@ impl YtMusic {
             query,
             Need::Account,
             page::PAGE_URL,
-            &query::SWITCHER,
+            check::SWITCHER,
             http::denied,
         ))
     }

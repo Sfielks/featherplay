@@ -605,6 +605,8 @@ pub enum HomeItem {
 pub enum ApiError {
     /// The cookie session was rejected (401/403) or the response is signed out.
     AuthExpired,
+    /// Google asked for a consent decision. The login may still be valid.
+    ConsentRequired,
     /// Signed out (`YtMusic::guest`): this belongs to an account (the library, the
     /// history, ratings, playlist edits). Not an error to show; the app asks to sign in.
     SignInRequired,
@@ -646,7 +648,7 @@ impl ApiError {
         match self {
             Self::Parse(_) | Self::NotFound => true,
             Self::Network(why) => why == BAD_REQUEST,
-            Self::AuthExpired | Self::SignInRequired => false,
+            Self::AuthExpired | Self::SignInRequired | Self::ConsentRequired => false,
         }
     }
 
@@ -654,8 +656,16 @@ impl ApiError {
     /// leaves open whether it was.
     pub fn refused(&self) -> bool {
         match self {
-            Self::AuthExpired | Self::SignInRequired | Self::NotFound => true,
-            Self::Network(why) if why == NOT_DONE || why == DENIED => true,
+            Self::AuthExpired | Self::SignInRequired | Self::ConsentRequired | Self::NotFound => {
+                true
+            }
+            Self::Network(why)
+                if why == NOT_DONE
+                    || why == DENIED
+                    || why.starts_with("the read was refused (") =>
+            {
+                true
+            }
             Self::Network(why) => {
                 let code = why
                     .strip_prefix(CODE)
@@ -671,6 +681,7 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ApiError::AuthExpired => f.write_str("session expired, sign in again"),
+            ApiError::ConsentRequired => f.write_str("Google requested consent"),
             ApiError::SignInRequired => f.write_str("needs a signed-in account"),
             ApiError::Network(m) => write!(f, "network error: {m}"),
             ApiError::Parse(m) => write!(f, "unexpected response: {m}"),

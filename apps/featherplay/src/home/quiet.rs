@@ -26,13 +26,21 @@ const LEAST: f32 = 122.;
 const GAP: f32 = 20.;
 const ROWS: usize = 2;
 
-/// What went wrong, and whether an account is the way on.
+/// What went wrong, and whether there's a better next step than retrying.
 pub(crate) struct Trouble {
     pub glyph: Glyph,
     pub title: &'static str,
     pub line: Option<&'static str>,
-    pub account: bool,
+    pub help: Option<Help>,
 }
+
+pub(crate) enum Help {
+    SignIn,
+    Consent,
+}
+
+pub(crate) const CONSENT: &str = /* tr */ "Review Google's consent options in your browser.";
+pub(crate) const REFUSED: &str = /* tr */ "The music service refused this request.";
 
 impl Trouble {
     pub(crate) fn of(error: &ApiError) -> Self {
@@ -43,6 +51,8 @@ impl Trouble {
                 /* tr */ "Your session has ended",
                 Some("Sign in to see this."),
             ),
+            ApiError::ConsentRequired => (Glyph::Artist, CONSENT, None),
+            ApiError::Network(_) if error.refused() => (Glyph::Note, REFUSED, None),
             ApiError::Network(_) => (
                 Glyph::Offline,
                 /* tr */ "Can't reach the music service",
@@ -55,13 +65,29 @@ impl Trouble {
             ),
             ApiError::NotFound => (Glyph::Note, /* tr */ "This isn't available", None),
         };
-        let account = matches!(error, ApiError::SignInRequired | ApiError::AuthExpired);
+        let help = match error {
+            ApiError::SignInRequired | ApiError::AuthExpired => Some(Help::SignIn),
+            ApiError::ConsentRequired => Some(Help::Consent),
+            _ => None,
+        };
         Self {
             glyph,
             title,
             line,
-            account,
+            help,
         }
+    }
+
+    pub(crate) fn action(&self, s: &State, login: &str, solid: bool) -> Option<El> {
+        let (key, label, press): (_, _, fn(&mut State)) = match self.help.as_ref()? {
+            Help::SignIn => (login, "Sign in", crate::account::sign_in),
+            Help::Consent => (
+                "review-consent",
+                /* tr */ "Open in browser",
+                crate::account::consent,
+            ),
+        };
+        Some(button::pill(&s.look, Say::new(key, &s.tr(label)), solid, None).on_press(press))
     }
 }
 
@@ -85,12 +111,8 @@ pub(crate) fn act(s: &State, key: &str, label: &'static str) -> El {
     button::pill(&s.look, Say::new(key, &s.tr(label)), true, None)
 }
 
-fn to_account(s: &mut State) {
-    s.navigate(Page::Account);
-}
-
 pub(crate) fn sign_in(s: &State, key: &str) -> El {
-    act(s, key, "Sign in").on_press(to_account)
+    act(s, key, "Sign in").on_press(crate::account::sign_in)
 }
 
 /// Try again. It stays where it is while the answer is awaited.
@@ -110,13 +132,9 @@ fn try_with(s: &State, key: &str, trying: bool, solid: bool, go: fn(&mut State))
 }
 
 /// The way on beside what stands, quieter than a page's own.
-pub(super) fn way(s: &State, account: bool, go: fn(&mut State)) -> El {
-    if account {
-        let label = s.tr("Sign in");
-        return button::pill(&s.look, Say::new("home-sign-in", &label), false, None)
-            .on_press(to_account);
-    }
-    try_with(s, "home-retry", s.home.loading(), false, go)
+pub(super) fn way(s: &State, what: &Trouble, go: fn(&mut State)) -> El {
+    what.action(s, "home-sign-in", false)
+        .unwrap_or_else(|| try_with(s, "home-retry", s.home.loading(), false, go))
 }
 
 /// Covers under a name, as many as two rows hold.

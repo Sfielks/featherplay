@@ -491,7 +491,10 @@ impl Controller {
                         finished: self.ratings.album_finished(),
                     }
                 } else {
-                    UiEvent::RatingResult(id, result.ok())
+                    match result {
+                        Err(e) if e.refused() && !expired => UiEvent::RatingRefused(id, e),
+                        other => UiEvent::RatingResult(id, other.ok()),
+                    }
                 });
                 if expired {
                     self.input(Input::AuthExpired);
