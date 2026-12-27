@@ -84,7 +84,9 @@ impl Soft {
     }
 
     pub(super) fn leaves(&self) -> bool {
-        !self.open
+        // A hidden window keeps its last picture. Once the actual paint is
+        // at its floor, the window need not wait for the spring to settle.
+        !self.open && self.ink.get() > Arrival::LEAST
     }
 
     fn gone(&self) -> bool {
