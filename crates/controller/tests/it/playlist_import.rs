@@ -257,6 +257,12 @@ proptest! {
             prop_assert_eq!(words, ["Song Ana"]);
             prop_assert!(!serde_json::to_string(&job).unwrap().contains("PRIVATE"));
         }
+        let manifest = format!("PRIVATE{token}.aac\n#EXT-X-ENDLIST\n#EXTINF:30,Ana - Song\npart.ts");
+        let got = read(manifest.as_bytes(), "a.txt").unwrap();
+        prop_assert_eq!(got.lists[0].songs.len(), 1);
+        prop_assert_eq!(got.lists[0].songs[0].words(), "Song Ana");
+        let parsed = format!("{got:?}");
+        prop_assert!(!parsed.contains("PRIVATE"));
         let url = format!("{scheme}example.invalid/PRIVATE{token}{suffix}");
         for (file, body) in [
             ("a.m3u", format!("#EXTM3U\n#PLAYLIST:{url}\n{url}\n#EXTINF:30,Ana - Song\n{url}")),

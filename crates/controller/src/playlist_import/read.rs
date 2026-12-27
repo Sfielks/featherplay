@@ -53,12 +53,13 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Import, Unreadable> {
         return Err(Unreadable::NotAList);
     }
     let mut found = Found::new(file_name);
+    let manifest = lines(text).any(|line| line.starts_with("#EXT-X-"));
     let table = header(text);
     let names_artists = table.as_ref().is_some_and(|(_, c)| c.artist.is_some());
     if text.starts_with('{') || is_json_list(text) {
         found.json(text)?;
-    } else if is_m3u(text, file_name) {
-        found.m3u(text)?;
+    } else if manifest || is_m3u(text, file_name) {
+        found.m3u(text, manifest)?;
     } else if !names_artists && is_takeout(text) {
         found.takeout(text)?;
     } else if let Some((separator, columns)) = table {
@@ -930,8 +931,7 @@ impl Found {
     }
 
     /// The lines that describe a song. Where there is none, the name of the file is one.
-    fn m3u(&mut self, text: &str) -> Result<(), Unreadable> {
-        let manifest = lines(text).any(|line| line.starts_with("#EXT-X-"));
+    fn m3u(&mut self, text: &str, manifest: bool) -> Result<(), Unreadable> {
         let name = lines(text).find_map(|l| l.strip_prefix("#PLAYLIST:"));
         let list = self.open(name.unwrap_or_default());
         let mut said: Option<&str> = None;
