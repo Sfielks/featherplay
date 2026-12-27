@@ -731,9 +731,6 @@ fn ended(
         if gone || !known {
             return None;
         }
-        if !makes && does == Does::Adds {
-            crate::playlists::edited(s, target);
-        }
         crate::playlists::confirmed(
             s,
             target,
@@ -785,13 +782,9 @@ fn ended(
             };
             let line = crate::playlists::copy::counted(has, songs.len().min(MOST));
             let message = about(s, line);
-            if whole && makes {
-                let list_id = playlist.id.clone();
-                let undo = move |s: &mut State| take_back(s, id, list, &list_id);
-                crate::playlists::announce_creation(s, playlist, message.done(), undo);
-            } else if !quiet || !whole {
+            if !quiet || !whole {
                 let message = if whole {
-                    message.done()
+                    crate::playlists::copy::success(s, &playlist.id, message, makes)
                 } else {
                     message.failed().act(s.tr("Open import"), open)
                 };
@@ -810,22 +803,4 @@ fn ended(
 fn show(s: &mut State, id: u64, list: usize) {
     s.imports.at.insert(id, list);
     open_job(s, id, false);
-}
-
-/// The playlist goes again. The import has its songs still.
-fn take_back(s: &mut State, id: u64, list: usize, made: &PlaylistId) {
-    let wish = s.imports.job(id).and_then(|job| job.lists.get(list));
-    let name = wish.map_or_else(String::new, |wish| wish.name.clone());
-    let made = made.clone();
-    crate::playlists::unimport(s, made.clone(), name, move |s: &mut State| {
-        let wish = s
-            .imports
-            .job_mut(id)
-            .and_then(|job| job.lists.get_mut(list));
-        if let Some(wish) = wish.filter(|w| w.playlist() == Some(&made)) {
-            wish.unmade();
-            save_edit(s, id, Unkept::List(list));
-            changed(s);
-        }
-    });
 }

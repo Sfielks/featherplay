@@ -381,6 +381,22 @@ fn message(s: &State, job: &Job, event: String) -> Message {
     Message::of(job.new.name.as_str(), event).covers(s, [job.art.as_deref()])
 }
 
+/// A new copy or import can be deleted through the usual confirmation.
+/// Look up its current name and ownership only when the button is pressed.
+pub(crate) fn success(s: &State, id: &PlaylistId, message: Message, created: bool) -> Message {
+    let message = message.done();
+    if !created {
+        return message;
+    }
+    let source = s.source();
+    let key = bare_playlist_id(&id.0).to_owned();
+    message.act(s.tr("Delete…"), move |s| {
+        if menus::current(s, &source) && !crate::account::pending(s) {
+            sidebar_edit(s, &key, true);
+        }
+    })
+}
+
 /// A first count can lag behind a successful write. Only a later check
 /// or a refused append can report a missing destination.
 pub(crate) fn missing(halt: &Halt, first_count: bool) -> bool {
@@ -541,13 +557,14 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
     if item.title != job.new.name {
         Arc::make_mut(&mut job).new.name.clone_from(&item.title);
     }
+    let done = |line| success(s, &id, message(s, &job, line), makes && !job.picks);
     let notice = match end {
         Ok(has) => {
             let mut event = counted(has, job.new.songs.len());
             if wish.counts().uncertain > 0 {
                 event = tr!("{}. Check which songs are missing.", event);
             }
-            message(s, &job, event).done()
+            done(event)
         }
         // All writes finished. Opening this playlist can verify it without
         // offering to add songs again.
@@ -556,7 +573,7 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
                 menus::failed(s, &job.new.name, tr!("Couldn't check the playlist."), &e)
                     .covers(s, [job.art.as_deref()])
             } else {
-                message(s, &job, tr!("In your library").to_owned()).done()
+                done(tr!("In your library").to_owned())
             }
         }
         Err(halt) => {
@@ -587,21 +604,7 @@ fn ended(s: &mut State, mut job: Arc<Job>, wish: Wish, makes: bool, end: Result<
             return;
         }
     };
-    if makes && !job.picks {
-        announce_creation(s, item, notice, move |s| take_back(s, &job, id.clone()));
-    } else {
-        announce(s, item, notice, false);
-    }
-}
-
-/// The playlist goes again.
-fn take_back(s: &mut State, job: &Arc<Job>, id: PlaylistId) {
-    let (source, name, job) = (job.source.clone(), job.new.name.clone(), job.clone());
-    unmake(s, source, id, name, move |s, _| {
-        let line = menus::in_library(false).to_owned();
-        let message = message(s, &job, line).gone();
-        s.tell(message);
-    });
+    announce(s, item, notice, false);
 }
 
 /// For pictures: the form as it is after this much of the list came.

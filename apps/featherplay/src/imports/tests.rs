@@ -52,6 +52,7 @@ fn a_resumed_import_appears_in_both_playlist_lists() {
     assert!(rows.complete && rows.rows.iter().any(|row| row.id.0 == *id));
     assert!(!crate::playlists::made(&rt.state, id));
     assert!(rt.find_by_role("button", "Undo").is_err());
+    assert!(rt.find_by_role("button", "Delete…").is_err());
 }
 
 #[test]
@@ -545,6 +546,7 @@ fn renaming_a_playlist_and_undoing_it_keep_the_import_in_step() {
     );
     assert!(!crate::playlists::made(&rt.state, "PLcopy1"));
     assert!(rt.find_by_role("button", "Undo").is_err());
+    assert!(rt.find_by_role("button", "Delete…").is_err());
 }
 
 #[test]
@@ -675,10 +677,13 @@ fn a_file_becomes_a_playlist_with_the_songs_a_person_chose() {
         Some(("Night drives", true))
     );
     assert!(rt.find("notice-open").is_some());
-    // Undo takes the playlist back, and not the answers.
-    rt.click("notice-act");
+    press(&mut rt, "notice-act");
+    assert_eq!(stands(&rt.state), Some(Stand::Written));
+    assert!(rt.find("playlist-delete-confirm").is_some());
+    press(&mut rt, "playlist-delete-confirm");
     until(&mut rt, |s| stands(s) == Some(Stand::Done));
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    assert!(rt.state.imports.wish().unwrap().deleted);
     assert_eq!(rt.state.imports.wish().unwrap().counts().ready, 5);
 }
 
@@ -957,7 +962,7 @@ fn check_again(error: ApiError) {
 
 /// The form is open for one playlist while another one makes itself. It keeps what a person
 /// put in, says what it waits for, and works after that. Whatever was made by hand is not made
-/// again when it is taken back.
+/// again after it is deleted.
 #[test]
 fn a_form_waits_for_the_playlist_that_makes_itself() {
     let _scope = HeadlessScopeGuard::enter();
@@ -985,7 +990,9 @@ fn a_form_waits_for_the_playlist_that_makes_itself() {
     until(&mut rt, |s| stands(s) == Some(Stand::Written));
     assert_eq!(names(&book), ["Rainy Sundays", "Mine"]);
 
-    rt.click("notice-act");
+    assert!(rt.find_by_role("button", "Delete…").is_ok());
+    press(&mut rt, "notice-act");
+    press(&mut rt, "playlist-delete-confirm");
     until(&mut rt, |s| stands(s) == Some(Stand::Done));
     rt.update(|s, _| write::next(s));
     wait(&mut rt, Duration::from_millis(300));
@@ -1539,8 +1546,9 @@ fn a_stopped_search_offers_to_add_to_the_playlist_it_made() {
     assert!(rt.state.imports.wish().unwrap().songs[2].added());
     assert!(
         rt.find_by_role("button", "Undo").is_err(),
-        "adding a song offered to delete the playlist"
+        "adding a song offered to undo creation"
     );
+    assert!(rt.find_by_role("button", "Delete…").is_err());
     assert!(rt.find_by_role("button", "Open").is_ok());
     press(&mut rt, "notice-act");
     assert_eq!(crate::browse::playlist_id(&rt.state).unwrap().0, "PLcopy1");

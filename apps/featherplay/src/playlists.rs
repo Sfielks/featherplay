@@ -17,7 +17,6 @@ use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary
 use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, el, row};
 
 use crate::messages::{self, Message};
-use crate::ui::parts::Glyph;
 use crate::ui::{Icon, button, icon_button};
 use crate::{Page, State, browse, menus};
 
@@ -68,9 +67,6 @@ enum Edit {
     /// A rename or deletion is pending, then leaves a notice.
     Pending,
     Told(u64),
-    /// Only this short notice can undo the creation.
-    Created(u64),
-    Changed,
 }
 
 struct Leaving {
@@ -400,36 +396,11 @@ pub(crate) fn making(s: &mut State) -> Option<&mut crate::imports::Making> {
     }
 }
 
-/// The playlist of an import goes again.
-pub(crate) fn unimport(
-    s: &mut State,
-    id: PlaylistId,
-    name: String,
-    then: impl FnOnce(&mut State) + Send + 'static,
-) {
-    unmake(s, s.source(), id, name, |s, name| {
-        let message = Message::of(name, menus::in_library(false));
-        s.tell(message.glyph(Glyph::Note).gone());
-        then(s);
-    });
-}
-
 pub(crate) fn editing(s: &State, id: &str) -> bool {
     matches!(
         s.playlists.edits.get(bare_playlist_id(id)),
         Some(Edit::Pending)
     )
-}
-
-/// A song edit may arrive silently, even before the create operation's final count.
-pub(crate) fn edited(s: &mut State, id: &PlaylistId) {
-    let key = bare_playlist_id(&id.0);
-    match s.playlists.edits.get(key) {
-        Some(Edit::Created(number)) => s.withdraw(*number),
-        None if s.playlists.copying.is_some() || crate::imports::writes(s) => {}
-        _ => return,
-    }
-    s.playlists.edits.insert(key.into(), Edit::Changed);
 }
 
 fn edit_request<
@@ -445,44 +416,12 @@ fn edit_request<
     if editing(s, &key) || s.browse.saves.gone(&key) || !menus::current(s, &source) {
         return;
     }
-    if let Some(Edit::Told(notice) | Edit::Created(notice)) =
-        s.playlists.edits.insert(key.clone(), Edit::Pending)
-    {
+    if let Some(Edit::Told(notice)) = s.playlists.edits.insert(key.clone(), Edit::Pending) {
         s.withdraw(notice);
     }
     menus::request(s, source, work, move |s, result| {
         done(s, result);
         s.playlists.edits.insert(key, Edit::Told(s.messages.last()));
-    });
-}
-
-fn unmake(
-    s: &mut State,
-    source: Arc<Source>,
-    id: PlaylistId,
-    name: String,
-    then: impl FnOnce(&mut State, String) + Send + 'static,
-) {
-    if !matches!(
-        s.playlists.edits.get(bare_playlist_id(&id.0)),
-        Some(Edit::Created(_))
-    ) {
-        return;
-    }
-    let list = id.clone();
-    let work = move |src: Arc<Source>| async move { src.delete_playlist(&list).await };
-    let key = bare_playlist_id(&id.0).to_owned();
-    edit_request(s, source, key, work, move |s, result| match result {
-        Ok(()) => {
-            dialog::gone(s, &dialog::named(&id.0, &name));
-            then(s, name);
-        }
-        Err(e) => s.tell(menus::failed(
-            s,
-            &name,
-            tr!("Couldn't delete the playlist."),
-            &e,
-        )),
     });
 }
 
@@ -554,7 +493,6 @@ fn take_out(
     let work = move |src: Arc<Source>| async move { src.remove_from_playlist(&to, &added).await };
     menus::request(s, source, work, move |s, result| match result {
         Ok(()) => {
-            edited(s, &id);
             refresh(s, &id);
             let gone = songs.iter().map(|song| song.id.clone());
             s.playlists.marks.went(&id, gone);
@@ -749,24 +687,6 @@ pub(crate) fn confirmed(
     Some(list)
 }
 
-/// Only a fresh, successful creation can offer to delete the entire playlist.
-pub(crate) fn announce_creation(
-    s: &mut State,
-    list: PlaylistSummary,
-    message: Message,
-    undo: impl Fn(&mut State) + 'static,
-) {
-    let key = bare_playlist_id(&list.id.0).to_owned();
-    if !message.succeeded() || s.playlists.edits.contains_key(&key) {
-        announce(s, list, message, false);
-        return;
-    }
-    announce(s, list, message.act(s.tr("Undo"), undo), false);
-    s.playlists
-        .edits
-        .insert(key, Edit::Created(s.messages.last()));
-}
-
 pub(crate) fn announce(s: &mut State, list: PlaylistSummary, message: Message, open_now: bool) {
     let origin = s.source();
     let open = move |s: &mut State| {
@@ -846,7 +766,6 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                     ));
                     restore(s, *id, playlist);
                 } else {
-                    edited(s, playlist);
                     let gone = items.iter().map(|item| item.track.clone());
                     s.playlists.marks.went(playlist, gone);
                     s.browse.forget_playlist(playlist);

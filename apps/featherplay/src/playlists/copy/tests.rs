@@ -6,69 +6,59 @@ use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 use super::*;
 
 #[test]
-fn a_failed_count_cannot_delete_a_copy_after_a_later_save() {
+fn a_copy_notice_cannot_delete_a_song_while_its_reply_is_on_the_way() {
     let _scope = HeadlessScopeGuard::enter();
-    let (mut rt, book, songs) = page(Book {
-        check_failure: Some(ApiError::ConsentRequired),
-        ..Book::default()
-    });
+    let (mut rt, _, songs) = page(Book::default());
     copied(&mut rt);
-    book.lock().unwrap().check_failure = None;
     let id = PlaylistId("PLcopy1".into());
     let mut extra = songs[0].clone();
     extra.id = TrackId("later".into());
-    rt.update(|s, _| {
+    let reply = rt.state.hold_reply(|s| {
         let name = s.home.sidebar_playlist(&id.0).unwrap().0.to_owned();
         marks::put(s, s.source(), (id.clone(), name), vec![extra], vec![]);
     });
-    until(&mut rt, |s| {
-        s.said().is_some_and(|text| text.contains("Saved to"))
-    });
     assert_eq!(
         rt.state.transport.catalog.fixtures().unwrap().added(&id),
-        vec![TrackId("later".into())]
+        [TrackId("later".into())]
     );
-    rt.pointer_move(4., 4.);
-    for time in [0.1, 0.1, 12., 0.1, 0.1, 600., 0.1] {
-        rt.frame(time);
-    }
-    if rt.find("notice-copy-undo").is_some() {
-        rt.click("notice-copy-undo");
-        until(&mut rt, |s| s.browse.saves.gone("PLcopy1"));
-    }
-    assert!(
-        rt.state.home.sidebar_playlist("PLcopy1").is_some(),
-        "an old Undo deleted the playlist after a later song was saved"
-    );
-    assert!(rt.find_by_role("button", "Open in browser").is_ok());
-    assert!(rt.find_by_role("button", "Undo").is_err());
+    rt.frame(0.1);
+    rt.click("notice-act");
+    until(&mut rt, |s| !editing(s, "PLcopy1"));
+    assert!(!rt.state.browse.saves.gone("PLcopy1"));
+    rt.click("playlist-keep");
+    reply(&mut rt.state);
+    rt.frame(0.1);
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    assert!(rt.find_by_role("button", "Undo").is_ok());
 }
 
 #[test]
-fn a_confirmed_move_retires_the_creation_undo() {
-    let mut s = crate::probe::start("playlist", true).unwrap();
-    let list = browse::playlist(&s).unwrap();
-    let new = New {
-        name: list.summary.title.clone(),
-        privacy: PlaylistPrivacy::Private,
-        songs: list.tracks.iter().map(|t| t.id.clone()).collect(),
-    };
-    let mut wish = Wish::copy(&new);
-    wish.writing.as_mut().unwrap().id = Some(list.summary.id.clone());
-    let n = new.songs.len();
-    let job = Arc::new(Job {
-        source: s.source(),
-        art: None,
-        new,
-        picks: false,
+fn a_copy_with_an_extra_song_asks_to_delete_by_its_current_name() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, songs) = page(Book {
+        takes: Duration::from_millis(100),
+        ..Book::default()
     });
-    ended(&mut s, job, wish, true, Ok(n));
-    let notice = s.messages.last();
-    assert!(s.tells(notice));
-    let source = browse::playlist_source(&s).unwrap();
-    let reply = s.hold_reply(|s| assert!(reorder::by_key(s, source, &[0], &Key::Down, None)));
-    reply(&mut s);
-    assert!(!s.tells(notice));
+    rt.click("playlist-submit");
+    until(&mut rt, |_| !book.lock().unwrap().made.is_empty());
+    assert!(rt.state.playlists.copying.is_some());
+    book.lock().unwrap().made[0]
+        .2
+        .push(TrackId("added-by-hand".into()));
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    assert!(
+        rt.state
+            .said()
+            .unwrap()
+            .contains(&counted(songs.len() + 1, songs.len()))
+    );
+    let id = PlaylistId("PLcopy1".into());
+    rt.update(|s, _| crate::home::playlist_changed(s, &id, Some("After hours")));
+    rt.click("notice-act");
+    until(&mut rt, |s| !editing(s, "PLcopy1"));
+    assert!(!rt.state.browse.saves.gone("PLcopy1"));
+    assert!(matches!(&rt.state.playlists.dialog.as_ref().unwrap().mode,
+        Mode::Delete(target) if target.id == id && target.title == "After hours"));
 }
 
 /// The page of a playlist with doubles in it, and an account that writes down what it gets.
@@ -103,7 +93,7 @@ fn copied(rt: &mut Runtime<State>) -> String {
 }
 
 #[test]
-fn a_copy_has_the_order_that_was_chosen_and_undo_takes_it_back() {
+fn a_copy_has_the_order_that_was_chosen_and_delete_asks_first() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, songs) = page(Book::default());
     let name = rt.state.playlists.draft.text.clone();
@@ -126,11 +116,15 @@ fn a_copy_has_the_order_that_was_chosen_and_undo_takes_it_back() {
     rt.click("notice-open");
     rt.frame(0.5);
     assert_eq!(browse::playlist_id(&rt.state), Some(&new));
+    assert!(rt.find_by_role("button", "Delete…").is_ok());
     rt.click("notice-act");
+    rt.frame(0.1);
+    assert!(rt.state.playlists.created.contains(&new));
+    rt.click("playlist-delete-confirm");
     until(&mut rt, |s| !s.playlists.created.contains(&new));
     assert!(rt.state.home.sidebar_playlist(&new.0).is_none());
     let said = rt.state.said().unwrap();
-    assert_eq!(said, format!("{name}: Removed from your library"));
+    assert_eq!(said, format!("{name}: Playlist deleted"));
 }
 
 /// The number is the one that the playlist has, and a lost answer makes no second one.
@@ -190,6 +184,7 @@ fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
     let count = counted(book.made[0].2.len(), songs.len());
     assert!(rt.state.said().unwrap().contains(&count));
     assert!(rt.find_by_role("button", "Undo").is_err());
+    assert!(rt.find_by_role("button", "Delete…").is_err());
 }
 
 /// What can't be copied is said before, and a list that did not come whole is not copied.
@@ -430,6 +425,7 @@ fn the_final_count_offers_consent_or_sign_in_without_another_write() {
         assert!(rt.find_by_role("button", "Add the rest").is_err());
         assert!(rt.find_by_role("button", "Open").is_ok());
         assert!(rt.find_by_role("button", "Undo").is_err());
+        assert!(rt.find_by_role("button", "Delete…").is_err());
         rt.find_by_role("button", action).is_ok()
     });
     assert_eq!(actions, [true, true]);

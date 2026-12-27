@@ -475,7 +475,6 @@ fn told(
         return;
     }
     if !added.is_empty() {
-        edited(s, &id);
         crate::home::filled(s, &id, &name);
     }
     refresh(s, &id);

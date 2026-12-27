@@ -140,10 +140,6 @@ impl Message {
         }
     }
 
-    pub(crate) fn succeeded(&self) -> bool {
-        self.mark == Mark::Done
-    }
-
     pub(crate) fn done(self) -> Self {
         Self {
             mark: Mark::Done,
@@ -222,7 +218,7 @@ impl Message {
         self.button("notice-act", name, strong, act)
     }
 
-    /// Opening a copy or import still leaves time to undo it.
+    /// Opening a copy or import leaves the other action available.
     pub(crate) fn open(self, name: String, act: impl Fn(&mut State) + 'static) -> Self {
         if self.acts.is_empty() {
             self.act(name, act)
