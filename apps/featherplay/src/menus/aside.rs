@@ -14,8 +14,8 @@ use rune::{El, HasPopup, Key, KeyEvent, Live, Mods, PointerEvent, Tx, col, el};
 use super::Pick;
 use crate::browse::sleeve;
 use crate::playlists::marks::{self, Holds};
-use crate::ui::parts::Glyph;
 use crate::ui::parts::pop::{self, Aimed as _, Entry as _, Pop, meant};
+use crate::ui::parts::{Glyph, menu};
 use crate::ui::{body, hit, meta};
 use crate::{State, chrome, playlists};
 
@@ -564,7 +564,8 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         .w(rect[2])
         .h(rect[3])
         .padding(PAD)
-        .child(crate::ui::parts::menu::guarded(rows))
+        .child(menu::guarded(rows))
+        .child(menu::reveal_on_resize(SCROLL, high))
         .hit()
         .on_pointer_move_local(arrived)
         .on_key_preview(step);

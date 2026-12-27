@@ -38,7 +38,15 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
-pub(crate) fn reveal(scope: &str, tx: &mut rune::Tx) {
+// Reveal in the resize frame, before drawing. A layout report comes one frame later.
+pub(crate) fn reveal_on_resize(scope: &'static str, high: f32) -> El {
+    el().key(format!("{scope}-height-{high}"))
+        .absolute(0., 0.)
+        .size(0., 0.)
+        .on_mount(move |_: &mut State, tx| reveal(scope, tx))
+}
+
+fn reveal(scope: &str, tx: &mut rune::Tx) {
     tx.live_only();
     if tx.focus_within(scope)
         && let Some(row) = tx.focused()

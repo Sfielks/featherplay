@@ -495,13 +495,7 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                 .child(header.pr(24.)),
         )
         .child(list)
-        // Reveal in the resize frame, before drawing. A layout report comes one frame later.
-        .child(
-            el().key(format!("picker-height-{height}"))
-                .absolute(0., 0.)
-                .size(0., 0.)
-                .on_mount(|_: &mut State, tx| menu::reveal("playlist-destinations", tx)),
-        )
+        .child(menu::reveal_on_resize("playlist-destinations", height))
         .child(close.absolute(frame_parts::wide(width) - 48., 16.))
         .on_key_preview(|s: &mut State, event, tx| {
             if event.key == Key::Escape && menus::picked_track(s).is_some() {

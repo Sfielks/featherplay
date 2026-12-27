@@ -304,6 +304,24 @@ fn a_narrow_window_has_the_dialog_and_few_playlists_have_no_way_to_all() {
 }
 
 #[test]
+fn the_shortcuts_keep_the_focus_in_view_on_resize() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = menu(7, 1100.);
+    rt.update(|_, tx| tx.focus(ROW, true));
+    rt.frame(0.);
+    press(&mut rt, Key::Right);
+    press(&mut rt, Key::End);
+    rt.settle_all();
+    rt.set_viewport((1100., 400.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(rt.presented_focus_key(), Some(ALL));
+    let [_, top, _, high] = rt.presented(SCROLL).unwrap().0;
+    let [_, y, _, h] = rt.presented(ALL).unwrap().0;
+    assert!(y >= top && y + h <= top + high, "{y}+{h} in {top}+{high}");
+}
+
+#[test]
 fn it_lies_beside_the_menu_and_above_the_player() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = menu(7, 840.);
