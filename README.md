@@ -1,10 +1,9 @@
 <!--
-  Pictures in .github/readme/: the demo fixtures' free-licence songs (CC BY, credited under
-  Features) with featherplay's own covers and a made-up account, as on the website, and the
-  songs' whole lengths, albums and lyrics, as the website plays them. The hero and the tiles
-  show the interface before the move to Rune. Older pictures in that folder stay for the
-  site, the release notes and the social preview, but aren't shown here. Pictures with songs
-  or covers we don't own don't go in this README.
+  The hero and tiles in .github/readme/ come from the Rune probe's offscreen snapshots
+  (see CONTRIBUTING.md). Use the demo fixtures only, with featherplay's own covers,
+  the made-up Listener account and the CC BY songs and lyrics credited under Features.
+  The hero shows still-lyrics at 1600 x 1037, 136 seconds into California Lullabye.
+  Older pictures stay in that folder for the site, release notes and social preview.
 
   The three figures under the pitch and the How light? table are the same measurement: change
   them together, with site/src/data/numbers.ts.
@@ -42,12 +41,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset=".github/readme/hero-lyrics-light.png">
-    <img src=".github/readme/hero-lyrics-dark.png" width="100%" alt="featherplay's Now playing: the song's cover large on the left, Up next beside it with the songs to come, the frosted player bar along the bottom.">
+    <img src=".github/readme/hero-lyrics-dark.png" width="100%" alt="Now playing highlights the current line of California Lullabye between the sunset cover and the Up next queue. Playback controls run along the bottom.">
   </picture>
 </p>
 
 <p align="center">
-  <sub>featherplay 0.11.0 playing a song on Windows &nbsp;·&nbsp; <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub>
+  <sub>Now playing with synced lyrics and Up next in the new Rune interface</sub><br>
+  <sub>Measured with featherplay 0.11.0 playing a song on Windows &nbsp;·&nbsp; <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub>
 </p>
 
 featherplay plays your YouTube Music library, playlists, search and radio in one small native
@@ -63,8 +63,8 @@ Free and open source under the [MIT licence](LICENSE).
 
 The [feature guide](docs/features.md) covers the new [Rune](https://github.com/anomalyco/rune)
 interface, from [importing a playlist](docs/features.md#import-a-playlist) to
-[replaying an earlier song](docs/features.md#up-next). The screenshots here show the
-previous interface.
+[replaying an earlier song](docs/features.md#up-next). The screenshots use featherplay's
+demo library.
 
 > [!NOTE]
 > **Unofficial.** featherplay isn't made, endorsed or supported by Google or YouTube. It uses
@@ -164,15 +164,15 @@ If you still use 0.11.1, see the
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-lyrics.png" width="100%" alt="Now playing with synced lyrics beside the cover: the line being sung glows, the lines around it fade.">
-      <h3>Lyrics, up close</h3>
+      <img src=".github/readme/tile-lyrics.png" width="100%" alt="The current line of Invisible Light glows beside the blue cover as the surrounding lyrics fade.">
+      <h3>Follow the lyrics</h3>
       Synced lyrics from LRCLIB or YouTube Music, in the cover's colour. Click a line to jump
       there. Word-by-word timing, a translation, Latin letters for other scripts,
       karaoke, and a strip over other apps when you want them.
     </td>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-library.png" width="100%" alt="Library's Albums as a grid of covers, with the sidebar and its playlists beside it.">
-      <h3>Your whole library</h3>
+      <img src=".github/readme/tile-library.png" width="100%" alt="Library shows five playlists in a grid with cover art and song counts, and lists them in the sidebar.">
+      <h3>Browse your library</h3>
       Search, Home, artists, albums and radio without an account. Sign in for Library,
       Liked songs, History and podcasts. Make a playlist, copy one or
       <a href="docs/features.md#import-a-playlist">bring one over from another service</a>.
@@ -180,14 +180,14 @@ If you still use 0.11.1, see the
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-windows.png" width="100%" alt="The tray's mini player: synced lyrics above the song and its controls.">
-      <h3>Fits into Windows</h3>
+      <img src=".github/readme/tile-windows.png" width="100%" alt="The mini player shows five lines of Invisible Light above the cover, progress bar and playback controls.">
+      <h3>Play from the Windows tray</h3>
       Media keys, the Windows media overlay and taskbar buttons. A click on the tray icon opens
       a mini player with lyrics, and closing the window can keep it playing there.
     </td>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-sharing.png" width="100%" alt="Settings > Discord: the preview of the status your friends see while a song plays.">
-      <h3>Everything you'd miss, kept</h3>
+      <img src=".github/readme/tile-sharing.png" width="100%" alt="Discord status preview for Origami with the cover, a progress bar and a Play song button.">
+      <h3>Share what you're playing</h3>
       Scrobbling to Last.fm, ListenBrainz or both, Discord status, SponsorBlock
       for the talking in music videos, and a <a href="#local-api">local API</a> for Stream Deck
       and overlays. Built in, no add-ons to find.
@@ -195,15 +195,15 @@ If you still use 0.11.1, see the
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-sound.png" width="100%" alt="The equalizer, open over Settings: five bands from 60 Hz to 12 kHz, each set to its own level, with the song playing in the bar below.">
-      <h3>Shape the sound</h3>
+      <img src=".github/readme/tile-sound.png" width="100%" alt="The five-band equalizer with the Vocal preset selected, boosting 1 kHz and 4 kHz.">
+      <h3>Adjust the equalizer</h3>
       An equalizer with presets or five bands of your own, Even out loudness, Match song
       volumes, Skip silence, Crossfade, and speed from 0.5× to 2× at
       the same pitch.
     </td>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-themes.png" width="100%" alt="The same playlist in three themes side by side: Dark, Light and Catppuccin Mocha.">
-      <h3>Make it yours</h3>
+      <img src=".github/readme/tile-themes.png" width="100%" alt="The Quiet hours playlist in Dark, Light and Catppuccin Mocha, side by side.">
+      <h3>Choose a theme</h3>
       Dark, light or System, an accent from the cover or one you pick, themes such as
       Catppuccin, Dracula, Nord and Gruvbox, or <a href="docs/themes.md">your own</a>.
       Optional Mica and Mica Alt backgrounds on Windows 11 22H2 or later.
