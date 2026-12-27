@@ -667,6 +667,75 @@ mod tests {
 
     #[cfg(feature = "probe")]
     #[test]
+    fn song_cards_and_rows_drag_one_song_to_up_next_and_still_play_on_click() {
+        use featherplay_controller::controller::{Action, QueueAction};
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        crate::home::lengthen(&mut s);
+        let mut song = s.home_song(1, 0).unwrap().clone();
+        song.id.0 = "card-only".into();
+        s.home.feed.shelves[0].items[0] = HomeItem::Track(song);
+        let mut rt = crate::browse::tests::window(s, (1280., 1440.));
+        let mut sent = rt.state.transport.capture_actions();
+        let mut edits = || {
+            std::iter::from_fn(|| sent.try_recv().ok())
+                .filter_map(|a| match a {
+                    Action::QueueFrom(edit, ..) => Some(edit),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for shelf in [0, 1] {
+            let key = &format!("home-card-{shelf}-0");
+            let song = rt.state.home_song(shelf, 0).unwrap().clone();
+            let (x, y) = rt.find(key).unwrap();
+            let arrow = rt.find(&format!("shelf-next-{shelf}")).unwrap();
+            let to = rt.find("queue").unwrap();
+            rt.pointer_down(x, y);
+            rt.frame(0.02);
+            rt.pointer_move(x + 12., y);
+            rt.frame(0.02);
+            assert!(rt.active_app_drag().is_some(), "{key}");
+            rt.pointer_move(arrow.0, arrow.1);
+            rt.frame(0.5);
+            assert_eq!(rt.find(key), Some((x, y)));
+            rt.pointer_move(to.0, to.1);
+            rt.frame(0.1);
+            rt.pointer_up(to.0, to.1);
+            rt.frame(0.1);
+            assert!(
+                matches!(
+                    &edits()[..],
+                    [QueueAction::Insert { tracks, gap: None }] if tracks.as_slice() == std::slice::from_ref(&song)
+                ),
+                "{key}"
+            );
+            rt.click(key);
+            rt.frame(0.);
+            assert!(
+                matches!(
+                    &edits()[..],
+                    [QueueAction::PlayFrom { tracks, .. }] if tracks.as_slice() == std::slice::from_ref(&song)
+                ),
+                "{key}"
+            );
+
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.1);
+            assert!(crate::menus::popup_open(&rt.state), "{key}");
+            rt.key(rune::Key::Escape.into());
+            rt.key_up(rune::Key::Escape.into());
+            rt.frame(0.3);
+            rt.wheel_event(rune::WheelEvent::new(-65., 0.).at(x, y).precise(true));
+            rt.frame(0.2);
+            rt.frame(0.4);
+            assert_eq!(rt.state.home.offsets.borrow()[&shelf].page(), 1);
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
     fn only_a_rested_song_card_hints_and_only_the_grid_prepares() {
         use featherplay_controller::controller::Action;
         use rune::tooling::HeadlessScopeGuard;

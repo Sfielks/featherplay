@@ -199,7 +199,7 @@ pub(crate) fn lifts(
     })
 }
 
-/// A single cover outside Library. Look it up again at the drag threshold
+/// A single cover or song row outside Library. Look it up again at the drag threshold
 /// so a replaced page or account cannot supply different songs.
 pub(crate) fn cover(
     tile: El,
@@ -207,7 +207,7 @@ pub(crate) fn cover(
     current: impl Fn(&State) -> Option<(Arc<Source>, &HomeItem)> + Clone + 'static,
     menu: impl Fn(&mut State) + Clone + 'static,
 ) -> El {
-    if !matches!(item, HomeItem::Album(_) | HomeItem::Playlist(_)) {
+    if matches!(item, HomeItem::Artist(_)) {
         return tile;
     }
     let id = format!("{} {}", tile.key_ref().unwrap_or_default(), card_id(item));
