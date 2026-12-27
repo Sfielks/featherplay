@@ -162,6 +162,7 @@ fn a_file_is_read_as_a_person_would() {
         ("a.m3u", "C:\\Users\\Me\\Music\\01 - Ana - Song.mp3\n", song, 0),
         ("a.m3u", "#EXTM3U\n/home/me/Ana - Song.flac\n", song, 0),
         ("a.m3u8", "#EXTM3U\nhttps://example.invalid/listen.mp3?ticket=TEST_ONLY\nfile:///home/me/PRIVATE.flac\nAna%20-%20Song.flac\n", song, 2),
+        ("a.m3u", "x/Ana & Bo - Song #3.mp3\nx/part&PRIVATE.ts\n", "Song #3 | Ana & Bo |  |  |  | ", 1),
         ("a.m3u", "# mine\n#EXTINF:200,Ana - Song\n/home/me/x/y.mp3\n", long, 0),
         ("a.m3u", "#EXTINF:200 tvg-logo=\"https://example.invalid/a,PRIVATE\",Ana - Song\nhttps://example.invalid/b", long, 0),
         ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",

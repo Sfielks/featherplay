@@ -592,9 +592,12 @@ fn network(text: &str) -> bool {
 }
 
 /// An untitled M3U entry can be a relative stream reference. Only plain disk
-/// paths supply names. A Windows drive letter isn't a URI scheme.
+/// paths supply names. A Windows drive letter isn't a URI scheme, and no address has a
+/// space before its signs, as "Simon & Garfunkel" and "Song #3" do.
 fn disk_path(path: &str) -> bool {
-    !path.contains(['?', '#', '&', '='])
+    let sign = |(at, _)| !path[..at].ends_with(' ');
+    !path.contains(['?', '='])
+        && !path.match_indices(['#', '&']).any(sign)
         && !path.starts_with("//")
         && !network(path)
         && scheme(path).is_none_or(|(name, rest)| name.len() == 1 && rest.starts_with(['/', '\\']))

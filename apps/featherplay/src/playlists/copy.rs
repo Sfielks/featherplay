@@ -3,7 +3,7 @@
 //! before, and a list that did not come whole is not copied. One copy is made at a time.
 use std::ops::ControlFlow;
 
-use featherplay_controller::playlist_import::{Item, Wish};
+use featherplay_controller::playlist_import::{Delivery, Item, Wish};
 use featherplay_controller::playlist_tools::{PlaylistSort, SortDirection, visible_order};
 use featherplay_controller::playlist_write::{self as write, Halt, New, Unmade};
 use featherplay_ytm::{ApiError, PlaylistPart};
@@ -421,7 +421,7 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
     let ids = wish
         .songs
         .iter()
-        .filter(|i| i.added())
+        .filter(|i| matches!(i.delivery, Delivery::Sent { .. }))
         .filter_map(Item::track)
         .map(|t| t.id.clone());
     s.playlists.marks.came(&id, ids);
