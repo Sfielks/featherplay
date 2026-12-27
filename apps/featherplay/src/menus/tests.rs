@@ -733,10 +733,33 @@ fn a_double_click_out_of_a_song_menu_or_back_into_it_acts_once() {
         rt.pointer_down(add.0, add.1);
         rt.pointer_up(add.0, add.1);
         rt.frame(0.1);
-        assert!(rt.find("aside-list-0").is_some());
+        assert!(rt.find("aside-list-PLown0").is_some());
         press(&mut rt, Key::Escape);
         assert!(rt.find("song-add").is_some());
     }
+}
+
+#[test]
+fn a_song_menu_opened_by_right_click_takes_an_immediate_press() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("album", true).unwrap();
+    let mut rt = crate::probe::reduced(state, (1100., 760.));
+    let (x, y) = rt.find("browse-row-0-0").unwrap();
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.);
+    let (x, y) = rt.find("song-enqueue").unwrap();
+    let mut actions = rt.state.transport.capture_actions();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(!visible(&rt.state));
+    assert!(
+        std::iter::from_fn(|| actions.try_recv().ok())
+            .any(|act| matches!(act, Action::QueueFrom(QueueAction::Enqueue(_), _, _)))
+    );
 }
 
 #[test]

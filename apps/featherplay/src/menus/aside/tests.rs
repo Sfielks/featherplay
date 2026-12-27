@@ -140,7 +140,7 @@ fn crossing_the_row_opens_nothing_and_resting_on_it_does() {
 #[test]
 fn the_way_to_it_keeps_it_open_and_any_other_row_closes_it() {
     let _scope = HeadlessScopeGuard::enter();
-    for last in [format!("{LIST}0"), ALL.to_owned()] {
+    for last in [format!("{LIST}PLAutumn"), ALL.to_owned()] {
         for seconds in [0.2, 0.6, 1.8] {
             let mut rt = opened(7);
             let from = middle(&rt, ROW);
@@ -174,6 +174,25 @@ fn the_way_to_it_keeps_it_open_and_any_other_row_closes_it() {
 }
 
 #[test]
+fn a_deleted_shortcut_does_not_hand_its_press_to_the_next_playlist() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = opened(3);
+    let [x, y] = middle(&rt, "aside-list-PLAutumn");
+    rt.pointer_move(x, y);
+    rt.update(|s, _| {
+        s.browse.saves.edit("PLAutumn", None);
+        destinations_changed(s);
+    });
+    rt.frame(0.);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(is_open(&rt));
+    assert!(written(&rt.state, "Bridges").is_empty());
+    assert_eq!(middle(&rt, "aside-list-PLBridges"), [x, y]);
+}
+
+#[test]
 fn a_ticked_one_takes_nothing_and_another_takes_the_song_the_menu_is_of() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = opened(7);
@@ -181,11 +200,14 @@ fn a_ticked_one_takes_nothing_and_another_takes_the_song_the_menu_is_of() {
     crate::playlists::marks::has(&mut rt.state, "PLBridges");
     rt.update(|_, _| {});
     rt.frame(0.);
-    let ticked = |i| rt.presented(&format!("{LIST}{i}-tick")).unwrap().1 > 0.5;
-    assert_eq!([0, 1, 2].map(ticked), [false, true, false]);
+    let ticked = |name| rt.presented(&format!("{LIST}PL{name}-tick")).unwrap().1 > 0.5;
+    assert_eq!(
+        ["Autumn", "Bridges", "Coffee"].map(ticked),
+        [false, true, false]
+    );
     let spoken = rt.find_by_role("menuitem", "Bridges, already added");
     assert!(spoken.is_ok());
-    rt.click(&format!("{LIST}1"));
+    rt.click(&format!("{LIST}PLBridges"));
     assert!(is_open(&rt), "another can't be chosen");
     assert!(written(&rt.state, "Bridges").is_empty());
     assert!(marks::tells(&rt.state, &PlaylistId("PLBridges".into())));
@@ -201,7 +223,7 @@ fn a_ticked_one_takes_nothing_and_another_takes_the_song_the_menu_is_of() {
         ));
     });
     rt.frame(0.);
-    rt.click(&format!("{LIST}0"));
+    rt.click(&format!("{LIST}PLAutumn"));
     assert!(!super::super::visible(&rt.state));
     crate::probe::wait(&mut rt.state, |s| Ok(s.said().is_some())).unwrap();
     assert_eq!(written(&rt.state, "Autumn"), [song.0]);
@@ -217,8 +239,10 @@ fn the_tick_comes_in_with_the_answer() {
     let mut rt = opened(7);
     rt.set_system_reduced_motion(false);
     stay(&mut rt, 0.5);
-    let ink = |rt: &Runtime<State>| rt.presented(&format!("{LIST}1-tick")).unwrap().1;
-    let places = |rt: &Runtime<State>| [0, 1, 2].map(|i| rt.presented(&format!("{LIST}{i}")));
+    let ink = |rt: &Runtime<State>| rt.presented(&format!("{LIST}PLBridges-tick")).unwrap().1;
+    let places = |rt: &Runtime<State>| {
+        ["Autumn", "Bridges", "Coffee"].map(|name| rt.presented(&format!("{LIST}PL{name}")))
+    };
     let (before, rows) = (ink(&rt), places(&rt));
     rt.state
         .post()
@@ -240,7 +264,7 @@ fn keys_go_in_and_come_back_to_the_row() {
     rt.frame(0.);
     for (enter, leave) in [(Key::Right, Key::Left), (Key::Enter, Key::Escape)] {
         press(&mut rt, enter);
-        assert_eq!(rt.presented_focus_key(), Some("aside-list-0"));
+        assert_eq!(rt.presented_focus_key(), Some("aside-list-PLAutumn"));
         press(&mut rt, leave.clone());
         assert_eq!(rt.presented_focus_key(), Some(ROW), "after {leave:?}");
         assert!(!is_open(&rt) && super::super::song_open(&rt.state));
@@ -248,10 +272,10 @@ fn keys_go_in_and_come_back_to_the_row() {
     press(&mut rt, Key::Right);
     for (key, to) in [
         (Key::Up, ALL),
-        (Key::Home, "aside-list-0"),
+        (Key::Home, "aside-list-PLAutumn"),
         (Key::End, ALL),
-        (Key::Down, "aside-list-0"),
-        (Key::Text("d".into()), "aside-list-3"),
+        (Key::Down, "aside-list-PLAutumn"),
+        (Key::Text("d".into()), "aside-list-PLDusk"),
         (Key::Text("n".into()), NEW),
     ] {
         press(&mut rt, key);
@@ -365,11 +389,14 @@ fn the_way_is_a_wedge_to_both_corners() {
 }
 
 /// The song menu of `menu`, with its movement, in the frame that asked for it.
-fn moving(high: f32) -> Runtime<State> {
+fn moving(at: Option<(f32, f32)>) -> Runtime<State> {
     let mut s = crate::probe::start("queue", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    let mut rt = crate::probe::mount(s, (1100., high));
+    let mut rt = crate::probe::mount(s, (1100., 760.));
     crate::probe::ceilings::settle(&mut rt);
+    if let Some((x, y)) = at {
+        rt.pointer_move(x, y);
+    }
     rt.update(|s, tx| {
         let song = s.player.as_ref().unwrap().upcoming[1].clone();
         super::super::open(s, song, s.source());
@@ -390,14 +417,15 @@ fn a_quick_press_takes_the_entry_that_will_be_there() {
         rt.pointer_up(x, y);
         rt.frame(0.);
     };
-    let mut rt = moving(760.);
+    let mut rt = moving(None);
     stay(&mut rt, 0.6);
     let row = rt.find(ROW).unwrap();
     press(&mut rt, row);
     stay(&mut rt, 0.6);
     let new = rt.find(NEW).unwrap();
     for frames in 0..9 {
-        let mut rt = moving(760.);
+        // Open the menu right under the pointer for the first press.
+        let mut rt = moving((frames == 0).then_some(row));
         stay(&mut rt, f64::from(frames) * TICK);
         press(&mut rt, row);
         assert!(is_open(&rt), "the menu after {frames} frames");

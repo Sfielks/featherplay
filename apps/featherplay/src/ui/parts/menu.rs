@@ -38,7 +38,7 @@ pub(crate) fn on(base: El, key: &str, label: &str, trigger: &str, wide: f32) -> 
         .focus_group_wrap(true)
 }
 
-fn reveal(scope: &str, tx: &mut rune::Tx) {
+pub(crate) fn reveal(scope: &str, tx: &mut rune::Tx) {
     tx.live_only();
     if tx.focus_within(scope)
         && let Some(row) = tx.focused()
@@ -182,6 +182,7 @@ pub(crate) fn guarded(mut list: El) -> El {
         commands.push((name.clone(), press.clone()));
         item.handlers.on_press = Some(checked(&key, Some((name, opening.clone())), None, press));
         let row = std::mem::replace(item, el()).a11y_actions(&[Action::Focus, Action::Click]);
+        let row = pop::guard_row(row, &key);
         let list = key.clone();
         let initial = opening.clone();
         *item = row.chain_on_focus_change(move |_: &mut State, focused, tx| {
@@ -218,8 +219,11 @@ pub(crate) fn guarded(mut list: El) -> El {
         true
     }));
     let mount = list.handlers.on_mount.take();
-    list.handlers.on_mount = Some(Rc::new(move |s, tx| {
+    list.handlers.on_mount = Some(Rc::new(move |mut s, tx| {
         opening.set(true);
+        if let Some(s) = s.reborrow().cast::<State>() {
+            s.presses.placed(&key, tx);
+        }
         if let Some(mount) = &mount {
             mount(s, tx);
         } else {

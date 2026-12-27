@@ -215,7 +215,38 @@ fn trouble(d: &Dialog) -> Option<crate::home::Trouble> {
 fn help(s: &State, d: &Dialog) -> Option<El> {
     trouble(d)?
         .action(s, "playlist-help", false)
-        .map(|act| act.key("playlist-help").h(menus::CHOICE))
+        .map(|act| act.h(menus::CHOICE))
+}
+
+// If an answer takes the focused row away, leave the focus on the dialog.
+// Rune would otherwise give Enter to its first command, New playlist.
+pub(super) fn keep_focus(d: &Dialog, changed: bool, tx: &mut Tx) {
+    if !tx.focus_within("playlist-destinations") {
+        return;
+    }
+    let here = match tx.focused() {
+        Some(NEW) | None => true,
+        Some("playlist-retry") => d
+            .library
+            .as_ref()
+            .is_some_and(|p| !p.complete && !d.refreshing),
+        Some(key) if key.starts_with("destination:") => {
+            !changed
+                || d.library
+                    .as_ref()
+                    .is_some_and(|page| position(&page.rows, key).is_some())
+        }
+        key => key == trouble(d).and_then(|why| why.action_key("playlist-help")),
+    };
+    if !here {
+        tx.focus("actions-panel", true);
+    }
+}
+
+fn position(rows: &[PlaylistSummary], key: &str) -> Option<usize> {
+    let id = key.strip_prefix("destination:")?;
+    rows.iter()
+        .position(|row| bare_playlist_id(&row.id.0) == id)
 }
 
 // Include the fixed back button and any retry row in the same keyboard
@@ -224,12 +255,12 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
     let Some(d) = &s.playlists.dialog else {
         return false;
     };
-    let (retry, count) = match &d.library {
-        Some(page) => (!page.complete, page.rows.len()),
-        None => (false, 0),
+    let (retry, rows) = match &d.library {
+        Some(page) => (!page.complete && !d.refreshing, page.rows.as_slice()),
+        None => (false, &[][..]),
     };
-    let retry = retry && !d.refreshing;
-    let advice = trouble(d).is_some();
+    let count = rows.len();
+    let advice = trouble(d).and_then(|why| why.action_key("playlist-help"));
     let back = menus::picked_track(s).is_some();
     // Arrows move between destinations. Tab also visits Close beside Back.
     if back && event.key == Key::Tab {
@@ -251,17 +282,11 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
         Some("picker-back" | "actions-dismiss") => Some(0),
         Some("destination-new") => Some(1),
         Some("playlist-retry") if retry => Some(first + count),
-        Some("playlist-help") if advice => Some(last),
-        Some(k) => k
-            .strip_prefix("destination-")
-            .and_then(|row| row.split_once('-'))
-            .map(|(_, i)| i)
-            .and_then(|i| i.parse::<usize>().ok())
-            .filter(|&i| i < count)
-            .map(|i| first + i),
+        Some(k) if Some(k) == advice => Some(last),
+        Some(k) => position(rows, k).map(|i| first + i),
         None => None,
     };
-    let Some(next) = menus::menu_step(event, at, last + usize::from(advice)) else {
+    let Some(next) = menus::menu_step(event, at, last + usize::from(advice.is_some())) else {
         return false;
     };
     s.wheel.stop();
@@ -283,12 +308,13 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
             tx.focus_when_shown("playlist-retry", true);
         }
         i if i == last => {
-            tx.scroll_into_view("playlist-help");
-            tx.focus_when_shown("playlist-help", true);
+            let key = advice.unwrap();
+            tx.scroll_into_view(key);
+            tx.focus_when_shown(key, true);
         }
         _ => {
             let i = next - first;
-            let key = format!("destination-{}-{i}", s.playlists.revision);
+            let key = destination_key(&rows[i]);
             tx.scroll_into_view(&key);
             tx.focus_when_shown(key, true);
         }
@@ -298,6 +324,11 @@ pub(crate) fn step_picker(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool 
 
 pub(super) const COPY: &str = "playlist-copy";
 const NEW: &str = "destination-new";
+
+pub(super) fn destination_key(row: &PlaylistSummary) -> String {
+    format!("destination:{}", bare_playlist_id(&row.id.0))
+}
+
 /// A row of the picker, the most that all of them take, and the room below the last one.
 const ROW: f32 = 52.;
 const MOST: f32 = 344.;
@@ -376,7 +407,12 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                     .virtual_rows(
                         count,
                         ROW,
-                        move |_: &State, i| format!("destination-{revision}-{i}").into(),
+                        move |s: &State, i| {
+                            picker_row(s, revision, i)
+                                .map(destination_key)
+                                .unwrap_or_else(|| format!("retired-{revision}-{i}"))
+                                .into()
+                        },
                         move |s: &State, i| {
                             menu::virtual_row(
                                 destination_row(s, revision, i),
@@ -428,7 +464,9 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
         icon_button(&s.theme, "picker-back", &s.tr("Back"), Icon::Back, false)
             .on_entry(menus::back_to_song)
     });
-    let panel = frame_parts::panel(s, "actions-panel", &title, width);
+    let panel = frame_parts::panel(s, "actions-panel", &title, width)
+        .focusable(true)
+        .tab_index(-1);
     let panel = if d.picks {
         panel.focus_return("picked-add")
     } else {
@@ -457,6 +495,13 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                 .child(header.pr(24.)),
         )
         .child(list)
+        // Reveal in the resize frame, before drawing. A layout report comes one frame later.
+        .child(
+            el().key(format!("picker-height-{height}"))
+                .absolute(0., 0.)
+                .size(0., 0.)
+                .on_mount(|_: &mut State, tx| menu::reveal("playlist-destinations", tx)),
+        )
         .child(close.absolute(frame_parts::wide(width) - 48., 16.))
         .on_key_preview(|s: &mut State, event, tx| {
             if event.key == Key::Escape && menus::picked_track(s).is_some() {
@@ -568,15 +613,17 @@ pub(crate) fn tick(s: &State, on: bool) -> El {
     motion::lit(tick, on, s.wheel.reduced.get())
 }
 
-fn destination_row(s: &State, revision: u64, index: usize) -> El {
-    let Some(p) = s
-        .playlists
+fn picker_row(s: &State, revision: u64, index: usize) -> Option<&PlaylistSummary> {
+    s.playlists
         .dialog
         .as_ref()
         .filter(|_| s.playlists.revision == revision)
         .and_then(|d| d.library.as_ref())
         .and_then(|page| page.rows.get(index))
-    else {
+}
+
+fn destination_row(s: &State, revision: u64, index: usize) -> El {
+    let Some(p) = picker_row(s, revision, index) else {
         return el();
     };
     let art = p
@@ -592,24 +639,18 @@ fn destination_row(s: &State, revision: u64, index: usize) -> El {
         told: s.playlists.marks.tells(&p.id),
         several: s.playlists.marks.several(),
     };
-    let row = destination_button(
-        s,
-        "playlist-destination",
-        &p.title,
-        picture,
-        p.count,
-        Some(has),
-    )
-    .child(tick(s, on));
+    let key = destination_key(p);
+    let row = destination_button(s, &key, &p.title, picture, p.count, Some(has)).child(tick(s, on));
     // The mark can come while the pointer is down.
-    row.on_aimed_press(
+    let row = row.on_aimed_press(
         move |s| (s.playlists.revision, s.playlists.marks.of(&id)),
         move |s, tx| {
             if s.playlists.revision == revision && meant(s, tx) {
                 save_to(s, tx, index);
             }
         },
-    )
+    );
+    parts::pop::guard_row(row, "playlist-destinations")
 }
 
 pub(super) fn import_wait(s: &State) -> Option<String> {

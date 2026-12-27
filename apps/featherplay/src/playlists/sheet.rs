@@ -211,11 +211,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let (open, waits) = (stands(s), asked(s) && s.asking());
     // A window on its way to the tray has no time for it.
     let still = s.hidden || s.wheel.reduced.get() || s.leaving.is_some();
-    let picks = s.playlists.dialog.as_ref();
-    let picks = picks.is_some_and(|d| matches!(d.mode, Mode::Add(_)));
-    let picker = picks.then_some(s.playlists.revision);
+    let picks = s
+        .playlists
+        .dialog
+        .as_ref()
+        .filter(|d| matches!(d.mode, Mode::Add(_)));
+    let picker = picks.map(|_| s.playlists.revision);
     let sheet = &mut s.playlists.sheet;
-    if picker != sheet.picker.as_ref().map(|(id, _)| *id) {
+    let changed = picker != sheet.picker.as_ref().map(|(id, _)| *id);
+    if let Some(d) = picks {
+        super::dialog::keep_focus(d, changed, tx);
+    }
+    if changed {
         // Try again makes another one of it.
         let first = sheet.picker.take().map(|(_, key)| key);
         let key = || tx.focused().map(str::to_owned);

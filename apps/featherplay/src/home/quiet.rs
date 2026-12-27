@@ -78,14 +78,18 @@ impl Trouble {
         }
     }
 
+    pub(crate) fn action_key<'a>(&self, login: &'a str) -> Option<&'a str> {
+        Some(match self.help.as_ref()? {
+            Help::SignIn => login,
+            Help::Consent => "review-consent",
+        })
+    }
+
     pub(crate) fn action(&self, s: &State, login: &str, solid: bool) -> Option<El> {
-        let (key, label, press): (_, _, fn(&mut State)) = match self.help.as_ref()? {
-            Help::SignIn => (login, "Sign in", crate::account::sign_in),
-            Help::Consent => (
-                "review-consent",
-                /* tr */ "Open in browser",
-                crate::account::consent,
-            ),
+        let key = self.action_key(login)?;
+        let (label, press): (_, fn(&mut State)) = match self.help.as_ref()? {
+            Help::SignIn => ("Sign in", crate::account::sign_in),
+            Help::Consent => (/* tr */ "Open in browser", crate::account::consent),
         };
         Some(button::pill(&s.look, Say::new(key, &s.tr(label)), solid, None).on_press(press))
     }

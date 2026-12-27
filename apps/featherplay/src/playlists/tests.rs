@@ -5,6 +5,191 @@ use featherplay_core::model::{LikeStatus, Track, VideoType};
 use featherplay_ytm::EntryId;
 
 #[cfg(feature = "probe")]
+fn refresh_picker(rt: &mut rune::Runtime<State>, rows: impl IntoIterator<Item = usize>) {
+    rt.update(|s, _| {
+        let rows = rows
+            .into_iter()
+            .map(|i| summary(&format!("PL{i}"), true))
+            .collect();
+        destinations_read(
+            s,
+            s.playlists.revision,
+            std::time::Instant::now(),
+            Ok(LibraryRead::complete(rows)),
+        );
+    });
+    rt.frame(0.);
+}
+
+#[cfg(feature = "probe")]
+fn tap(rt: &mut rune::Runtime<State>, (x, y): (f32, f32)) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+}
+
+#[cfg(feature = "probe")]
+fn replaced(
+    rt: &mut rune::Runtime<State>,
+    key: &str,
+    rows: std::ops::Range<usize>,
+    id: &str,
+) -> (f32, f32) {
+    let point = rt.find(key).unwrap();
+    rt.pointer_move(point.0, point.1);
+    refresh_picker(rt, rows);
+    let [_, y, _, h] = rt.presented(&format!("destination:{id}")).unwrap().0;
+    assert!((y..y + h).contains(&point.1));
+    tap(rt, point);
+    if !dialog_open(&rt.state) {
+        probe_wait(rt, |s| s.said().is_some());
+    }
+    assert!(written(&rt.state, id).is_empty(), "{id}");
+    assert!(dialog_open(&rt.state));
+    point
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_moving_under_the_pointer_waits_for_a_new_aim() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    rt.settle_all();
+    let (x, y) = replaced(&mut rt, "destination:PL1", 1..3, "PL2");
+    // Even a small movement onto that same row counts at once.
+    rt.pointer_move(x + 1., y);
+    tap(&mut rt, (x + 1., y));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL2"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_replacing_sign_in_waits_for_a_new_aim() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for reduced in [true, false] {
+        let (mut rt, _) = adding(&["song"]);
+        rt.set_system_reduced_motion(reduced);
+        rt.update(|s, _| {
+            destinations_read(
+                s,
+                s.playlists.revision,
+                std::time::Instant::now(),
+                Err(featherplay_ytm::ApiError::AuthExpired),
+            );
+        });
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let point = rt.find("playlist-help").unwrap();
+        rt.update(|s, _| drop(s.hold_reply(read_destinations)));
+        rt.frame(0.);
+        assert_eq!(rt.find("playlist-help"), Some(point));
+        replaced(&mut rt, "playlist-help", 0..5, "PL4");
+        // The list can still be growing under the pointer.
+        for _ in 0..6 {
+            rt.frame(0.02);
+        }
+        tap(&mut rt, point);
+        assert!(dialog_open(&rt.state));
+        rt.frame(0.24);
+        tap(&mut rt, point);
+        probe_wait(&mut rt, |s| s.said().is_some());
+        assert_eq!(written(&rt.state, "PL4"), ["song"]);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn enter_follows_the_focused_playlist_when_an_earlier_row_disappears() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for removed in [0, 1] {
+        let (mut rt, _) = adding(&["song"]);
+        crate::probe::press(&mut rt, Key::End);
+        crate::probe::press(&mut rt, Key::Up);
+        assert!(rt.find_by_role("button", "PL1").unwrap().focused);
+        refresh_picker(&mut rt, (0..3).filter(|&i| i != removed));
+        if removed == 0 {
+            assert!(rt.find_by_role("button", "PL1").unwrap().focused);
+            crate::probe::press(&mut rt, Key::Enter);
+            probe_wait(&mut rt, |s| s.said().is_some());
+            assert_eq!(written(&rt.state, "PL1"), ["song"]);
+        } else {
+            assert_eq!(rt.presented_focus_key(), Some("actions-panel"));
+            crate::probe::press(&mut rt, Key::Enter);
+            assert!(
+                rt.find("playlist-destinations").is_some(),
+                "{:?}",
+                rt.presented_focus_key()
+            );
+            assert!(written(&rt.state, "PL2").is_empty());
+        }
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn scrolling_the_picker_by_hand_allows_an_immediate_click() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    refresh_picker(&mut rt, 0..100);
+    let point = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(point.0, point.1);
+    // A scroll from the app puts a different playlist there too.
+    rt.update(|_, tx| tx.scroll_to_instant("playlist-destinations", 0., 104.));
+    rt.frame(0.);
+    assert_eq!(rt.find("destination:PL3"), Some(point));
+    tap(&mut rt, point);
+    assert!(dialog_open(&rt.state));
+    rt.frame(0.);
+    rt.wheel(point.0, point.1, -104.);
+    rt.frame(0.);
+    assert_eq!(rt.find("destination:PL5"), Some(point));
+    tap(&mut rt, point);
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL5"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn resizing_around_the_same_playlist_keeps_the_press() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    let point = rt.find("destination:PL1").unwrap();
+    rt.pointer_move(point.0, point.1);
+    rt.frame(0.5);
+    rt.set_viewport((1100., 750.), 1.);
+    rt.frame(0.);
+    let [_, y, _, h] = rt.presented("destination:PL1").unwrap().0;
+    assert!((y..y + h).contains(&point.1));
+    tap(&mut rt, point);
+    assert!(!dialog_open(&rt.state));
+    probe_wait(&mut rt, |s| s.said().is_some());
+    assert_eq!(written(&rt.state, "PL1"), ["song"]);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn shrinking_the_picker_keeps_the_focused_playlist_in_view() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let (mut rt, _) = adding(&["song"]);
+    refresh_picker(&mut rt, 0..100);
+    crate::probe::press(&mut rt, Key::End);
+    rt.settle_all();
+    rt.set_viewport((480., 400.), 1.);
+    rt.frame(0.);
+    rt.settle_all();
+    let last = "destination:PL99";
+    assert_eq!(rt.presented_focus_key(), Some(last));
+    let [_, top, _, high] = rt.presented("playlist-destinations").unwrap().0;
+    let [_, y, _, h] = rt.presented(last).unwrap().0;
+    assert!(
+        y >= top && y + h <= top + high,
+        "{y} + {h} in {top} + {high}"
+    );
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
@@ -12,9 +197,9 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
     rt.settle_all();
     rt.frame(0.);
     let revision = rt.state.playlists.revision;
-    let key = format!("destination-{revision}-1");
-    let before = rt.presented(&key).unwrap().0;
-    let (x, y) = rt.find(&key).unwrap();
+    let key = "destination:PL1";
+    let before = rt.presented(key).unwrap().0;
+    let (x, y) = rt.find(key).unwrap();
     rt.pointer_move(x, y);
     rt.update(|s, _| {
         destinations_read(
@@ -26,7 +211,7 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
     });
     rt.settle_all();
     rt.frame(0.);
-    let after = rt.presented(&key).unwrap().0;
+    let after = rt.presented(key).unwrap().0;
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.);
@@ -78,11 +263,11 @@ fn the_picker_grows_below_new_playlist_and_scrolls_to_the_last_choices() {
                 assert_eq!(rt.presented("destination-new").unwrap().0, new);
             }
         }
-        let last = format!("destination-{revision}-99");
+        let last = "destination:PL99";
         for (key, focus) in [
             (Key::End, "playlist-help"),
             (Key::Up, "playlist-retry"),
-            (Key::Up, last.as_str()),
+            (Key::Up, last),
             (Key::Tab, "playlist-retry"),
             (Key::Down, "playlist-help"),
         ] {
@@ -112,7 +297,12 @@ fn a_partial_playlist_picker_offers_consent() {
     });
     rt.frame(0.1);
     assert!(rt.find("playlist-retry").is_some());
-    assert!(rt.find_by_role("button", "Open in browser").is_ok());
+    crate::probe::press(&mut rt, Key::End);
+    assert!(
+        rt.find_by_role("button", "Open in browser")
+            .unwrap()
+            .focused
+    );
     rt.update(|s, _| {
         destinations_read(
             s,
@@ -122,6 +312,7 @@ fn a_partial_playlist_picker_offers_consent() {
         );
     });
     rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("actions-panel"));
     crate::probe::press(&mut rt, Key::End);
     assert!(rt.find_by_role("button", "Sign in").unwrap().focused);
     crate::probe::press(&mut rt, Key::Enter);
@@ -167,8 +358,8 @@ fn playlist_change_retires_the_pressed_destination_in_the_open_picker() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
     let revision = rt.state.playlists.revision;
-    let key = format!("destination-{revision}-1");
-    let [x, y, w, h] = rt.presented(&key).unwrap().0;
+    let key = "destination:PL1";
+    let [x, y, w, h] = rt.presented(key).unwrap().0;
     rt.pointer_move(x + w / 2., y + h / 2.);
     rt.pointer_down(x + w / 2., y + h / 2.);
     rt.update(|s, _| dialog::gone(s, &summary("VLPL1", true)));
@@ -990,15 +1181,14 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
         tx.focus("picker-back", true);
     });
     rt.frame(0.);
-    let revision = rt.state.playlists.revision;
-    let first = format!("destination-{revision}-0");
-    let last = format!("destination-{revision}-99");
+    let first = "destination:PL0";
+    let last = "destination:PL99";
     for (key, focus) in [
-        (Key::Up, last.as_str()),
+        (Key::Up, last),
         (Key::Down, "picker-back"),
         (Key::Down, "destination-new"),
-        (Key::Down, first.as_str()),
-        (Key::End, last.as_str()),
+        (Key::Down, first),
+        (Key::End, last),
         (Key::Home, "picker-back"),
         (Key::Tab, "actions-dismiss"),
         (Key::Tab, "destination-new"),
@@ -1026,19 +1216,19 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     rt.frame(0.);
     rt.settle_all();
     let top = rt.presented("playlist-destinations").unwrap().0[1];
-    assert!(rt.presented(&first).unwrap().0[1] < top);
+    assert!(rt.presented(first).unwrap().0[1] < top);
     crate::probe::press(&mut rt, Key::Enter);
     rt.settle_all();
-    assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
-    assert!(rt.presented(&first).unwrap().0[1] >= top);
+    assert_eq!(rt.presented_focus_key(), Some(first));
+    assert!(rt.presented(first).unwrap().0[1] >= top);
     rt.wheel(x, y, -1500.);
     rt.frame(0.);
     rt.settle_all();
-    assert!(rt.presented(&first).is_none());
+    assert!(rt.presented(first).is_none());
     crate::probe::press(&mut rt, Key::Enter);
     rt.settle_all();
-    assert_eq!(rt.presented_focus_key(), Some(first.as_str()));
-    assert!(rt.presented(&first).unwrap().0[1] >= top);
+    assert_eq!(rt.presented_focus_key(), Some(first));
+    assert!(rt.presented(first).unwrap().0[1] >= top);
 
     // A partial answer leaves the retry after all the known destinations.
     rt.update(|s, _| {
@@ -1047,7 +1237,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
         dialog.library.as_mut().unwrap().complete = false;
     });
     rt.frame(0.);
-    for (key, focus) in [(Key::End, "playlist-retry"), (Key::Up, last.as_str())] {
+    for (key, focus) in [(Key::End, "playlist-retry"), (Key::Up, last)] {
         crate::probe::press(&mut rt, key);
         rt.settle_all();
         assert_eq!(rt.presented_focus_key(), Some(focus));
@@ -1063,8 +1253,8 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     });
     rt.frame(0.);
     rt.settle_all();
-    let last = format!("destination-{}-2", rt.state.playlists.revision);
-    let ([_, y, _, row], [_, top, _, high]) = (rt.presented(&last).unwrap().0, panel(&rt));
+    let last = "destination:PL2";
+    let ([_, y, _, row], [_, top, _, high]) = (rt.presented(last).unwrap().0, panel(&rt));
     let under = top + high - y - row;
     assert!(
         high < most && (8. ..24.).contains(&under),
@@ -1518,7 +1708,8 @@ fn adding(ids: &[&str]) -> (rune::Runtime<State>, PlaylistId) {
 
 #[cfg(feature = "probe")]
 fn choose(rt: &mut rune::Runtime<State>, index: usize) {
-    let row = format!("destination-{}-{index}", rt.state.playlists.revision);
+    let dialog = rt.state.playlists.dialog.as_ref().unwrap();
+    let row = dialog::destination_key(&dialog.library.as_ref().unwrap().rows[index]);
     let [x, y, w, h] = rt.presented(&row).unwrap().0;
     rt.pointer_move(x + w * 0.5, y + h * 0.5);
     rt.pointer_down(x + w * 0.5, y + h * 0.5);

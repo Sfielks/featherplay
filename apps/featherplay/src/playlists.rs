@@ -336,7 +336,9 @@ fn destinations_read(
             .collect();
         page.rows.extend(missing);
     }
-    page.rows.retain(destination);
+    let mut ids = HashSet::new();
+    page.rows
+        .retain(|p| destination(p) && ids.insert(bare_playlist_id(&p.id.0).to_owned()));
     s.browse.saves.mend_destinations(&mut page.rows, asked);
     if let Some(old) = known {
         // Leave choices under the pointer. Retire a press if a row went away.
@@ -578,7 +580,19 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
                     show(s, source.clone(), Mode::Add(some), "");
                 }
                 let lists = fixtures.library_playlists().map_err(|e| e.to_string())?;
-                let rows = lists.into_iter().cycle().take(n).collect();
+                let distinct = lists.len();
+                let rows = lists
+                    .into_iter()
+                    .cycle()
+                    .take(n)
+                    .enumerate()
+                    .map(|(i, mut row)| {
+                        if i >= distinct {
+                            row.id.0.push_str(&format!("-{i}"));
+                        }
+                        row
+                    })
+                    .collect();
                 s.playlists.revision += 1;
                 if let Some(d) = &mut s.playlists.dialog {
                     d.library = Some(LibraryRead::complete(rows));

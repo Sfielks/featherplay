@@ -152,7 +152,7 @@ impl Aside {
     }
 
     fn keys(&self) -> Vec<String> {
-        let lists = (0..self.lists.len()).map(|i| format!("{LIST}{i}"));
+        let lists = self.lists.iter().map(list_key);
         let more = self.more.then_some(ALL);
         let acts = [NEW].into_iter().chain(more).map(str::to_owned);
         lists.chain(acts).collect()
@@ -344,6 +344,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_at_key(WAKE, at);
     }
     let (open, reduced) = (s.menus.aside.open && song, s.wheel.reduced.get());
+    if open
+        && let Some(id) = tx.focused().and_then(|k| k.strip_prefix(LIST))
+        && !s
+            .menus
+            .aside
+            .lists
+            .iter()
+            .any(|p| bare_playlist_id(&p.id.0) == id)
+    {
+        tx.focus(PANEL, true);
+    }
     s.menus.aside.pop.poll(open, tx, reduced, s.art.unseen) || dirty
 }
 
@@ -465,7 +476,11 @@ pub(crate) fn destinations_changed(s: &mut State) {
     lists.retain_mut(|p| s.browse.saves.keep(&p.id.0, &mut p.title, now));
 }
 
-fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
+fn list_key(list: &PlaylistSummary) -> String {
+    format!("{LIST}{}", bare_playlist_id(&list.id.0))
+}
+
+fn list(s: &State, list: &PlaylistSummary) -> El {
     let has = marks::of(s, &list.id) == Some(Holds::All);
     let told = has && marks::tells(s, &list.id);
     let mut spoken = list.title.clone();
@@ -475,7 +490,7 @@ fn list(s: &State, i: usize, list: &PlaylistSummary) -> El {
     let art = list.thumbnail.as_deref();
     let art = art.or_else(|| s.home.playlist_detail(bare_playlist_id(&list.id.0)).0);
     let (id, to) = (list.id.clone(), (list.id.clone(), list.title.clone()));
-    let key = format!("{LIST}{i}");
+    let key = list_key(list);
     // Both the tick and the end of a row are lit by their own.
     let tick = playlists::tick(s, has).key(format!("{key}-tick"));
     line(
@@ -517,7 +532,7 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
         let name = s.tr(name);
         line(s, key, &name, &name, glyph.el(18., t.dim)).h(ACT)
     };
-    let lists = aside.lists.iter().enumerate();
+    let lists = aside.lists.iter();
     let divider = (!aside.lists.is_empty()).then(|| super::popup::divider(s));
     let new = act(NEW, "New playlist…", Glyph::Plus)
         .drawn_rect_into(&aside.new_row.0)
@@ -527,26 +542,27 @@ pub(super) fn view(s: &State, window: (f32, f32), menu: Rect, low: f32) -> Optio
             .on_entry(|s, tx| super::apply(s, tx, Pick::Add))
     });
     // Keep every shortcut reachable above the bar in a short or zoomed window.
-    let entries = |base: El| {
-        base.children(lists.map(|(i, one)| list(s, i, one)))
-            .children(divider)
-            .child(new)
-            .children(all)
+    let base = if high < aside.high() {
+        crate::ui::scroll(SCROLL)
+    } else {
+        col().key(SCROLL)
     };
+    let rows = base
+        .w_full()
+        .children(lists.map(|one| list(s, one)))
+        .children(divider)
+        .child(new)
+        .children(all);
     let inside = col()
         .key(PANEL)
+        .focusable(true)
+        .tab_index(-1)
         .role("menu")
         .label(s.tr("Add to playlist"))
         .w(rect[2])
         .h(rect[3])
-        .padding(PAD);
-    let inside = if high < aside.high() {
-        let list = entries(crate::ui::scroll(SCROLL).w_full());
-        inside.child(crate::ui::parts::menu::guarded(list))
-    } else {
-        entries(inside)
-    };
-    let inside = inside
+        .padding(PAD)
+        .child(crate::ui::parts::menu::guarded(rows))
         .hit()
         .on_pointer_move_local(arrived)
         .on_key_preview(step);
