@@ -6,8 +6,8 @@
 //! (`VideoType::Room`), which it keeps in the queue and in the saved session, so it goes by
 //! the catalogue after the room and a restart too.
 //!
-//! A catalogue that can't be reached hasn't answered: what waits goes on waiting, and it's
-//! asked again after a rest (`AGAIN`), with the next song, or once the session is back.
+//! While the catalogue is out of reach, retry after a rest (`AGAIN`), with the next song,
+//! or once the session is back. Only unresolved plays have a deadline.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
@@ -19,6 +19,10 @@ use crate::scrobbler::Heard;
 
 /// Answers kept at most; an older song that plays again is asked about again.
 const KEPT: usize = 64;
+/// Room for over twelve hours of three-minute songs with both a listen and a scrobble.
+const MAX_WAITING: usize = 512;
+/// Keep an overnight outage recoverable without waking a paused player indefinitely.
+const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a catalogue that couldn't be reached is left alone; each time in a row twice as
 /// long, up to `AGAIN_MOST`.
 const AGAIN: Duration = Duration::from_secs(4);
@@ -29,7 +33,8 @@ pub(super) struct RoomSongs {
     /// The answers, oldest first. `None`: the catalogue doesn't know it.
     known: VecDeque<(TrackId, Option<Box<Track>>)>,
     asking: Option<TrackId>,
-    waiting: Vec<Waiting>,
+    /// Expiry and play, in retry order (which can differ from arrival order).
+    waiting: Vec<(Instant, Waiting)>,
     /// The catalogue couldn't be reached: until then only a song it wasn't asked about is.
     rest: Option<Instant>,
     /// The songs it couldn't be asked about in this rest.
@@ -105,12 +110,26 @@ impl RoomSongs {
     }
 
     pub fn wait(&mut self, w: Waiting) {
-        self.waiting.push(w);
+        self.wait_at(w, Instant::now());
+    }
+
+    fn wait_at(&mut self, w: Waiting, now: Instant) {
+        if self.waiting.len() == MAX_WAITING
+            && let Some((oldest, _)) = self
+                .waiting
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (at, _))| *at)
+        {
+            self.waiting.remove(oldest);
+        }
+        self.waiting.push((now + MAX_AGE, w));
     }
 
     /// The statistics were cleared: what waits to go into them goes too.
     pub fn forget_listens(&mut self) {
-        self.waiting.retain(|w| matches!(w, Waiting::Scrobble(..)));
+        self.waiting
+            .retain(|(_, w)| matches!(w, Waiting::Scrobble(..)));
     }
 
     pub fn waits(&self) -> bool {
@@ -124,6 +143,7 @@ impl RoomSongs {
         songs: impl Iterator<Item = &'a Track>,
         now: Instant,
     ) -> Option<TrackId> {
+        self.waiting.retain(|(expires, _)| *expires > now);
         if self.rest.is_some_and(|until| until <= now) {
             self.rest = None;
             self.missed.clear();
@@ -132,7 +152,7 @@ impl RoomSongs {
             return None;
         }
         let waits = self.waiting.first().filter(|_| self.rest.is_none());
-        let id = waits.map(Waiting::id).cloned().or_else(|| {
+        let id = waits.map(|(_, w)| w.id().clone()).or_else(|| {
             songs
                 .filter(|t| t.video_type == VideoType::Room && !self.missed(&t.id))
                 .find(|t| self.answer(&t.id).is_none())
@@ -156,11 +176,11 @@ impl RoomSongs {
         if self.known.len() > KEPT {
             self.known.pop_front();
         }
-        let (theirs, rest) = std::mem::take(&mut self.waiting)
-            .into_iter()
-            .partition(|w| w.id() == id);
-        self.waiting = rest;
-        theirs
+        let now = Instant::now();
+        self.waiting
+            .extract_if(.., |(_, w)| w.id() == id)
+            .filter_map(|(expires, w)| (expires > now).then_some(w))
+            .collect()
     }
 
     /// The catalogue couldn't be reached about `id`.
@@ -168,7 +188,7 @@ impl RoomSongs {
         self.asking = None;
         self.missed.push(id.clone());
         // Another one's turn next, should it be this song that fails.
-        self.waiting.sort_by_key(|w| w.id() == id);
+        self.waiting.sort_by_key(|(_, w)| w.id() == id);
         if self.rest.is_none() {
             let rest = AGAIN.saturating_mul(2u32.saturating_pow(self.rests));
             self.rest = Some(now + rest.min(AGAIN_MOST));
@@ -188,10 +208,10 @@ impl RoomSongs {
         self.rests = 0;
     }
 
-    /// When a rest ends that something waits for, or a song that plays (`playing`) may. Paused
-    /// with nothing waiting, nothing wakes for it.
+    /// Wake for the next retry or an earlier expiry. A paused player with nothing waiting sleeps.
     pub fn due(&self, playing: bool) -> Option<Instant> {
-        self.rest.filter(|_| playing || self.waits())
+        let retry = self.rest.filter(|_| playing || self.waits())?;
+        Some(self.waiting.iter().fold(retry, |due, (at, _)| due.min(*at)))
     }
 }
 
@@ -245,9 +265,61 @@ mod tests {
         assert_eq!(s.ask([&a, &b].into_iter(), now), None);
     }
 
+    #[test]
+    fn a_long_outage_keeps_only_recent_room_plays() {
+        let mut s = RoomSongs::default();
+        let start = Instant::now();
+        let known = room("known");
+        s.learn(&known.id, Some(track("known")));
+        for n in 0..=MAX_WAITING {
+            let now = start + Duration::from_secs(n as u64);
+            if n == MAX_WAITING {
+                let id = s.ask(std::iter::empty(), now).unwrap();
+                s.miss(&id, now);
+            }
+            s.wait_at(
+                Waiting::Scrobble(
+                    room(&n.to_string()),
+                    SystemTime::UNIX_EPOCH,
+                    Heard::default(),
+                ),
+                now,
+            );
+        }
+        let retry = s.due(false).unwrap();
+        assert_eq!(s.ask(std::iter::empty(), retry), Some(room("1").id));
+        assert_eq!(s.learn(&room("1").id, Some(track("1"))).len(), 1);
+        assert!(s.learn(&room("0").id, Some(track("0"))).is_empty());
+        assert_eq!(s.waiting.len(), MAX_WAITING - 1);
+        assert_eq!(s.word(&known), Word::Say(&track("known")));
+    }
+
+    #[test]
+    fn a_paused_room_stops_retrying_after_a_day() {
+        let mut s = RoomSongs::default();
+        let a = room("a");
+        let start = Instant::now();
+        s.wait_at(
+            Waiting::Scrobble(a.clone(), SystemTime::UNIX_EPOCH, Heard::default()),
+            start,
+        );
+        let mut now = start;
+        while now < start + MAX_AGE {
+            assert_eq!(s.ask(std::iter::empty(), now), Some(a.id.clone()));
+            s.miss(&a.id, now);
+            let next = s.due(false).unwrap();
+            assert!(next > now);
+            now = next;
+        }
+        assert_eq!(now, start + MAX_AGE);
+        assert_eq!(s.ask(std::iter::empty(), now), None);
+        assert!(!s.waits());
+        assert_eq!(s.due(false), None);
+    }
+
     /// A catalogue out of reach is asked about each song once, then left alone for longer and
-    /// longer, and only a song that plays or something that waits wakes for it. Nothing that
-    /// waits is lost, and one song that keeps failing doesn't keep the others back.
+    /// longer, and only a song that plays or something that waits wakes for it. One song
+    /// that keeps failing doesn't keep the others back.
     #[test]
     fn a_catalogue_out_of_reach_is_asked_again_after_a_rest() {
         let mut s = RoomSongs::default();

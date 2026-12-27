@@ -117,7 +117,8 @@ featherplay learns which guests can't hear it. Each of you streams the song
 from YouTube yourself, so a guest's plays go in their own History as usual. A guest's
 featherplay also asks YouTube Music what each song of the room is, by its video ID, and only that
 answer goes to Last.fm, ListenBrainz, Discord and your Stats, never what the host's
-featherplay wrote.
+featherplay wrote. If YouTube Music can't answer, featherplay keeps up to 512 pending
+Stats entries and scrobbles in memory for up to 24 hours. The oldest go first.
 
 The relay keeps the last state for whoever joins next and deletes the room's storage when
 the room ends. The relay code writes no logs. Against abuse it uses a hash

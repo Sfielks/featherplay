@@ -1122,8 +1122,10 @@ featherplay. Three parts:
   (`controller/room_songs.rs`). Clearing all plays in Settings or at sign-out runs through
   `Controller::clear_stats`. Like switching off recording, it forgets local plays still
   waiting for a title and leaves pending scrobbles alone.
-  A catalogue that can't be reached hasn't answered: what waits
-  goes on waiting, in memory, and it's asked again after 4 s, then twice as long each time up
+  While the catalogue is out of reach, the last 512 unresolved listens and scrobbles
+  together wait in memory for up to 24 hours each. Retry order changes after a failure,
+  but the oldest entry still goes first when the queue fills. Plays with known details
+  bypass it. The catalogue is asked again after 4 s, then twice as long each time up
   to 10 minutes, with the next song, once the session is back, and at quit for as long as
   leaving the room may take. One one-off timer, and none while paused with nothing waiting.
   While connected, local picks and queue edits leave the host's queue intact. The notice opens room details, where leaving is explicit.
