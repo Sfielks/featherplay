@@ -821,6 +821,7 @@ impl Swell {
         Self {
             value,
             open: true,
+            last: f64::NEG_INFINITY,
             ..Self::default()
         }
     }
@@ -851,7 +852,7 @@ impl Swell {
             };
             return;
         }
-        if self.open != open {
+        if self.open != open || self.last.is_infinite() {
             self.open = open;
             self.last = now;
             self.spent = 0.;
@@ -1027,6 +1028,13 @@ impl Trail {
             self.fresh = true;
         }
         (self.to, self.omega) = (to, omega);
+    }
+
+    /// Anchor a pending start at this clock so the first frame after mount
+    /// advances by one frame interval rather than jumping from `0.0`.
+    pub fn anchor(&mut self, now: f64) {
+        self.last = now;
+        self.fresh = true;
     }
 
     /// Move on to this time.

@@ -342,3 +342,46 @@ fn a_page_waits_for_a_held_button_and_goes_on_from_there() {
     assert_eq!(y(&rt), first - DISTANCE);
     assert!(!rt.state.rise.arrival.moving());
 }
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn arrival_starts_from_zero_instead_of_jumping_four_frames_at_240hz() {
+    use rune::{Runtime, tooling::HeadlessScopeGuard};
+
+    const FRAME: f64 = 1. / 240.;
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("library", true).unwrap();
+    let mut rt = crate::browse::tests::window(state, (1280., 800.));
+    rt.frame(0.5);
+    let click = |rt: &mut Runtime<State>, key: &str| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+    };
+
+    // Entering Settings triggers Arrival::start via s.rise.visit.
+    click(&mut rt, "settings");
+    assert_eq!(rt.state.page, Page::Settings);
+    let f0 = rt.presented("page-over").unwrap().1;
+    assert!(f0 <= 0.01, "page-over jumped on frame 0: {f0}");
+    rt.frame(FRAME);
+    let f1 = rt.presented("page-over").unwrap().1;
+    assert!(
+        f1 > f0 && f1 < 0.05,
+        "page-over first 240 Hz step out of range: {f0} -> {f1}"
+    );
+
+    // Switching Settings sections also uses Arrival::start.
+    rt.frame(0.6);
+    click(&mut rt, "preferences-tab-4");
+    let sf0 = rt.presented("preferences-section").unwrap().1;
+    assert!(sf0 <= 0.01, "preferences-section jumped on frame 0: {sf0}");
+    rt.frame(FRAME);
+    let sf1 = rt.presented("preferences-section").unwrap().1;
+    assert!(
+        sf1 > sf0 && sf1 < 0.05,
+        "preferences-section first 240 Hz step out of range: {sf0} -> {sf1}"
+    );
+}

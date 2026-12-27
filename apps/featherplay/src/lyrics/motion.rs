@@ -109,7 +109,14 @@ impl Reveal {
                 .collect()
         };
         self.left.jump(1.);
-        self.left.go(0., super::page::addition_pace(reduced), 0.);
+        self.left
+            .go(0., super::page::addition_pace(reduced), s.clock);
+    }
+
+    fn anchor(&mut self, now: f64) {
+        if self.left.moving() {
+            self.left.anchor(now);
+        }
     }
 
     fn step(&mut self, tx: &mut Tx) -> bool {
@@ -284,10 +291,11 @@ impl Follow {
         }
         let key = format!("lyrics-added-{revision}-{reading:?}");
         let list = list.child(el().key(key).absolute(0., 0.).size(0., 0.).on_mount(
-            move |_: &mut State, tx| {
+            move |s: &mut State, tx| {
                 if let Some(y) = reading {
                     tx.scroll_to_instant(LIST, 0., y);
                 }
+                s.lyrics.follow.reveal.get_mut().anchor(tx.clock());
                 tx.wake_at_key(ADDED, tx.clock());
                 tx.live_only();
             },
@@ -891,6 +899,29 @@ mod tests {
                 assert_eq!(rt.wake_deadline(), None);
             }
         }
+    }
+
+    #[test]
+    fn side_additions_do_not_jump_four_frames_on_first_240hz_frame() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime::<true>();
+        rt.set_system_reduced_motion(false);
+        rt.frame(0.6);
+        let alpha = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.text.as_deref() == Some("Meaning 10"))
+                .unwrap()
+                .opacity
+        };
+        additions(&mut rt, false, true);
+        assert_eq!(alpha(&rt), 0.);
+        rt.frame(1. / 240.);
+        let first = alpha(&rt);
+        assert!(
+            first > 0. && first < 0.05,
+            "side addition jumped on first 240 Hz frame: {first}"
+        );
     }
 
     #[test]
