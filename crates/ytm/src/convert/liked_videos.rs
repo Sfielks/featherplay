@@ -134,6 +134,7 @@ pub(crate) fn liked_videos(page: LikedPage) -> Playlist {
         },
         tracks: page.videos,
         pages: 1,
+        missing_shelf: false,
         entries: Vec::new(),
         added: Vec::new(),
         gone: page.gone,

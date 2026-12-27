@@ -115,8 +115,8 @@ pub(crate) struct Imports {
     /// Since when what the search found isn't on the disk, and its places.
     unsaved: Option<(Instant, Vec<usize>)>,
     /// Those that are written whole the next time: something of them wasn't kept, or what is
-    /// beside them grew too long. True on failure, so already queued parts wait for a whole save.
-    whole: Arc<Mutex<HashMap<u64, bool>>>,
+    /// beside them grew too long.
+    whole: Arc<Mutex<HashMap<u64, Whole>>>,
     /// The playlists that were read in vain since the last chance.
     looked: HashSet<(u64, usize)>,
     loaded: bool,
@@ -393,6 +393,13 @@ fn folder(s: &State) -> Option<std::path::PathBuf> {
     s.imports.folder.clone()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whole {
+    Long,
+    Failed,
+    Warned,
+}
+
 /// What of an import isn't on the disk yet.
 enum Unkept {
     All,
@@ -404,6 +411,22 @@ enum Unkept {
 /// Keeps it as it is now, after everything that was kept before.
 fn save(s: &mut State, id: u64, what: Unkept) {
     save_then(s, id, what, |_| ());
+}
+
+fn save_edit(s: &mut State, id: u64, what: Unkept) {
+    let post = s.post();
+    let again = s.imports.whole.clone();
+    save_then(s, id, what, move |ok| {
+        if !ok && lock(&again).insert(id, Whole::Warned) != Some(Whole::Warned) {
+            post.send(move |s: &mut State| {
+                if s.imports.job(id).is_some() && lock(&again).get(&id) == Some(&Whole::Warned) {
+                    s.notice(
+                        s.tr("Couldn't save your changes to this import. featherplay tries again."),
+                    );
+                }
+            });
+        }
+    });
 }
 
 /// `then` is called on the disk's thread with whether it is kept, or doesn't have to be.
@@ -421,30 +444,47 @@ fn save_then(s: &mut State, id: u64, what: Unkept, then: impl FnOnce(bool) + Sen
     };
     task::write_in_order(move || {
         // A part may already be queued for a base that failed to land.
-        if matches!(what, Save::Parts { .. }) && lock(&again).get(&id) == Some(&true) {
+        if matches!(what, Save::Parts { .. })
+            && matches!(lock(&again).get(&id), Some(Whole::Failed | Whole::Warned))
+        {
             return then(false);
         }
         let kept = what.write(&folder);
         if let Err(e) = &kept {
             log::warn!("an import wasn't kept: {:?}", e.kind());
         }
-        if matches!(kept, Ok(false)) {
-            lock(&again).remove(&id);
-        } else {
-            lock(&again).insert(id, kept.is_err());
+        match kept {
+            Ok(false) if matches!(what, Save::Whole(_)) => {
+                lock(&again).remove(&id);
+            }
+            Ok(true) => {
+                lock(&again).entry(id).or_insert(Whole::Long);
+            }
+            Err(_) => {
+                let mut marks = lock(&again);
+                if marks.get(&id) != Some(&Whole::Warned) {
+                    marks.insert(id, Whole::Failed);
+                }
+            }
+            _ => {}
         }
         then(kept.is_ok());
     });
 }
 
-fn lock(ids: &Mutex<HashMap<u64, bool>>) -> std::sync::MutexGuard<'_, HashMap<u64, bool>> {
+fn lock(ids: &Mutex<HashMap<u64, Whole>>) -> std::sync::MutexGuard<'_, HashMap<u64, Whole>> {
     ids.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Before the app goes, and wherever the search pauses.
 pub(crate) fn leave(s: &mut State) {
+    let marked: Vec<_> = lock(&s.imports.whole).keys().copied().collect();
+    for &id in &marked {
+        save(s, id, Unkept::All);
+    }
     if let Some((id, list)) = s.imports.run.as_ref().map(|run| (run.job, run.list))
         && let Some((_, places)) = s.imports.unsaved.take()
+        && !marked.contains(&id)
     {
         save(s, id, Unkept::Songs(list, places));
     }
@@ -468,7 +508,7 @@ fn begin(s: &mut State) {
     let mut job = Job::new(id, &start.file, import, chosen);
     job.owner.clone_from(&s.imports.whose);
     s.imports.jobs.insert(0, job);
-    save(s, id, Unkept::All);
+    save_edit(s, id, Unkept::All);
     go(s, Shows::Job(id));
     run(s, id);
 }
@@ -664,7 +704,7 @@ fn removed(s: &mut State, job: Job, at: usize, manual: bool, ok: bool) {
         if s.imports.clears == clears && s.imports.job(id).is_none() {
             let at = at.min(s.imports.jobs.len());
             s.imports.jobs.insert(at, (*job).clone());
-            save(s, id, Unkept::All);
+            save_edit(s, id, Unkept::All);
             open_job(s, id, false);
         }
     }));

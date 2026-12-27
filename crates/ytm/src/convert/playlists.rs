@@ -115,7 +115,7 @@ fn parse_text<T>(v: &Value, f: impl FnOnce(&str) -> Option<T>) -> Option<T> {
 /// that isn't music, which comes greyed out too (`plain_video`); a row without a duration is
 /// kept without one.
 ///
-/// A first page without a track shelf is an empty playlist. A continuation with nothing in
+/// A missing first shelf yields no tracks and marks the playlist cut. A continuation with nothing in
 /// it is the end of the list: a mix's last row always offers a next page, and the answer
 /// to the last one is empty. Any other continuation that isn't a list of rows is a parse
 /// error. A row the service hands out a second time (`Listed`) is left out.
@@ -381,6 +381,7 @@ pub(crate) fn first_page(
     let header = page_header(&v, &bare, rows.as_ref().ok().map(|r| r.tracks.as_slice()));
     let channel = show_channel(&v);
     let privacy = privacy(&v, &bare);
+    let missing_shelf = playlist_rows(&v).is_none();
     let summary = summary_or(v, bare, header)?;
     let PageRows {
         mut tracks,
@@ -406,6 +407,7 @@ pub(crate) fn first_page(
         summary,
         tracks,
         pages: 1,
+        missing_shelf,
         entries,
         added,
         gone,
@@ -417,29 +419,30 @@ pub(crate) fn first_page(
     Ok((first, rest))
 }
 
-/// The answer to a playlist edit (`browse/edit_playlist`): taken when its status says it
-/// succeeded; anything else is the edit (`what`, "move") refused.
+/// Only an explicit status settles an edit. A missing status leaves it unknown.
 pub fn edit_outcome(raw: &str, what: &str) -> Result<(), ApiError> {
     let v = json(raw)?;
-    check_error(&v)?;
-    match v.get("status").and_then(Value::as_str) {
-        Some("STATUS_SUCCEEDED") => Ok(()),
-        status => Err(ApiError::Parse(format!(
-            "the {what} was refused ({})",
-            status.unwrap_or("no status")
-        ))),
+    match edit_status(&v, what)? {
+        "STATUS_SUCCEEDED" => Ok(()),
+        status => Err(ApiError::edit_refused(what, status)),
     }
 }
 
-/// What came of adding songs. A refusal because the playlist has one of them offers to add
-/// them anyway, a request that skips the check for duplicates (`dedupeOption`); no other
-/// refusal does.
+fn edit_status<'a>(v: &'a Value, what: &str) -> Result<&'a str, ApiError> {
+    check_error(v)?;
+    v.get("status")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::Parse(format!("no status for {what}")))
+}
+
+/// A duplicate refusal offers to add the songs anyway. Without a status the
+/// presence of that option alone cannot confirm a duplicate.
 pub fn added(raw: &str) -> Result<Added, ApiError> {
     let v = json(raw)?;
-    check_error(&v)?;
-    if let Err(e) = edit_outcome(raw, "add") {
-        let there = find_first(&v, "dedupeOption").is_some();
-        return if there { Ok(Added::There) } else { Err(e) };
+    match edit_status(&v, "add")? {
+        "STATUS_SUCCEEDED" => {}
+        _ if find_first(&v, "dedupeOption").is_some() => return Ok(Added::There),
+        status => return Err(ApiError::edit_refused("add", status)),
     }
     let results = v.get("playlistEditResults").and_then(Value::as_array);
     let results = results.ok_or_else(|| ApiError::Parse("no entries for what was added".into()))?;

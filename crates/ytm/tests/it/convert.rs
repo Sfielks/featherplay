@@ -2331,3 +2331,15 @@ fn a_song_that_is_there_already_is_told_apart_from_other_refusals() {
         Err(ApiError::Parse(_))
     ));
 }
+
+#[test]
+fn an_unrecognized_song_shelf_is_cut_but_an_empty_one_is_complete() {
+    let id = PlaylistId("VLPLzzTestColab".into());
+    let mut page = fixture_json("playlist_collaborative");
+    let section = page.pointer_mut("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents").unwrap().as_array_mut().unwrap();
+    section.insert(0, json!({"messageRenderer":{}}));
+    let (unknown, _) = convert::playlist_first(&page.to_string(), &id).unwrap();
+    assert!(unknown.cut());
+    let (empty, _) = convert::playlist_first(&fixture("playlist_recap"), &id).unwrap();
+    assert!(empty.tracks.is_empty() && !empty.cut());
+}

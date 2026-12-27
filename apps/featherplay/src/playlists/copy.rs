@@ -1,6 +1,6 @@
 //! A playlist copied into a new one of the person's own. While the form asks for the name,
 //! the order and who can see it, the list is read to its end: what can't be copied is said
-//! before, and a list that did not come whole is not copied. One copy is made at a time.
+//! before. A short read needs a second look. One copy is made at a time.
 use std::ops::ControlFlow;
 
 use featherplay_controller::playlist_import::{Delivery, Item, Wish};
@@ -73,6 +73,8 @@ pub(super) struct Copy {
     list: PlaylistSummary,
     pub order: Order,
     songs: Songs,
+    /// Rows seen and promised on the last short read.
+    previous: Option<(usize, u32)>,
     /// The reading ends once this is gone.
     reads: Arc<()>,
 }
@@ -93,8 +95,22 @@ pub(super) enum Ready {
 }
 
 impl Copy {
+    fn mismatch(&self) -> Option<(usize, u32)> {
+        let Songs::Whole(p) = &self.songs else {
+            return None;
+        };
+        let all = p.summary.count?;
+        let read = p.tracks.len() + p.gone;
+        (!p.cut() && read != all as usize).then_some((read, all))
+    }
+
     pub(super) fn ready(&self) -> Ready {
         match &self.songs {
+            Songs::Whole(p)
+                if p.missing_shelf || self.mismatch().is_some_and(|m| Some(m) != self.previous) =>
+            {
+                Ready::Again
+            }
             Songs::Whole(p) if !p.tracks.is_empty() => Ready::Yes,
             Songs::Failed => Ready::Again,
             _ => Ready::Waits,
@@ -110,7 +126,7 @@ impl Copy {
         let first = || crate::art::track_url(read?.tracks.first()?).map(|url| url.into_owned());
         let art = self.list.thumbnail.clone().or_else(first);
         let number = match read {
-            Some(p) if !p.cut() => Some(p.tracks.len() + p.gone),
+            Some(p) if !p.cut() && self.mismatch().is_none() => Some(p.tracks.len() + p.gone),
             Some(p) => p.summary.count.map(|n| n as usize),
             None => self.list.count.map(|n| n as usize),
         };
@@ -124,15 +140,30 @@ impl Copy {
 
     /// What is to be known before the copy. It always has its line.
     pub(super) fn note(&self) -> (Glyph, String) {
+        let failed = || {
+            (
+                Glyph::Info,
+                tr!("Couldn't read all of the playlist.").into(),
+            )
+        };
         match &self.songs {
             Songs::Come(0) => (Glyph::Note, tr!("Reading the songs…").into()),
             Songs::Come(n) => (Glyph::Note, tr!("Reading the songs… {}", count(*n as u64))),
-            Songs::Failed => (
-                Glyph::Info,
-                tr!("Couldn't read all of the playlist.").into(),
-            ),
+            Songs::Failed => failed(),
+            Songs::Whole(_) if self.ready() == Ready::Again => failed(),
             Songs::Whole(p) if p.tracks.is_empty() => {
                 (Glyph::Info, tr!("There are no songs to copy.").into())
+            }
+            Songs::Whole(p) if let Some((_, all)) = self.mismatch() => {
+                let read = count(p.tracks.len() as u64);
+                let all = count(u64::from(all));
+                let line = trn!(
+                    "You can copy {} song. The playlist lists {}."
+                        | "You can copy {} songs. The playlist lists {}." % p.tracks.len(),
+                    read,
+                    all
+                );
+                (Glyph::Info, line)
             }
             Songs::Whole(p) if p.cut() => {
                 let read = count((p.tracks.len() + p.gone) as u64);
@@ -195,6 +226,7 @@ pub(crate) fn ask(
         list,
         order: Order::Same,
         songs: Songs::Come(0),
+        previous: None,
         reads: Arc::default(),
     };
     show(s, source, Mode::Copy(Box::new(copy)), &name);
@@ -228,6 +260,7 @@ pub(super) fn read(s: &mut State) {
         return;
     };
     let Some(copy) = asked_mut(s) else { return };
+    copy.previous = copy.mismatch();
     copy.songs = Songs::Come(0);
     copy.reads = Arc::default();
     let (id, reads) = (copy.list.id.clone(), Arc::downgrade(&copy.reads));
@@ -297,6 +330,7 @@ struct Job {
     source: Arc<Source>,
     art: Option<String>,
     new: New,
+    picks: bool,
 }
 
 /// The form is answered.
@@ -316,7 +350,22 @@ pub(super) fn begin(
         privacy,
         songs: copy.order.of(&list.tracks),
     };
-    let job = Job { source, art, new };
+    let job = Job {
+        source,
+        art,
+        new,
+        picks: false,
+    };
+    start(s, Arc::new(job), None);
+}
+
+pub(super) fn picked(s: &mut State, source: Arc<Source>, art: Option<String>, new: New) {
+    let job = Job {
+        source,
+        art,
+        new,
+        picks: true,
+    };
     start(s, Arc::new(job), None);
 }
 
@@ -329,6 +378,7 @@ fn message(s: &State, job: &Job, event: String) -> Message {
 fn say(s: &mut State, job: &Job, done: Option<usize>) {
     let of = job.new.songs.len();
     let event = match done {
+        Some(n) if job.picks => tr!("Adding songs, {} of {}", count(n as u64), count(of as u64)),
         Some(n) => tr!("Copying… {} of {}", count(n as u64), count(of as u64)),
         None => tr!("Checking the playlist…").into(),
     };
@@ -382,7 +432,10 @@ fn start(s: &mut State, job: Arc<Job>, resume: Option<Wish>) {
         let end = match write::write(&service, &mut wish, |n| each(Some(n))).await {
             Ok(()) => {
                 each(None);
-                Ok(write::check(&service, &mut wish).await.ok())
+                match write::check(&service, &mut wish).await {
+                    Err(e @ Halt::Read(ApiError::NotFound)) => Err(e),
+                    result => Ok(result.ok()),
+                }
             }
             Err(halt) => Err(halt),
         };
@@ -406,9 +459,11 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
             let message = menus::failed(s, &job.new.name, tr!("Couldn't create the playlist."), &e);
             menus::failure_again(s, message, &e, again(job));
         } else {
-            let line = s.tr(
-                "The music service didn't answer. Look in your library before you copy it again.",
-            );
+            let line = if job.picks {
+                s.tr("The music service didn't answer. Look in your library.")
+            } else {
+                s.tr("The music service didn't answer. Look in your library before you copy it again.")
+            };
             let message = message(s, &job, line).failed();
             s.tell(
                 message
@@ -418,6 +473,17 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
         }
         return;
     };
+    if matches!(
+        end,
+        Err(Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound))
+    ) {
+        let line = s.tr("This playlist isn't in your library any more");
+        let message = message(s, &job, line).failed();
+        s.tell(message.act(s.tr("Make a new one"), move |s: &mut State| {
+            start(s, job.clone(), None)
+        }));
+        return;
+    }
     let ids = wish
         .songs
         .iter()
@@ -446,21 +512,17 @@ fn ended(s: &mut State, job: Arc<Job>, wish: Wish, end: Result<Option<usize>, Ha
                 ),
             };
             let message = message(s, &job, event).done();
-            let message = message.act(s.tr("Undo"), undo);
+            let message = if job.picks {
+                message
+            } else {
+                message.act(s.tr("Undo"), undo)
+            };
             announce(s, item, message, false);
         }
         Err(halt) => {
             let line = match &halt {
                 Halt::Unanswered => unanswered(s),
                 Halt::Visibility(p) => visibility(s, *p),
-                Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound) => {
-                    let line = s.tr("This playlist isn't in your library any more");
-                    let message = message(s, &job, line).failed();
-                    s.tell(message.act(s.tr("Make a new one"), move |s: &mut State| {
-                        start(s, job.clone(), None)
-                    }));
-                    return;
-                }
                 Halt::Read(_) => s.tr("Couldn't check the playlist."),
                 _ => s.tr("Couldn't add the songs."),
             };
@@ -499,17 +561,24 @@ pub(super) fn preview(s: &mut State, source: Arc<Source>, list: PlaylistSummary,
     let mut copy = Copy {
         order: Order::Same,
         songs: Songs::Come(0),
+        previous: None,
         reads: Arc::default(),
         list,
     };
     match what {
-        "gone" => whole.gone = 3,
+        "gone" => {
+            whole.gone = 3;
+            whole.summary.count = Some(whole.tracks.len() as u32 + 3);
+        }
         "long" => {
             let songs = whole.tracks.clone();
             whole.tracks = songs.into_iter().cycle().take(5000).collect();
             (whole.pages, whole.summary.count) = (50, Some(7240));
         }
-        "none" => whole.tracks.clear(),
+        "none" => {
+            whole.tracks.clear();
+            whole.summary.count = Some(0);
+        }
         _ => {}
     }
     copy.songs = match what {

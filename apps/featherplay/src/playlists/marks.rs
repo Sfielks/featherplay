@@ -428,7 +428,7 @@ fn write(
             told(s, source, to, songs, came, &notes);
         }
         Err(e) => {
-            let message = menus::failed(s, &to.1, tr!("Couldn't add to playlist."), &e);
+            let message = edit_failure(s, &to.1, tr!("Couldn't add to playlist."), &e);
             let again = move |s: &mut State| {
                 let (source, to) = (source.clone(), to.clone());
                 write(s, source, to, songs.clone(), notes.clone(), there.clone());

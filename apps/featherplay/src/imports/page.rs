@@ -311,7 +311,7 @@ pub(super) fn choose(s: &mut State, at: usize, pick: Pick, tx: &mut Tx) {
 
 fn kept(s: &mut State, at: usize) {
     if let Some((id, list)) = s.imports.shown().map(|(job, list)| (job.id, list)) {
-        save(s, id, Unkept::Songs(list, vec![at]));
+        save_edit(s, id, Unkept::Songs(list, vec![at]));
     }
     changed(s);
 }
@@ -339,7 +339,7 @@ fn search_again(s: &mut State, which: impl Fn(usize, &Answer) -> bool) {
 pub(super) fn change_shown<T>(s: &mut State, change: impl FnOnce(&mut Wish) -> T) -> Option<u64> {
     let (id, list) = s.imports.shown().map(|(job, list)| (job.id, list))?;
     change(s.imports.wish_mut()?);
-    save(s, id, Unkept::List(list));
+    save_edit(s, id, Unkept::List(list));
     Some(id)
 }
 
@@ -838,9 +838,13 @@ fn now(s: &State, job: &Job, at: usize) -> El {
             .child(acts(vec![goes_on(&s.tr("Try again"))])),
         Stand::Stopped => {
             let stopped = tr!("Stopped at {}", part());
-            let some = (counts.ready > 0).then(|| {
-                make(&tr!("Create with {}", count(counts.ready as u64)), false)
-            });
+            let some = if wish.playlist().is_some() {
+                (counts.new > 0 && wish.room() > 0).then(|| {
+                    act(s, "import-rest", &s.tr("Add the rest"), false, |s, _| write::go_on(s))
+                })
+            } else {
+                (counts.ready > 0).then(|| make(&tr!("Create with {}", count(counts.ready as u64)), false))
+            };
             let mut all = vec![goes_on(&s.tr("Continue"))];
             all.extend(some);
             all.push(more_button(s));

@@ -415,6 +415,16 @@ fn what_was_added_is_what_was_asked_for_and_each_entry_once() {
     assert_eq!(there(""), "");
 }
 
+/// An unreadable reply leaves the result of an edit open.
+fn edit_failure(s: &State, name: &str, what: &str, e: &featherplay_ytm::ApiError) -> Message {
+    if matches!(e, featherplay_ytm::ApiError::Parse(_)) && !e.refused() {
+        let line =
+            s.tr("Couldn't tell whether the playlist changed. Check it before trying again.");
+        return Message::of(name, line).failed();
+    }
+    menus::failed(s, name, what, e)
+}
+
 fn take_out(
     s: &mut State,
     source: Arc<Source>,
@@ -434,7 +444,7 @@ fn take_out(
             let message = messages::of_songs(s, &songs, None, &event);
             s.tell(message.gone());
         }
-        Err(e) => s.tell(menus::failed(
+        Err(e) => s.tell(edit_failure(
             s,
             &name,
             tr!("Couldn't remove the songs."),
@@ -669,7 +679,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             } => {
                 let title = s.playlists.marks.settled(*id);
                 if let Some(e) = error {
-                    s.tell(menus::failed(
+                    s.tell(edit_failure(
                         s,
                         &title,
                         tr!("Couldn't remove the songs."),

@@ -76,15 +76,18 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   you might need to open that playlist before you see a tick.
 - In Library, choose **New playlist or import** (+), then **New playlist…**. You can
   also start a playlist from **Add to playlist**. An empty playlist opens as soon as
-  it's ready, unless you opened another form. When you start with songs or save
+  it's ready, unless you opened another form. A playlist made from selected songs
+  keeps repeated songs. When you start with songs or save
   **Up next**, choose **Open** in the message to see the new playlist.
   **Playlist menu** lets you rename or delete your own playlists. You can undo a rename
   from the message over the player bar. Deleting a playlist is permanent.
 - **Copy to a new playlist…** in the menu of a playlist, also of someone else's and of **Liked
   songs**, makes one of your own with the same songs. Keep their order, reverse it, or sort
   by title or artist. featherplay reads about the first 5,000 songs of a list and says before
-  the copy if there are more, and afterwards how many arrived. The copy doesn't follow changes
-  to the original. The message has **Open** and **Undo**.
+  the copy if there are more. If the number read differs from the playlist's count,
+  choose **Try again**. If the same counts come back, you can copy the songs available.
+  The message shows how many arrived if featherplay could check, and offers **Open**
+  and **Undo**. Changes to the original leave the copy alone.
 - A video that isn't music, added from its link, is listed and plays like a song. Songs that
   are gone or not available where you are aren't listed. The end of the list says how many.
 - **Find in playlist** (`Ctrl+F`) filters the list by title, artist and album, and marks in
@@ -129,6 +132,13 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
    playlist yet, it checks again later. Unfinished imports stay at the top of Library
    for you to resume in the same account. Once the songs are checked, the new playlist
    appears in the sidebar. The completion message offers **Open** and **Undo**.
+
+**Do the same** applies only to playlists still waiting for instructions. If you
+stop the search and create a playlist with the songs found so far, **Continue**
+resumes the search. Choose **Add the rest** to send more matches to that playlist.
+
+If featherplay can't save a change, it warns you and tries again. Changes can be
+lost on restart if the file stays unavailable.
 
 If there’s no reply when you create a playlist, check Library. The playlist may be
 there already. You can choose **Remove this import** or **Make a new one**.

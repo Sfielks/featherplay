@@ -138,6 +138,9 @@ pub struct Playlist {
     /// How many responses it was read from: the first page and its continuations.
     #[serde(default)]
     pub pages: usize,
+    /// The first page had a header but no recognizable song shelf.
+    #[serde(default)]
+    pub missing_shelf: bool,
     /// Each song's entry in the list, in the order of `tracks` (`None` where its row names
     /// none): what a move or removal names (`YtMusic::move_in_playlist`,
     /// `YtMusic::remove_from_playlist`). Empty when the list wasn't read with them (Liked
@@ -170,11 +173,11 @@ pub struct Playlist {
 }
 
 impl Playlist {
-    /// Whether the list goes on after what was read of it: only its first pages are.
+    /// The song shelf was missing or the list ran past the page limit.
     pub fn cut(&self) -> bool {
         let read = self.tracks.len() + self.gone;
         let more = |count: u32| count as usize > read;
-        self.pages >= api::MAX_PAGES && self.summary.count.is_none_or(more)
+        self.missing_shelf || (self.pages >= api::MAX_PAGES && self.summary.count.is_none_or(more))
     }
 }
 
@@ -621,7 +624,13 @@ const UNSENT: &str = "error sending request";
 /// What `Network` says when the service refuses the request itself, as with a used-up token.
 const BAD_REQUEST: &str = "API error code 400";
 
+const EDIT_REFUSED: &str = "playlist edit refused: ";
+
 impl ApiError {
+    fn edit_refused(what: &str, status: &str) -> Self {
+        Self::Parse(format!("{EDIT_REFUSED}{what} ({status})"))
+    }
+
     pub fn too_many(&self) -> bool {
         matches!(self, Self::Network(why) if why == TOO_MANY)
     }
@@ -652,7 +661,7 @@ impl ApiError {
                     .and_then(|code| code.parse::<u16>().ok());
                 code.is_some_and(|code| (400..500).contains(&code) && code != 408)
             }
-            Self::Parse(_) => false,
+            Self::Parse(why) => why.starts_with(EDIT_REFUSED),
         }
     }
 }

@@ -117,7 +117,10 @@ fn a_list_that_is_cut_or_did_not_come_is_told_before_the_copy() {
         });
         asked(&rt.state).unwrap().note().1
     };
-    let gone = says(|p| p.gone = 3);
+    let gone = says(|p| {
+        p.gone = 3;
+        p.summary.count = Some(p.tracks.len() as u32 + 3);
+    });
     assert_eq!(gone, "3 songs no longer play. They are left out.");
     let cut = says(|p| {
         let song = p.tracks[0].clone();
@@ -192,4 +195,40 @@ fn a_drag_that_is_broken_off_chooses_nothing() {
             assert_eq!(asked(&rt.state).unwrap().order, ORDERS[0].0);
         }
     }
+}
+
+#[test]
+fn a_short_source_needs_a_second_read_before_copying() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, _) = page(Book::default());
+    rt.update(|s, _| {
+        let copy = asked_mut(s).unwrap();
+        let Songs::Whole(list) = &mut copy.songs else {
+            panic!()
+        };
+        list.tracks.truncate(1);
+        list.summary.count = Some(20);
+        list.gone = 0;
+        let short = list.clone();
+        assert!(copy.ready() == Ready::Again);
+        assert_eq!(copy.note().1, "Couldn't read all of the playlist.");
+        read(s);
+        let copy = asked_mut(s).unwrap();
+        copy.songs = Songs::Whole(short);
+        assert!(copy.ready() == Ready::Yes);
+        assert_eq!(copy.note().1, "You can copy 1 song. The playlist lists 20.");
+    });
+    assert_eq!(book.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn a_copy_gone_at_the_count_is_not_announced_as_created() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, _, _) = page(Book {
+        gone: true,
+        ..Default::default()
+    });
+    let said = copied(&mut rt);
+    assert!(said.contains("isn't in your library any more"), "{said}");
+    assert!(!made(&rt.state, "PLcopy1"));
 }

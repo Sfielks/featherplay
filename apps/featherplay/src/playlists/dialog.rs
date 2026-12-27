@@ -598,6 +598,15 @@ pub(super) fn submit(s: &mut State) {
         Some(copy::Ready::Again) => return copy::read(s),
         Some(copy::Ready::Yes) | None => {}
     }
+    if s.playlists.copying.is_some()
+        && s.playlists
+            .dialog
+            .as_ref()
+            .is_some_and(|d| matches!(&d.mode, Mode::Create(songs) if !songs.is_empty()))
+    {
+        s.mention(s.tr("Wait until the last copy is done"));
+        return;
+    }
     // One that made itself came first. The form stays as it is until that is done.
     if super::asks_import(s).is_some() && crate::imports::writes(s) {
         return;
@@ -616,7 +625,16 @@ pub(super) fn submit(s: &mut State) {
             if d.picks && s.playlists.selection.on(&d.source) {
                 clear_selection(s);
             }
-            new_playlist(s, d.source, title, songs, privacy);
+            if songs.is_empty() {
+                new_playlist(s, d.source, title, privacy);
+            } else {
+                let new = playlist_write::New {
+                    name: title,
+                    privacy,
+                    songs: songs.iter().map(|song| song.id.clone()).collect(),
+                };
+                copy::picked(s, d.source, first_cover(&songs), new);
+            }
         }
         Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
         Mode::Import(of) => crate::imports::made(s, &of, title, privacy),
@@ -633,20 +651,13 @@ pub(super) fn submit(s: &mut State) {
     }
 }
 
-fn new_playlist(
-    s: &mut State,
-    source: Arc<Source>,
-    title: String,
-    songs: Vec<Track>,
-    privacy: PlaylistPrivacy,
-) {
-    let ids: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
+fn new_playlist(s: &mut State, source: Arc<Source>, title: String, privacy: PlaylistPrivacy) {
     let revision = s.playlists.revision;
     let origin = source.clone();
     let service = copy::Service::new(s, &source);
     let new = playlist_write::New {
         name: title.clone(),
-        songs: ids,
+        songs: Vec::new(),
         privacy,
     };
     let work = move |_| async move {
@@ -659,15 +670,9 @@ fn new_playlist(
     };
     request(s, source, work, move |s, result| match result {
         Ok(Some(id)) => {
-            let event = match songs.len() {
-                0 => tr!("Playlist created").to_owned(),
-                n => trn!("Playlist created, {n} song" | "Playlist created, {n} songs" % n),
-            };
-            let item = created(s, &id, &title, Some(songs.len()));
-            let message = Message::of(title, event).done().songs(s, &songs);
-            let there = songs.iter().map(|song| song.id.clone());
-            s.playlists.marks.came(&id, there);
-            let now = songs.is_empty() && s.playlists.revision == revision;
+            let item = created(s, &id, &title, Some(0));
+            let message = Message::of(title, tr!("Playlist created")).done();
+            let now = s.playlists.revision == revision;
             announce(s, item, message, now);
         }
         Ok(None) => {
@@ -675,7 +680,7 @@ fn new_playlist(
             let new_title = title.clone();
             let message = Message::of(title, line).failed();
             let again = move |s: &mut State| {
-                new_playlist(s, origin.clone(), new_title.clone(), songs.clone(), privacy);
+                new_playlist(s, origin.clone(), new_title.clone(), privacy);
             };
             s.tell(
                 message
@@ -686,7 +691,7 @@ fn new_playlist(
         Err(e) => {
             let message = menus::failed(s, &title, tr!("Couldn't create the playlist."), &e);
             let again = move |s: &mut State| {
-                new_playlist(s, origin.clone(), title.clone(), songs.clone(), privacy);
+                new_playlist(s, origin.clone(), title.clone(), privacy);
             };
             menus::failure_again(s, message, &e, again);
         }

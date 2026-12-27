@@ -33,6 +33,8 @@ pub(crate) struct Book {
     pub lost_create: bool,
     /// Nobody can read it.
     pub mute: bool,
+    /// A playlist removed elsewhere before its first read.
+    pub gone: bool,
     pub writes: usize,
 }
 
@@ -94,6 +96,9 @@ impl Book {
     }
 
     fn songs(&self, list: &PlaylistId) -> Option<Listed> {
+        if self.gone {
+            return None;
+        }
         let (_, privacy, songs) = self.made.get(Self::at(list)?)?;
         let songs = songs.iter().enumerate();
         let songs = songs.filter(|(at, _)| !self.dead.contains(at));

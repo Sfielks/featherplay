@@ -132,12 +132,9 @@ async fn settled(
     let mut last = Err(ApiError::NotFound);
     for wait in SETTLES {
         account.pause(wait).await;
-        match account.songs(list).await {
-            Ok(now) if now.0.len() >= wanted => return Ok(now),
-            Ok(now) => last = Ok(now),
-            // One that was read before it stands.
-            Err(e) if last.is_err() => last = Err(e),
-            Err(_) => {}
+        last = account.songs(list).await;
+        if last.as_ref().is_ok_and(|now| now.0.len() >= wanted) {
+            break;
         }
     }
     last

@@ -697,3 +697,95 @@ fn the_guide_still_has_room_for_both_choices_beside_up_next() {
     press(&mut rt, "import-way-1");
     assert!(rt.presented("import-steps-1").is_some());
 }
+
+#[test]
+fn do_the_same_keeps_an_earlier_instruction_private() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(mine(Book::default()), folder.path());
+    let private = Some((PlaylistPrivacy::Private, true));
+    rt.update(move |s, tx| {
+        preview(s, "many", tx).unwrap();
+        let lists = &mut s.imports.jobs[0].lists;
+        lists.truncate(3);
+        lists[2].follows = private;
+    });
+    rt.frame(0.1);
+    press(&mut rt, "import-create");
+    press(&mut rt, "playlist-privacy-2");
+    rt.click("playlist-submit");
+    until(&mut rt, |s| stands(s) == Some(Stand::Written));
+    let lists = &rt.state.imports.jobs[0].lists;
+    assert_eq!(lists[1].follows, Some((PlaylistPrivacy::Public, false)));
+    assert_eq!(lists[2].follows, private);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_failed_edit_warns_once_and_leave_keeps_the_omission() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, _) = library(Book::default(), folder.path());
+    let runtime = rt.state.transport.runtime.clone();
+    let written = || assert!(runtime.block_on(task::writes_done(Duration::from_secs(10))));
+    rt.update(|s, tx| {
+        preview(s, "done", tx).unwrap();
+        save(s, 7, Unkept::All);
+    });
+    written();
+    let hold = |path| {
+        std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(folder.path().join(path))
+            .unwrap()
+    };
+    let journal = hold("imports/7.1.more");
+    let base = hold("imports/7.json");
+    rt.update(|s, tx| page::choose(s, 0, page::Pick::Out, tx));
+    written();
+    rt.frame(0.1);
+    assert_eq!(
+        rt.state.said().as_deref(),
+        Some("Couldn't save your changes to this import. featherplay tries again.")
+    );
+    rt.update(|s, tx| {
+        s.dismiss_notice();
+        page::choose(s, 1, page::Pick::Out, tx);
+    });
+    written();
+    rt.frame(0.1);
+    assert!(rt.state.said().is_none());
+    drop((journal, base));
+    rt.update(|s, _| leave(s));
+    written();
+    let loaded = Job::load_all(folder.path()).0;
+    assert!(
+        loaded[0].lists[0].songs[..2]
+            .iter()
+            .all(|i| matches!(i.state, Answer::LeftOut(_)))
+    );
+    assert!(lock(&rt.state.imports.whole).is_empty());
+}
+
+#[test]
+fn a_stopped_search_offers_to_add_to_the_playlist_it_made() {
+    let _scope = HeadlessScopeGuard::enter();
+    let folder = tempfile::tempdir().unwrap();
+    let (mut rt, book) = library(Book::default(), folder.path());
+    rt.update(|s, tx| preview(s, "stopped", tx).unwrap());
+    rt.frame(0.1);
+    makes(&mut rt);
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(stands(&rt.state), Some(Stand::Stopped));
+    assert!(rt.presented("import-create").is_none());
+    assert!(rt.presented("import-rest").is_none());
+    rt.update(|s, tx| page::choose(s, 2, page::Pick::One(0), tx));
+    rt.frame(0.3);
+    assert!(rt.presented("import-go-on").is_some());
+    press(&mut rt, "import-rest");
+    until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(book.lock().unwrap().made.len(), 1);
+    assert!(rt.state.imports.wish().unwrap().songs[2].added());
+}

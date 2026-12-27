@@ -99,6 +99,24 @@ fn a_failed_playlist_write_names_its_target_without_the_service_details() {
         "{said}"
     );
     assert!(!said.contains("private detail"));
+
+    for (answer, refused) in [(r#"{"status":"STATUS_FAILED"}"#, true), ("{}", false)] {
+        s.dismiss_notice();
+        let error = featherplay_ytm::convert::edit_outcome(answer, "remove").unwrap_err();
+        s.event(UiEvent::Playlist(PlaylistEvent::RemovalFinished {
+            id: 7,
+            playlist: PlaylistId("PL1".into()),
+            items: vec![],
+            error: Some(error),
+        }));
+        let said = s.said().unwrap();
+        assert_eq!(
+            said.contains("The music service said no"),
+            refused,
+            "{said}"
+        );
+        assert_eq!(said.contains("Couldn't tell whether"), !refused, "{said}");
+    }
 }
 
 #[cfg(feature = "probe")]
@@ -945,6 +963,7 @@ fn removals_name_occurrences_and_never_partially_submit_a_selection() {
         summary: summary("PLmine", true),
         tracks: vec![track; 3],
         pages: 1,
+        missing_shelf: false,
         entries: vec![Some(EntryId("a".into())), None, Some(EntryId("b".into()))],
         added: vec![],
         gone: 0,
@@ -1278,4 +1297,37 @@ fn a_song_on_its_way_out_is_added_after_it_is_gone() {
 #[cfg(feature = "probe")]
 fn probe_wait(rt: &mut rune::Runtime<State>, done: impl Fn(&State) -> bool) {
     crate::probe::wait(&mut rt.state, |s| Ok(done(s))).unwrap();
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_new_playlist_with_picks_keeps_doubles_and_reports_only_checked_counts() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    for mute in [false, true] {
+        let mut s = crate::probe::start("album", true).unwrap();
+        let book = Arc::new(std::sync::Mutex::new(copy::Book {
+            dead: vec![1],
+            mute,
+            ..Default::default()
+        }));
+        s.playlists.pretend = Some(book.clone());
+        let a = s.browse_visible_song(0).unwrap().clone();
+        let mut b = a.clone();
+        b.id.0.push_str("-other");
+        let picks = vec![a.clone(), b.clone(), a.clone()];
+        let source = s.source();
+        show(&mut s, source, Mode::Create(picks), "Picks");
+        let mut rt = browse::tests::still(s, (1100., 760.));
+        rt.click("playlist-submit");
+        browse::tests::wait_for(&mut rt, "created", |rt| made(&rt.state, "PLcopy1"));
+        let book = book.lock().unwrap();
+        assert_eq!(book.writes, 2);
+        assert_eq!(book.made[0].2, [a.id.clone(), b.id, a.id]);
+        let line = rt.state.said().unwrap();
+        if mute {
+            assert!(!line.contains("song"), "{line}");
+        } else {
+            assert!(line.contains("2 of 3 songs"), "{line}");
+        }
+    }
 }

@@ -39,6 +39,8 @@ Notable changes to featherplay, newest first. The format follows
   adding songs, choose **Add the rest** to check the playlist before sending more.
 - **Copy to a new playlist…** makes your own copy of a playlist or Liked songs.
   Choose the order and who can see it. You can undo a copy or a rename.
+- **New playlist** keeps repeated songs in your selection and shows the song count
+  once featherplay can check it.
 - Hover over **Add to playlist** in a song's menu to see your recent playlists.
   A tick marks those that already have the song. When you add several songs, featherplay
   skips the ones it finds there already

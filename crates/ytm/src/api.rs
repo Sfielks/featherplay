@@ -802,7 +802,7 @@ impl YtMusic {
     ) -> Result<usize, ApiError> {
         match self.add(p, ids, DuplicateHandlingMode::Unhandled).await? {
             Added::Entries(entries) => Ok(entries.len()),
-            Added::There => Err(ApiError::Parse("the songs were refused as doubles".into())),
+            Added::There => Err(ApiError::edit_refused("add", "duplicates")),
         }
     }
 

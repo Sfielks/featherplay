@@ -39,7 +39,7 @@ pub(super) struct Writes {
     /// All songs are sent, and it is counted what came.
     pub checks: bool,
     /// How the other playlists of the file make themselves, once it's known whose they are.
-    follows: Option<(PlaylistPrivacy, bool)>,
+    follows: Option<(Vec<usize>, PlaylistPrivacy, bool)>,
     does: Does,
     /// It made itself, and in what way.
     itself: Option<(PlaylistPrivacy, bool)>,
@@ -80,7 +80,7 @@ pub(crate) struct Making {
     missing: usize,
     waits: usize,
     /// The other playlists of the file that aren't made yet.
-    others: usize,
+    others: Vec<usize>,
     best: bool,
     same: bool,
 }
@@ -129,7 +129,7 @@ impl Making {
     pub(crate) fn high(&self) -> f32 {
         let part = |there: bool, high| if there { high } else { 0. };
         part(self.check > 0, BEST)
-            + part(self.others > 0, SAME)
+            + part(!self.others.is_empty(), SAME)
             + part(self.missing + self.waits > 0, NOTE)
             + part(self.wanted() > MOST, NOTE)
     }
@@ -188,9 +188,10 @@ impl Making {
             let about = s.tr("Takes the first answer for each. Otherwise they stay in the import.");
             ask(Ask::Best, name, about, BEST, self.best)
         });
-        let same = (self.others > 0).then(|| {
+        let same = (!self.others.is_empty()).then(|| {
             let name = trn!(
-                "Do the same for the other one" | "Do the same for the other {n}" % self.others
+                "Do the same for the other one"
+                    | "Do the same for the other {n}" % self.others.len()
             );
             let about = s.tr("Each one is created when its songs are found.");
             ask(Ask::Same, name, about, SAME, self.same)
@@ -243,6 +244,10 @@ impl Making {
     }
 }
 
+fn unassigned(wish: &Wish) -> bool {
+    wish.writing.is_none() && wish.follows.is_none()
+}
+
 /// Asks for a name, over the page.
 pub(super) fn ask(s: &mut State, tx: &mut Tx) {
     if busy(s) {
@@ -254,10 +259,12 @@ pub(super) fn ask(s: &mut State, tx: &mut Tx) {
     };
     let wish = &job.lists[list];
     let counts = wish.counts();
-    let others = job.lists.iter().enumerate();
-    let others = others
-        .filter(|(at, other)| *at != list && other.writing.is_none() && other.follows.is_none())
-        .count();
+    let others: Vec<_> = job
+        .lists
+        .iter()
+        .enumerate()
+        .filter_map(|(at, other)| (at != list && unassigned(other)).then_some(at))
+        .collect();
     let making = Making {
         job: job.id,
         list,
@@ -265,10 +272,10 @@ pub(super) fn ask(s: &mut State, tx: &mut Tx) {
         check: counts.check,
         missing: counts.missing + counts.failed,
         waits: counts.waits,
-        others,
         // Without them there would be nothing in it.
         best: counts.ready == 0,
-        same: others > 0,
+        same: !others.is_empty(),
+        others,
     };
     let name = fitting_name(&wish.name);
     crate::playlists::make_import(s, making, &name, tx);
@@ -296,7 +303,7 @@ pub(crate) fn begin(s: &mut State, of: &Making, name: String, privacy: PlaylistP
     changed(s);
     start(s, of.job, of.list, Does::Adds);
     if let Some(writes) = s.imports.writes.as_mut().filter(|_| of.same) {
-        writes.follows = Some((privacy, of.best));
+        writes.follows = Some((of.others.clone(), privacy, of.best));
     }
 }
 
@@ -441,10 +448,11 @@ impl Kept {
                 return;
             }
             let new = job.owner.replace(whose).is_none() || follows.is_some();
-            if follows.is_some() {
-                for (at, other) in job.lists.iter_mut().enumerate() {
-                    if at != list && other.writing.is_none() {
-                        other.follows = follows;
+            if let Some((others, privacy, best)) = follows {
+                for at in others {
+                    let other = &mut job.lists[at];
+                    if unassigned(other) {
+                        other.follows = Some((privacy, best));
                     }
                 }
             }
@@ -721,7 +729,7 @@ fn take_back(s: &mut State, id: u64, list: usize, made: &PlaylistId) {
             .and_then(|job| job.lists.get_mut(list));
         if let Some(wish) = wish.filter(|w| w.playlist() == Some(&made)) {
             wish.unmade();
-            save(s, id, Unkept::List(list));
+            save_edit(s, id, Unkept::List(list));
             changed(s);
         }
     });

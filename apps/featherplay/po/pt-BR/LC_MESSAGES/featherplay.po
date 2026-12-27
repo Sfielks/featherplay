@@ -3398,6 +3398,10 @@ msgstr[0] ""
 msgstr[1] ""
 "Não foi possível ler {n} importações. Reinicie o featherplay para tentar de novo."
 
+#: src/imports.rs:424 src/imports/tests.rs:751
+msgid "Couldn't save your changes to this import. featherplay tries again."
+msgstr "Não foi possível salvar as alterações nesta importação. O featherplay vai tentar de novo."
+
 #: src/imports.rs:570 src/imports/page.rs:857
 msgid "{} songs found"
 msgstr "{} músicas encontradas"
@@ -5447,6 +5451,10 @@ msgstr "Não foi possível reproduzir este item."
 msgid "Couldn't delete the playlist."
 msgstr "Não foi possível excluir a playlist."
 
+#: src/playlists.rs:422
+msgid "Couldn't tell whether the playlist changed. Check it before trying again."
+msgstr "Não foi possível confirmar se a playlist mudou. Confira antes de tentar de novo."
+
 #: src/playlists.rs:433 src/playlists.rs:647
 msgid "Removed from {}"
 msgstr "Removido de {}"
@@ -5525,6 +5533,12 @@ msgstr "Não foi possível ler a playlist inteira."
 #: src/playlists/copy.rs:135
 msgid "There are no songs to copy."
 msgstr "Não há músicas para copiar."
+
+#: src/playlists/copy.rs:160
+msgid "You can copy {} song. The playlist lists {}."
+msgid_plural "You can copy {} songs. The playlist lists {}."
+msgstr[0] "Você pode copiar {} música. A playlist indica {}."
+msgstr[1] "Você pode copiar {} músicas. A playlist indica {}."
 
 #: src/playlists/copy.rs:140
 msgid "Only the first {} of {} songs can be copied."
@@ -5617,12 +5631,6 @@ msgstr "Digite um nome para a playlist."
 #: src/playlists/dialog.rs:657
 msgid "Playlist created"
 msgstr "Playlist criada"
-
-#: src/playlists/dialog.rs:658
-msgid "Playlist created, {n} song"
-msgid_plural "Playlist created, {n} songs"
-msgstr[0] "Playlist criada, {n} música"
-msgstr[1] "Playlist criada, {n} músicas"
 
 #: src/playlists/dialog.rs:726 src/playlists/tests.rs:742
 msgid "Playlist renamed"

@@ -159,7 +159,7 @@ msgstr ""
 msgid "Couldn't save your settings or queue. Recent changes may be lost when you close featherplay."
 msgstr ""
 
-#: ../../crates/controller/src/controller/messages.rs:453 ../../crates/controller/src/controller/messages.rs:461 src/home/shortcuts/sidebar.rs:1023 src/playlists/dialog.rs:996
+#: ../../crates/controller/src/controller/messages.rs:453 ../../crates/controller/src/controller/messages.rs:461 src/home/shortcuts/sidebar.rs:1069 src/playlists/dialog.rs:1002
 msgid "Couldn't start the radio."
 msgstr ""
 
@@ -167,7 +167,7 @@ msgstr ""
 msgid "Queue"
 msgstr ""
 
-#: ../../crates/controller/src/controller/queue.rs:353 src/home/shortcuts/sidebar.rs:995 src/playlists/dialog.rs:970 src/queue/related.rs:181 src/queue/tests.rs:482
+#: ../../crates/controller/src/controller/queue.rs:353 src/home/shortcuts/sidebar.rs:1041 src/playlists/dialog.rs:976 src/queue/related.rs:181 src/queue/tests.rs:482
 msgid "{} radio"
 msgstr ""
 
@@ -531,7 +531,7 @@ msgstr ""
 msgid "Address: {}"
 msgstr ""
 
-#: src/account/live/frame.rs:333 src/account/live/frame.rs:427 src/browse/view.rs:267 src/browse/view.rs:365 src/browse/view.rs:730 src/browse/view.rs:748 src/browse/view/collection.rs:584 src/browse/view/library.rs:1111 src/browse/view/library.rs:1262 src/browse/view/library.rs:1342 src/i18n/labels.rs:52 src/playlists/dialog.rs:181 src/playlists/dialog.rs:374 src/stats/page.rs:74 src/stats/settings.rs:83
+#: src/account/live/frame.rs:333 src/account/live/frame.rs:427 src/browse/view.rs:267 src/browse/view.rs:365 src/browse/view.rs:730 src/browse/view.rs:748 src/browse/view/collection.rs:584 src/browse/view/library.rs:1111 src/browse/view/library.rs:1262 src/browse/view/library.rs:1342 src/i18n/labels.rs:52 src/playlists/dialog.rs:181 src/playlists/dialog.rs:375 src/stats/page.rs:74 src/stats/settings.rs:83
 msgid "Loading"
 msgstr ""
 
@@ -539,7 +539,7 @@ msgstr ""
 msgid "Not secure"
 msgstr ""
 
-#: src/account/live/frame.rs:376 src/controls/panels.rs:260 src/i18n/labels.rs:87 src/menus.rs:785 src/playlists/dialog.rs:404 src/probe/gallery/parts.rs:245 src/probe/gallery/parts.rs:994 src/probe/interactions.rs:453 src/shell.rs:531 src/song.rs:933
+#: src/account/live/frame.rs:376 src/controls/panels.rs:260 src/i18n/labels.rs:87 src/menus.rs:785 src/playlists/dialog.rs:405 src/probe/gallery/parts.rs:245 src/probe/gallery/parts.rs:994 src/probe/interactions.rs:453 src/shell.rs:534 src/song.rs:933
 msgid "Back"
 msgstr ""
 
@@ -779,7 +779,7 @@ msgstr ""
 msgid "There are {} accounts here. Each has its own library."
 msgstr ""
 
-#: src/account/page.rs:620 src/account/page.rs:645 src/account/page.rs:672 src/browse/view.rs:629 src/browse/view.rs:936 src/browse/view/removal.rs:589 src/controls/parity.rs:873 src/controls/words.rs:267 src/home/quiet.rs:105 src/imports/page.rs:831 src/imports/page.rs:838 src/imports/row.rs:496 src/lyrics/lookup.rs:870 src/lyrics/page/view.rs:531 src/lyrics/view.rs:120 src/menus.rs:581 src/playing.rs:365 src/playlists/dialog.rs:208 src/playlists/sheet.rs:381 src/preferences/announcement.rs:174 src/preferences/recovery.rs:169 src/preferences/recovery.rs:179 src/preferences/update.rs:367 src/preferences/update.rs:413 src/preferences/update.rs:423 src/probe/gallery/parts.rs:477 src/probe/gallery/parts.rs:784 src/probe/gallery/parts.rs:1004 src/queue/panel.rs:237 src/queue/panel.rs:283 src/song.rs:722
+#: src/account/page.rs:620 src/account/page.rs:645 src/account/page.rs:672 src/browse/view.rs:629 src/browse/view.rs:936 src/browse/view/removal.rs:589 src/controls/parity.rs:873 src/controls/words.rs:267 src/home/quiet.rs:105 src/imports/page.rs:831 src/imports/page.rs:838 src/imports/row.rs:496 src/lyrics/lookup.rs:876 src/lyrics/page/view.rs:531 src/lyrics/view.rs:120 src/menus.rs:581 src/playing.rs:365 src/playlists/dialog.rs:208 src/playlists/sheet.rs:381 src/preferences/announcement.rs:174 src/preferences/recovery.rs:169 src/preferences/recovery.rs:179 src/preferences/update.rs:367 src/preferences/update.rs:413 src/preferences/update.rs:423 src/probe/gallery/parts.rs:477 src/probe/gallery/parts.rs:784 src/probe/gallery/parts.rs:1004 src/queue/panel.rs:237 src/queue/panel.rs:283 src/song.rs:722
 msgid "Try again"
 msgstr ""
 
@@ -1071,7 +1071,7 @@ msgstr ""
 msgid "Fans might also like"
 msgstr ""
 
-#: src/browse/data.rs:618 src/browse/liked.rs:133 src/browse/view.rs:464 src/browse/view/found.rs:16 src/browse/view/library.rs:581 src/imports/page.rs:1250 src/ui/parts/slots.rs:191
+#: src/browse/data.rs:618 src/browse/liked.rs:133 src/browse/view.rs:464 src/browse/view/found.rs:16 src/browse/view/library.rs:581 src/imports/page.rs:1254 src/ui/parts/slots.rs:191
 msgid "Songs"
 msgstr ""
 
@@ -1121,7 +1121,7 @@ msgstr ""
 msgid "Scroll right"
 msgstr ""
 
-#: src/browse/rows.rs:434 src/browse/view/artist.rs:26 src/browse/view/library.rs:1674 src/browse/view/sort.rs:15 src/home/shelves.rs:31 src/home/shortcuts.rs:1224 src/home/shortcuts.rs:2450 src/home/shortcuts.rs:2468 src/playlists/copy.rs:51 src/preferences/aside.rs:372 src/preferences/services/card.rs:30
+#: src/browse/rows.rs:434 src/browse/view/artist.rs:26 src/browse/view/library.rs:1674 src/browse/view/sort.rs:15 src/home/shelves.rs:31 src/home/shortcuts.rs:1224 src/home/shortcuts.rs:2492 src/home/shortcuts.rs:2510 src/playlists/copy.rs:51 src/preferences/aside.rs:372 src/preferences/services/card.rs:30
 msgid "Artist"
 msgstr ""
 
@@ -1137,7 +1137,7 @@ msgstr ""
 msgid "Play {}"
 msgstr ""
 
-#: src/browse/rows.rs:463 src/browse/view/artist.rs:123 src/browse/view/found.rs:128 src/controls/bar.rs:579 src/controls/panels.rs:234 src/home.rs:696 src/home.rs:711 src/home/quiet.rs:173 src/home/view.rs:161 src/imports/page.rs:1086 src/imports/page.rs:1156 src/lyrics/menu.rs:92 src/probe/gallery/parts.rs:216 src/probe/gallery/parts.rs:282 src/probe/gallery/parts.rs:327 src/probe/gallery/parts.rs:423 src/probe/gallery/parts.rs:734 src/probe/gallery/tests.rs:308 src/stats/tops.rs:198
+#: src/browse/rows.rs:463 src/browse/view/artist.rs:123 src/browse/view/found.rs:128 src/controls/bar.rs:579 src/controls/panels.rs:234 src/home.rs:696 src/home.rs:711 src/home/quiet.rs:173 src/home/view.rs:161 src/imports/page.rs:1090 src/imports/page.rs:1160 src/lyrics/menu.rs:92 src/probe/gallery/parts.rs:216 src/probe/gallery/parts.rs:282 src/probe/gallery/parts.rs:327 src/probe/gallery/parts.rs:423 src/probe/gallery/parts.rs:734 src/probe/gallery/tests.rs:308 src/stats/tops.rs:198
 msgid "More"
 msgstr ""
 
@@ -1153,7 +1153,7 @@ msgstr ""
 msgid "Unavailable"
 msgstr ""
 
-#: src/browse/rows.rs:632 src/browse/view/picks.rs:438 src/home/band.rs:965 src/home/shortcuts/sidebar.rs:914 src/menus/aside.rs:527 src/menus/card.rs:502 src/menus/song.rs:185 src/playlists/bar.rs:15 src/playlists/dialog.rs:121 src/playlists/dialog.rs:386 src/probe/gallery/parts.rs:276
+#: src/browse/rows.rs:632 src/browse/view/picks.rs:438 src/home/band.rs:965 src/home/shortcuts/sidebar.rs:960 src/menus/aside.rs:527 src/menus/card.rs:502 src/menus/song.rs:185 src/playlists/bar.rs:15 src/playlists/dialog.rs:121 src/playlists/dialog.rs:387 src/probe/gallery/parts.rs:276
 msgid "Add to playlist"
 msgstr ""
 
@@ -1179,11 +1179,11 @@ msgid_plural "{n} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/browse/tests.rs:289 src/menus.rs:594 src/playlists.rs:1020 src/playlists/reorder.rs:346
+#: src/browse/tests.rs:289 src/menus.rs:594 src/playlists.rs:1030 src/playlists/reorder.rs:346
 msgid "{} Check the connection, then try again."
 msgstr ""
 
-#: src/browse/tests.rs:290 src/playlists.rs:440 src/playlists.rs:675
+#: src/browse/tests.rs:290 src/playlists.rs:450 src/playlists.rs:685
 msgid "Couldn't remove the songs."
 msgstr ""
 
@@ -1191,11 +1191,11 @@ msgstr ""
 msgid "All"
 msgstr ""
 
-#: src/browse/tests.rs:657 src/browse/view/artist.rs:237 src/browse/view/removal.rs:589 src/home/shortcuts.rs:1748 src/home/shortcuts.rs:2033 src/home/shortcuts/drops.rs:556 src/home/shortcuts/drops.rs:961 src/i18n/labels.rs:12 src/imports.rs:663 src/imports/write.rs:686 src/menus.rs:769 src/menus.rs:870 src/menus/tests.rs:203 src/menus/tests.rs:204 src/messages/card.rs:53 src/messages/tests.rs:37 src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:652 src/playlists.rs:744 src/playlists/copy.rs:449 src/playlists/dialog.rs:742 src/playlists/marks.rs:498 src/probe/gallery/parts.rs:460 src/probe/gallery/parts.rs:760 src/queue.rs:447 src/scene/tests.rs:1180 src/undo.rs:107
+#: src/browse/tests.rs:657 src/browse/view/artist.rs:237 src/browse/view/removal.rs:589 src/home/shortcuts.rs:1748 src/home/shortcuts.rs:2033 src/home/shortcuts/drops.rs:556 src/home/shortcuts/drops.rs:961 src/i18n/labels.rs:12 src/imports.rs:703 src/imports/write.rs:694 src/menus.rs:769 src/menus.rs:870 src/menus/tests.rs:203 src/menus/tests.rs:204 src/messages/card.rs:53 src/messages/tests.rs:37 src/messages/tests.rs:79 src/messages/tests.rs:163 src/playlists.rs:662 src/playlists.rs:754 src/playlists/copy.rs:518 src/playlists/dialog.rs:748 src/playlists/marks.rs:498 src/probe/gallery/parts.rs:460 src/probe/gallery/parts.rs:760 src/queue.rs:447 src/scene/tests.rs:1180 src/undo.rs:107
 msgid "Undo"
 msgstr ""
 
-#: src/browse/tests.rs:902 src/browse/view/library.rs:600 src/playlists/tests.rs:1200 src/playlists/tests.rs:1247
+#: src/browse/tests.rs:902 src/browse/view/library.rs:600 src/playlists/tests.rs:1227 src/playlists/tests.rs:1274
 msgid "List"
 msgstr ""
 
@@ -1281,7 +1281,7 @@ msgid_plural "{n} episodes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/browse/view.rs:478 src/browse/view/collection.rs:482 src/browse/view/library.rs:1684 src/home/shelves.rs:44 src/home/shortcuts.rs:1230 src/i18n.rs:121 src/i18n.rs:136 src/messages/words.rs:25 src/playlists/dialog.rs:87 src/playlists/dialog.rs:109 src/playlists/dialog.rs:390 src/playlists/dialog.rs:471 src/playlists/reorder.rs:265 src/queue/panel.rs:383 src/queue/song.rs:576
+#: src/browse/view.rs:478 src/browse/view/collection.rs:482 src/browse/view/library.rs:1684 src/home/shelves.rs:44 src/home/shortcuts.rs:1230 src/i18n.rs:121 src/i18n.rs:136 src/messages/words.rs:25 src/playlists/dialog.rs:87 src/playlists/dialog.rs:109 src/playlists/dialog.rs:391 src/playlists/dialog.rs:472 src/playlists/reorder.rs:265 src/queue/panel.rs:383 src/queue/song.rs:583
 msgid "{n} song"
 msgid_plural "{n} songs"
 msgstr[0] ""
@@ -1417,7 +1417,7 @@ msgstr ""
 msgid "Radio"
 msgstr ""
 
-#: src/browse/view/artist.rs:56 src/home/band.rs:931 src/home/band.rs:971 src/home/shortcuts.rs:1552 src/home/shortcuts/sidebar.rs:881 src/menus/card.rs:147 src/menus/song.rs:190 src/playlists/dialog.rs:165
+#: src/browse/view/artist.rs:56 src/home/band.rs:931 src/home/band.rs:971 src/home/shortcuts.rs:1552 src/home/shortcuts/sidebar.rs:927 src/menus/card.rs:147 src/menus/song.rs:190 src/playlists/dialog.rs:165
 msgid "Start radio"
 msgstr ""
 
@@ -1473,7 +1473,7 @@ msgstr ""
 msgid "Plays"
 msgstr ""
 
-#: src/browse/view/collection.rs:586 src/home/shortcuts/sidebar.rs:941 src/menus/card.rs:213 src/menus/song.rs:210 src/menus/tests.rs:89 src/playlists/dialog.rs:193
+#: src/browse/view/collection.rs:586 src/home/shortcuts/sidebar.rs:987 src/menus/card.rs:213 src/menus/song.rs:210 src/menus/tests.rs:89 src/playlists/dialog.rs:193
 msgid "Remove from library"
 msgstr ""
 
@@ -1509,7 +1509,7 @@ msgstr ""
 msgid "Large"
 msgstr ""
 
-#: src/browse/view/library.rs:682 src/browse/view/library.rs:1017 src/home/quiet.rs:233 src/home/shortcuts/sidebar.rs:409 src/home/shortcuts/sidebar.rs:1106 src/menus/card.rs:528 src/playlists/copy.rs:416 src/playlists/dialog.rs:682 src/probe/interactions.rs:406 src/shell/sheet.rs:65 src/shell/sidebar.rs:781 src/shell/sidebar.rs:1157
+#: src/browse/view/library.rs:682 src/browse/view/library.rs:1017 src/home/quiet.rs:233 src/home/shortcuts/sidebar.rs:409 src/home/shortcuts/sidebar.rs:1152 src/menus/card.rs:528 src/playlists/copy.rs:471 src/playlists/dialog.rs:688 src/probe/interactions.rs:406 src/shell/sheet.rs:65 src/shell/sidebar.rs:781 src/shell/sidebar.rs:1157
 msgid "Library"
 msgstr ""
 
@@ -1549,7 +1549,7 @@ msgstr ""
 msgid "Find in podcasts"
 msgstr ""
 
-#: src/browse/view/library.rs:970 src/chrome/windows.rs:378 src/chrome/windows.rs:436 src/chrome/windows.rs:489 src/i18n/labels.rs:24 src/lyrics/options.rs:338 src/menus.rs:703 src/messages/card.rs:411 src/mini/view.rs:225 src/playlists/dialog.rs:398 src/probe/gallery/parts.rs:422 src/probe/gallery/parts.rs:790 src/quick/view.rs:406 src/shell/sidebar.rs:742
+#: src/browse/view/library.rs:970 src/chrome/windows.rs:378 src/chrome/windows.rs:436 src/chrome/windows.rs:489 src/i18n/labels.rs:24 src/lyrics/options.rs:338 src/menus.rs:703 src/messages/card.rs:411 src/mini/view.rs:225 src/playlists/dialog.rs:399 src/probe/gallery/parts.rs:422 src/probe/gallery/parts.rs:790 src/quick/view.rs:406 src/shell/sidebar.rs:742
 msgid "Close"
 msgstr ""
 
@@ -1637,11 +1637,11 @@ msgstr ""
 msgid "It may be under another kind, or not in your library."
 msgstr ""
 
-#: src/browse/view/library.rs:1278 src/imports/page.rs:964 src/imports/page.rs:1006 src/messages/card.rs:51 src/playlists/copy.rs:438
+#: src/browse/view/library.rs:1278 src/imports/page.rs:968 src/imports/page.rs:1010 src/messages/card.rs:51 src/playlists/copy.rs:504
 msgid "In your library"
 msgstr ""
 
-#: src/browse/view/library.rs:1610 src/imports/page.rs:1174 src/imports/questions.rs:123
+#: src/browse/view/library.rs:1610 src/imports/page.rs:1178 src/imports/questions.rs:123
 msgid "All {}"
 msgstr ""
 
@@ -1661,7 +1661,7 @@ msgstr ""
 msgid "Nothing selected"
 msgstr ""
 
-#: src/browse/view/picks.rs:104 src/browse/view/picks.rs:409 src/browse/view/picks.rs:523 src/playlists/bar.rs:83 src/queue/picks.rs:408
+#: src/browse/view/picks.rs:104 src/browse/view/picks.rs:409 src/browse/view/picks.rs:523 src/playlists/bar.rs:83 src/queue/picks.rs:433
 msgid "{n} selected"
 msgid_plural "{n} selected"
 msgstr[0] ""
@@ -1675,11 +1675,11 @@ msgstr ""
 msgid "Esc"
 msgstr ""
 
-#: src/browse/view/picks.rs:424 src/home/shortcuts.rs:1554 src/home/shortcuts/sidebar.rs:887 src/menus/card.rs:153 src/menus/song.rs:68 src/menus/song.rs:73 src/playlists/bar.rs:12 src/playlists/dialog.rs:118 src/queue/picks.rs:427 src/queue/song.rs:444 src/quick/view.rs:535 src/quick/view.rs:689
+#: src/browse/view/picks.rs:424 src/home/shortcuts.rs:1554 src/home/shortcuts/sidebar.rs:933 src/menus/card.rs:153 src/menus/song.rs:68 src/menus/song.rs:73 src/playlists/bar.rs:12 src/playlists/dialog.rs:118 src/queue/picks.rs:452 src/queue/song.rs:451 src/quick/view.rs:535 src/quick/view.rs:689
 msgid "Play next"
 msgstr ""
 
-#: src/browse/view/picks.rs:430 src/home/shortcuts.rs:1555 src/home/shortcuts/sidebar.rs:891 src/menus/card.rs:156 src/menus/song.rs:77 src/playlists/bar.rs:21 src/playlists/dialog.rs:119 src/queue/song.rs:419
+#: src/browse/view/picks.rs:430 src/home/shortcuts.rs:1555 src/home/shortcuts/sidebar.rs:937 src/menus/card.rs:156 src/menus/song.rs:77 src/playlists/bar.rs:21 src/playlists/dialog.rs:119 src/queue/song.rs:426
 msgid "Add to queue"
 msgstr ""
 
@@ -2436,7 +2436,7 @@ msgstr ""
 msgid "of {}"
 msgstr ""
 
-#: src/controls/sliders.rs:534 src/imports/page.rs:1017 src/mini/volume.rs:223
+#: src/controls/sliders.rs:534 src/imports/page.rs:1021 src/mini/volume.rs:223
 msgid "{} %"
 msgstr ""
 
@@ -2568,11 +2568,11 @@ msgstr ""
 msgid "Go to artist"
 msgstr ""
 
-#: src/home/band.rs:877 src/imports/page.rs:905 src/imports/page.rs:915 src/imports/page.rs:961 src/probe/interactions.rs:144
+#: src/home/band.rs:877 src/imports/page.rs:909 src/imports/page.rs:919 src/imports/page.rs:965 src/probe/interactions.rs:144
 msgid "Open playlist"
 msgstr ""
 
-#: src/home/band.rs:884 src/home/quiet.rs:232 src/imports.rs:593 src/imports/files.rs:265 src/imports/library.rs:51 src/messages/card.rs:54 src/playlists.rs:612 src/playlists/tests.rs:140 src/preferences/rows.rs:131 src/preferences/rows.rs:257 src/preferences/rows.rs:383 src/probe/gallery/parts.rs:653 src/quick/view.rs:692 src/quick/view.rs:813 src/quick/view.rs:844 src/quick/view.rs:869 src/search/view.rs:745
+#: src/home/band.rs:884 src/home/quiet.rs:232 src/imports.rs:633 src/imports/files.rs:265 src/imports/library.rs:51 src/messages/card.rs:54 src/playlists.rs:622 src/playlists/tests.rs:158 src/preferences/rows.rs:131 src/preferences/rows.rs:257 src/preferences/rows.rs:383 src/probe/gallery/parts.rs:653 src/quick/view.rs:692 src/quick/view.rs:813 src/quick/view.rs:844 src/quick/view.rs:869 src/search/view.rs:745
 msgid "Open"
 msgstr ""
 
@@ -2766,19 +2766,19 @@ msgstr ""
 msgid "Artist menu"
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:779 src/menus/card.rs:113 src/playlists.rs:750 src/playlists/dialog.rs:34
+#: src/home/shortcuts/sidebar.rs:825 src/menus/card.rs:113 src/playlists.rs:760 src/playlists/dialog.rs:34
 msgid "Playlist menu"
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:872 src/menus/card.rs:179 src/menus/card.rs:206 src/playlists/dialog.rs:154
+#: src/home/shortcuts/sidebar.rs:918 src/menus/card.rs:179 src/menus/card.rs:206 src/playlists/dialog.rs:154
 msgid "Copy to a new playlist…"
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:931 src/playlists/dialog.rs:172
+#: src/home/shortcuts/sidebar.rs:977 src/playlists/dialog.rs:172
 msgid "Rename…"
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:937 src/playlists/dialog.rs:176
+#: src/home/shortcuts/sidebar.rs:983 src/playlists/dialog.rs:176
 msgid "Delete…"
 msgstr ""
 
@@ -2790,7 +2790,7 @@ msgstr ""
 msgid "Couldn't copy the link."
 msgstr ""
 
-#: src/home/shortcuts/sidebar.rs:1019 src/playlists/dialog.rs:992
+#: src/home/shortcuts/sidebar.rs:1065 src/playlists/dialog.rs:998
 msgid "This playlist has no radio"
 msgstr ""
 
@@ -2858,23 +2858,27 @@ msgid_plural "{n} imports couldn't be read. Restart featherplay to try again."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports.rs:586 src/imports/page.rs:859
+#: src/imports.rs:424 src/imports/tests.rs:751
+msgid "Couldn't save your changes to this import. featherplay tries again."
+msgstr ""
+
+#: src/imports.rs:626 src/imports/page.rs:863
 msgid "{} songs found"
 msgstr ""
 
-#: src/imports.rs:605
+#: src/imports.rs:645
 msgid "Wait until the playlist is made"
 msgstr ""
 
-#: src/imports.rs:643
+#: src/imports.rs:683
 msgid "Couldn't remove the import. Close any program using its files and try again."
 msgstr ""
 
-#: src/imports.rs:659
+#: src/imports.rs:699
 msgid "Removed from imports"
 msgstr ""
 
-#: src/imports.rs:694
+#: src/imports.rs:734
 msgid "Some imports couldn't be cleared. Another program may be using them."
 msgstr ""
 
@@ -2902,7 +2906,7 @@ msgstr ""
 msgid "CSV, TXT, JSON and M3U files work."
 msgstr ""
 
-#: src/imports/files.rs:193 src/imports/page.rs:1165 src/imports/questions.rs:133 src/imports/questions.rs:173 src/stats/page.rs:286
+#: src/imports/files.rs:193 src/imports/page.rs:1169 src/imports/questions.rs:133 src/imports/questions.rs:173 src/stats/page.rs:286
 msgid "{} song"
 msgid_plural "{} songs"
 msgstr[0] ""
@@ -3266,7 +3270,7 @@ msgstr ""
 msgid "Pages change. If a name is different, look for “export” or “file”."
 msgstr ""
 
-#: src/imports/library.rs:49 src/imports/page.rs:844
+#: src/imports/library.rs:49 src/imports/page.rs:848
 msgid "Continue"
 msgstr ""
 
@@ -3290,7 +3294,7 @@ msgstr ""
 msgid "{} left out"
 msgstr ""
 
-#: src/imports/page.rs:427 src/imports/page.rs:878
+#: src/imports/page.rs:427 src/imports/page.rs:882
 msgid "Everything is checked."
 msgstr ""
 
@@ -3357,227 +3361,227 @@ msgstr ""
 msgid "Stopped at {}"
 msgstr ""
 
-#: src/imports/page.rs:842
+#: src/imports/page.rs:846
 msgid "Create with {}"
 msgstr ""
 
-#: src/imports/page.rs:855
+#: src/imports/page.rs:859
 msgid "{n} song from your file"
 msgid_plural "{} songs from your file"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:857
+#: src/imports/page.rs:861
 msgid "{n} song found"
 msgid_plural "All {} songs found"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:862
+#: src/imports/page.rs:866
 msgid "The music service had no answer for {} song."
 msgid_plural "The music service had no answer for {} songs."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:868
+#: src/imports/page.rs:872
 msgid "{} song isn't on the music service any more."
 msgid_plural "{} songs aren't on the music service any more."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:874
+#: src/imports/page.rs:878
 msgid "The file names the exact songs, so they weren't looked up. Any that are gone are named once the playlist is made."
 msgstr ""
 
-#: src/imports/page.rs:876
+#: src/imports/page.rs:880
 msgid "The file has the exact songs, so nothing needs checking."
 msgstr ""
 
-#: src/imports/page.rs:882
+#: src/imports/page.rs:886
 msgid "Create playlist"
 msgstr ""
 
-#: src/imports/page.rs:894 src/imports/page.rs:1011
+#: src/imports/page.rs:898 src/imports/page.rs:1015
 msgid "Adding songs"
 msgstr ""
 
-#: src/imports/page.rs:895 src/imports/page.rs:899
+#: src/imports/page.rs:899 src/imports/page.rs:903
 msgid "Please keep featherplay open for a moment."
 msgstr ""
 
-#: src/imports/page.rs:897 src/imports/words.rs:175 src/playlists/copy.rs:333
+#: src/imports/page.rs:901 src/imports/words.rs:175 src/playlists/copy.rs:383
 msgid "Checking the playlist…"
 msgstr ""
 
-#: src/imports/page.rs:901
+#: src/imports/page.rs:905
 msgid "{} sent"
 msgstr ""
 
-#: src/imports/page.rs:904 src/playlists/copy.rs:471
+#: src/imports/page.rs:843 src/imports/page.rs:908 src/playlists/copy.rs:533
 msgid "Add the rest"
 msgstr ""
 
-#: src/imports/page.rs:910 src/imports/words.rs:182
+#: src/imports/page.rs:914 src/imports/words.rs:182
 msgid "In your library, but not checked yet"
 msgstr ""
 
-#: src/imports/page.rs:911
+#: src/imports/page.rs:915
 msgid "The playlist couldn't be read, so it isn't clear yet whether every song was added. featherplay looks again by itself, and the import stays here until then."
 msgstr ""
 
-#: src/imports/page.rs:914 src/preferences/about.rs:22 src/preferences/update.rs:369
+#: src/imports/page.rs:918 src/preferences/about.rs:22 src/preferences/update.rs:369
 msgid "Check now"
 msgstr ""
 
-#: src/imports/page.rs:920 src/imports/tests.rs:242 src/imports/words.rs:176 src/imports/words.rs:183
+#: src/imports/page.rs:924 src/imports/tests.rs:242 src/imports/words.rs:176 src/imports/words.rs:183
 msgid "No answer from the music service"
 msgstr ""
 
-#: src/imports/page.rs:921
+#: src/imports/page.rs:925
 msgid "The playlist may be in your library. Check before making another one."
 msgstr ""
 
-#: src/imports/page.rs:924
+#: src/imports/page.rs:928
 msgid "Look in the library"
 msgstr ""
 
-#: src/imports/page.rs:927 src/playlists/copy.rs:415 src/playlists/copy.rs:459 src/playlists/dialog.rs:681
+#: src/imports/page.rs:931 src/playlists/copy.rs:470 src/playlists/copy.rs:482 src/playlists/dialog.rs:687
 msgid "Make a new one"
 msgstr ""
 
-#: src/imports/page.rs:932 src/imports/words.rs:196 src/imports/write.rs:632
+#: src/imports/page.rs:936 src/imports/words.rs:196 src/imports/write.rs:640
 msgid "This import belongs to another account"
 msgstr ""
 
-#: src/imports/page.rs:933
+#: src/imports/page.rs:937
 msgid "Switch to that account to go on."
 msgstr ""
 
-#: src/imports/page.rs:928 src/imports/page.rs:938 src/imports/page.rs:1153
+#: src/imports/page.rs:932 src/imports/page.rs:942 src/imports/page.rs:1157
 msgid "Remove this import"
 msgstr ""
 
-#: src/imports/page.rs:944 src/imports/questions.rs:171
+#: src/imports/page.rs:948 src/imports/questions.rs:171
 msgid "{} song."
 msgid_plural "{} songs."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:947
+#: src/imports/page.rs:951
 msgid "This playlist is full."
 msgstr ""
 
-#: src/imports/page.rs:951
+#: src/imports/page.rs:955
 msgid "{} is still open here."
 msgid_plural "{} are still open here."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:958
+#: src/imports/page.rs:962
 msgid "Add {} song"
 msgid_plural "Add {} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:977
+#: src/imports/page.rs:981
 msgid "The music service didn't take the rest."
 msgstr ""
 
-#: src/imports/page.rs:986
+#: src/imports/page.rs:990
 msgid "You can choose other songs for the ones that are missing, or leave them out."
 msgstr ""
 
-#: src/imports/page.rs:988
+#: src/imports/page.rs:992
 msgid "It isn't clear yet which songs were added. “Add the rest” looks first."
 msgstr ""
 
-#: src/imports/page.rs:1007
+#: src/imports/page.rs:1011
 msgid "Not all songs"
 msgstr ""
 
-#: src/imports/page.rs:1008
+#: src/imports/page.rs:1012
 msgid "No answer"
 msgstr ""
 
-#: src/imports/page.rs:1009
+#: src/imports/page.rs:1013
 msgid "Not checked"
 msgstr ""
 
-#: src/imports/page.rs:1012 src/imports/words.rs:213
+#: src/imports/page.rs:1016 src/imports/words.rs:213
 msgid "From your file"
 msgstr ""
 
-#: src/imports/page.rs:1013 src/imports/words.rs:214
+#: src/imports/page.rs:1017 src/imports/words.rs:214
 msgid "Found"
 msgstr ""
 
-#: src/imports/page.rs:1014
+#: src/imports/page.rs:1018
 msgid "Waits"
 msgstr ""
 
-#: src/imports/page.rs:1059
+#: src/imports/page.rs:1063
 msgid "In this file"
 msgstr ""
 
-#: src/imports/page.rs:1067 src/stats/tops.rs:97
+#: src/imports/page.rs:1071 src/stats/tops.rs:97
 msgid "Show fewer"
 msgstr ""
 
-#: src/imports/page.rs:1069
+#: src/imports/page.rs:1073
 msgid "{n} more"
 msgid_plural "{n} more"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/page.rs:1145
+#: src/imports/page.rs:1149
 msgid "Search the missing ones again"
 msgstr ""
 
-#: src/imports/page.rs:1175
+#: src/imports/page.rs:1179
 msgid "To check {}"
 msgstr ""
 
-#: src/imports/page.rs:1176
+#: src/imports/page.rs:1180
 msgid "Not found {}"
 msgstr ""
 
-#: src/imports/page.rs:1177
+#: src/imports/page.rs:1181
 msgid "Not added {}"
 msgstr ""
 
-#: src/imports/page.rs:1192
+#: src/imports/page.rs:1196
 msgid "Which songs"
 msgstr ""
 
-#: src/imports/page.rs:1203
+#: src/imports/page.rs:1207
 msgid "Nothing missing so far"
 msgstr ""
 
-#: src/imports/page.rs:1204
+#: src/imports/page.rs:1208
 msgid "Songs without an answer appear here."
 msgstr ""
 
-#: src/imports/page.rs:1207
+#: src/imports/page.rs:1211
 msgid "Nothing is missing"
 msgstr ""
 
-#: src/imports/page.rs:1208
+#: src/imports/page.rs:1212
 msgid "Every song in your file has an answer."
 msgstr ""
 
-#: src/imports/page.rs:1211
+#: src/imports/page.rs:1215
 msgid "Nothing to check so far"
 msgstr ""
 
-#: src/imports/page.rs:1212
+#: src/imports/page.rs:1216
 msgid "Songs that need a look appear here while the search goes on."
 msgstr ""
 
-#: src/imports/page.rs:1215
+#: src/imports/page.rs:1219
 msgid "Nothing to check"
 msgstr ""
 
-#: src/imports/page.rs:1216
+#: src/imports/page.rs:1220
 msgid "All matches are automatic or already reviewed."
 msgstr ""
 
@@ -3815,7 +3819,7 @@ msgstr ""
 msgid "Choose another file…"
 msgstr ""
 
-#: src/imports/tests.rs:439 src/imports/write.rs:249 src/imports/write.rs:375 src/playlists/sheet.rs:352 src/playlists/sheet.rs:592
+#: src/imports/tests.rs:439 src/imports/write.rs:254 src/imports/write.rs:382 src/playlists/sheet.rs:352 src/playlists/sheet.rs:592
 msgid "Wait until the last playlist is made"
 msgstr ""
 
@@ -3847,7 +3851,7 @@ msgstr ""
 msgid "Karaoke"
 msgstr ""
 
-#: src/imports/words.rs:65 src/lyrics/page/single.rs:777 src/lyrics/page/tests.rs:575 src/lyrics/page/view.rs:438 src/lyrics/page/view.rs:462 src/lyrics/regressions.rs:1672
+#: src/imports/words.rs:65 src/lyrics/page/single.rs:777 src/lyrics/page/tests.rs:575 src/lyrics/page/view.rs:438 src/lyrics/page/view.rs:462 src/lyrics/regressions.rs:1746
 msgid "Instrumental"
 msgstr ""
 
@@ -4015,7 +4019,7 @@ msgstr ""
 msgid "Import not finished, {} of {} songs"
 msgstr ""
 
-#: src/imports/words.rs:173
+#: src/imports/words.rs:173 src/playlists/copy.rs:381
 msgid "Adding songs, {} of {}"
 msgstr ""
 
@@ -4023,7 +4027,7 @@ msgstr ""
 msgid "Adding songs stopped"
 msgstr ""
 
-#: src/imports/words.rs:180 src/imports/write.rs:688
+#: src/imports/words.rs:180 src/imports/write.rs:696
 msgid "Only {} of {} songs are in it"
 msgstr ""
 
@@ -4067,63 +4071,63 @@ msgid_plural "Do the same for the other {n}"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/write.rs:195
+#: src/imports/write.rs:196
 msgid "Each one is created when its songs are found."
 msgstr ""
 
-#: src/imports/write.rs:216
+#: src/imports/write.rs:217
 msgid "A playlist holds {} songs. The first ones go in, and {} stays in the import."
 msgid_plural "A playlist holds {} songs. The first ones go in, and {} stay in the import."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/write.rs:227
+#: src/imports/write.rs:228
 msgid "{} isn't searched or found yet. It stays in the import."
 msgid_plural "{} aren't searched or found yet. They stay in the import."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/write.rs:233
+#: src/imports/write.rs:234
 msgid "{} wasn't found. It stays in the import."
 msgid_plural "{} weren't found. They stay in the import."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/write.rs:539 src/playlists.rs:270
+#: src/imports/write.rs:547 src/playlists.rs:270
 msgid "Sign in to add songs to your playlists"
 msgstr ""
 
-#: src/imports/write.rs:635 src/playlists/copy.rs:406 src/playlists/dialog.rs:686
+#: src/imports/write.rs:643 src/playlists/copy.rs:459 src/playlists/dialog.rs:692
 msgid "Couldn't create the playlist."
 msgstr ""
 
-#: src/imports/write.rs:637 src/imports/write.rs:654 src/playlists/copy.rs:465
+#: src/imports/write.rs:645 src/imports/write.rs:662 src/playlists/copy.rs:527
 msgid "Couldn't add the songs."
 msgstr ""
 
-#: src/imports/write.rs:649 src/playlists/dialog.rs:673
+#: src/imports/write.rs:657 src/playlists/copy.rs:463 src/playlists/dialog.rs:679
 msgid "The music service didn't answer. Look in your library."
 msgstr ""
 
-#: src/imports/write.rs:652
+#: src/imports/write.rs:660
 msgid "Couldn't save the import. Writing stopped."
 msgstr ""
 
-#: src/imports/write.rs:661 src/imports/write.rs:693
+#: src/imports/write.rs:669 src/imports/write.rs:701
 msgid "Open import"
 msgstr ""
 
-#: src/imports/write.rs:647 src/playlists/copy.rs:457
+#: src/imports/write.rs:655 src/playlists/copy.rs:480
 msgid "This playlist isn't in your library any more"
 msgstr ""
 
-#: src/imports/write.rs:680 src/playlists/copy.rs:443
+#: src/imports/write.rs:688 src/playlists/copy.rs:509
 msgid "In your library, {} song"
 msgid_plural "In your library, {} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/imports/write.rs:653 src/playlists/copy.rs:464
+#: src/imports/write.rs:661 src/playlists/copy.rs:526
 msgid "Couldn't check the playlist."
 msgstr ""
 
@@ -4647,11 +4651,11 @@ msgstr ""
 msgid "All playlists…"
 msgstr ""
 
-#: src/menus/aside.rs:467 src/playlists/dialog.rs:474
+#: src/menus/aside.rs:467 src/playlists/dialog.rs:475
 msgid "already added"
 msgstr ""
 
-#: src/menus/aside.rs:477 src/playlists/dialog.rs:516
+#: src/menus/aside.rs:477 src/playlists/dialog.rs:517
 msgid "Already in it"
 msgstr ""
 
@@ -4707,15 +4711,15 @@ msgstr ""
 msgid "Sign in to save songs to your library"
 msgstr ""
 
-#: src/menus/library.rs:111 src/playlists/dialog.rs:946
+#: src/menus/library.rs:111 src/playlists/dialog.rs:952
 msgid "Couldn't update your library."
 msgstr ""
 
-#: src/i18n/labels.rs:59 src/menus/song.rs:91 src/playlists/dialog.rs:132 src/queue/picks.rs:428
+#: src/i18n/labels.rs:59 src/menus/song.rs:91 src/playlists/dialog.rs:132 src/queue/picks.rs:453
 msgid "Move up"
 msgstr ""
 
-#: src/i18n/labels.rs:60 src/menus/song.rs:99 src/playlists/dialog.rs:135 src/queue/picks.rs:429
+#: src/i18n/labels.rs:60 src/menus/song.rs:99 src/playlists/dialog.rs:135 src/queue/picks.rs:454
 msgid "Move down"
 msgstr ""
 
@@ -4777,37 +4781,41 @@ msgstr ""
 msgid "Couldn't play this."
 msgstr ""
 
-#: src/playlists.rs:366 src/playlists/dialog.rs:851
+#: src/playlists.rs:366 src/playlists/dialog.rs:857
 msgid "Couldn't delete the playlist."
 msgstr ""
 
-#: src/playlists.rs:433 src/playlists.rs:647
+#: src/playlists.rs:422
+msgid "Couldn't tell whether the playlist changed. Check it before trying again."
+msgstr ""
+
+#: src/playlists.rs:443 src/playlists.rs:657
 msgid "Removed from {}"
 msgstr ""
 
-#: src/playlists.rs:649
+#: src/playlists.rs:659
 msgid "Removed {n} song"
 msgid_plural "Removed {n} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/playlists.rs:695
+#: src/playlists.rs:705
 msgid "Saved as a playlist"
 msgstr ""
 
-#: src/playlists.rs:700
+#: src/playlists.rs:710
 msgid "Couldn't save the queue."
 msgstr ""
 
-#: src/playlists.rs:947 src/playlists/tests.rs:365
+#: src/playlists.rs:957 src/playlists/tests.rs:383
 msgid "Some of these songs can't be removed here. Nothing was removed."
 msgstr ""
 
-#: src/playlists.rs:1021 src/playlists/reorder.rs:206 src/playlists/reorder.rs:347
+#: src/playlists.rs:1031 src/playlists/reorder.rs:206 src/playlists/reorder.rs:347
 msgid "Couldn't reorder the playlist."
 msgstr ""
 
-#: src/playlists/bar.rs:92 src/queue/picks.rs:441
+#: src/playlists/bar.rs:92 src/queue/picks.rs:466
 msgid "Selected songs"
 msgstr ""
 
@@ -4835,79 +4843,85 @@ msgstr ""
 msgid "By artist, A to Z."
 msgstr ""
 
-#: src/playlists/copy.rs:120
+#: src/playlists/copy.rs:136
 msgid "{}, {} song"
 msgid_plural "{}, {} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/playlists/copy.rs:128
+#: src/playlists/copy.rs:150
 msgid "Reading the songs…"
 msgstr ""
 
-#: src/playlists/copy.rs:129
+#: src/playlists/copy.rs:151
 msgid "Reading the songs… {}"
 msgstr ""
 
-#: src/playlists/copy.rs:132 src/playlists/copy/tests.rs:108
+#: src/playlists/copy.rs:146 src/playlists/copy/tests.rs:108 src/playlists/copy/tests.rs:214
 msgid "Couldn't read all of the playlist."
 msgstr ""
 
-#: src/playlists/copy.rs:135
+#: src/playlists/copy.rs:155
 msgid "There are no songs to copy."
 msgstr ""
 
-#: src/playlists/copy.rs:140
+#: src/playlists/copy.rs:160
+msgid "You can copy {} song. The playlist lists {}."
+msgid_plural "You can copy {} songs. The playlist lists {}."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/playlists/copy.rs:171
 msgid "Only the first {} of {} songs can be copied."
 msgstr ""
 
-#: src/playlists/copy.rs:145
+#: src/playlists/copy.rs:176
 msgid "Only the first {} songs can be copied."
 msgstr ""
 
-#: src/playlists/copy.rs:150
+#: src/playlists/copy.rs:181
 msgid "{n} song no longer plays. It is left out."
 msgid_plural "{n} songs no longer play. They are left out."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/playlists/copy.rs:156
+#: src/playlists/copy.rs:187
 msgid "All songs can be copied."
 msgstr ""
 
-#: src/playlists/copy.rs:176 src/playlists/copy.rs:360
+#: src/playlists/copy.rs:207 src/playlists/copy.rs:410 src/playlists/dialog.rs:607
 msgid "Wait until the last copy is done"
 msgstr ""
 
-#: src/playlists/copy.rs:189
+#: src/playlists/copy.rs:220
 msgid "{} copy"
 msgstr ""
 
-#: src/playlists/copy.rs:332
+#: src/playlists/copy.rs:382
 msgid "Copying… {} of {}"
 msgstr ""
 
-#: src/playlists/copy.rs:343
+#: src/playlists/copy.rs:393
 msgid "This playlist is now public. Anyone can see the songs you add."
 msgstr ""
 
-#: src/playlists/copy.rs:346
+#: src/playlists/copy.rs:396
 msgid "This playlist is now unlisted. Anyone with the link can see the songs you add."
 msgstr ""
 
-#: src/playlists/copy.rs:349
+#: src/playlists/copy.rs:399
 msgid "This playlist is now private. Only you can see the songs you add."
 msgstr ""
 
-#: src/playlists/copy.rs:355
+#: src/playlists/copy.rs:405
 msgid "No reply for the last songs. They may already be in the playlist."
 msgstr ""
 
-#: src/playlists/copy.rs:409
+#: src/playlists/copy.rs:465
 msgid "The music service didn't answer. Look in your library before you copy it again."
 msgstr ""
 
-#: src/playlists/copy.rs:441
+#: src/playlists/copy.rs:507
 msgid "In your library, {} of {} songs"
 msgstr ""
 
@@ -4931,37 +4945,31 @@ msgstr ""
 msgid "Remove from playlist"
 msgstr ""
 
-#: src/playlists/dialog.rs:507
+#: src/playlists/dialog.rs:508
 msgid "Some already in it"
 msgstr ""
 
-#: src/playlists/dialog.rs:589 src/playlists/sheet.rs:589
+#: src/playlists/dialog.rs:590 src/playlists/sheet.rs:589
 msgid "Enter a playlist name."
 msgstr ""
 
-#: src/playlists/dialog.rs:662
+#: src/playlists/dialog.rs:674
 msgid "Playlist created"
 msgstr ""
 
-#: src/playlists/dialog.rs:663
-msgid "Playlist created, {n} song"
-msgid_plural "Playlist created, {n} songs"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/playlists/dialog.rs:739 src/playlists/tests.rs:846
+#: src/playlists/dialog.rs:745 src/playlists/tests.rs:872
 msgid "Playlist renamed"
 msgstr ""
 
-#: src/playlists/dialog.rs:748
+#: src/playlists/dialog.rs:754
 msgid "Couldn't rename it to “{}”."
 msgstr ""
 
-#: src/playlists/dialog.rs:845
+#: src/playlists/dialog.rs:851
 msgid "Playlist deleted"
 msgstr ""
 
-#: src/playlists/dialog.rs:866 src/playlists/dialog.rs:877
+#: src/playlists/dialog.rs:872 src/playlists/dialog.rs:883
 msgid "Sign in to save playlists to your library"
 msgstr ""
 

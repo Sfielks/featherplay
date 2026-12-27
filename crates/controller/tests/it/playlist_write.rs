@@ -14,6 +14,7 @@ enum Fate {
     /// The request never arrived.
     Lost,
     Refused,
+    Explicit,
     /// It has no room for them.
     Full,
 }
@@ -31,6 +32,7 @@ struct Service {
     revoke_on_save: bool,
     fail_rollback: bool,
     unreadable: bool,
+    reads: Mutex<Vec<Result<Listed, ApiError>>>,
     empty_id: bool,
     public: bool,
 }
@@ -50,6 +52,9 @@ impl Service {
         match fate {
             Works => Ok(()),
             Refused => Err(ApiError::AuthExpired),
+            Explicit => {
+                Err(featherplay_ytm::convert::added(r#"{"status":"STATUS_FAILED"}"#).unwrap_err())
+            }
             Full => Err(ApiError::Network("API error code 400".into())),
             _ => Err(ApiError::Network("reset".into())),
         }
@@ -103,6 +108,9 @@ impl Account for Service {
         true
     }
     async fn songs(&self, list: &PlaylistId) -> Result<Listed, ApiError> {
+        if let Some(answer) = self.reads.lock().unwrap().pop() {
+            return answer;
+        }
         if self.unreadable {
             return Err(ApiError::Network("offline".into()));
         }
@@ -340,4 +348,61 @@ fn a_name_that_the_service_refuses_is_known_before() {
         let fits = fitting_name(name);
         assert!(bad_name(&fits).is_none() && !fits.is_empty(), "{fits}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_last_read_cannot_authorize_an_append_or_a_count() {
+    let new = new("a a b".split(' ').map(String::from));
+    let (service, mut wish, first) = run(&[Works, Lost], &new).await;
+    assert_eq!(first, Err(Halt::Unanswered));
+    let short = Listed(
+        vec![Some(TrackId("a".into()))],
+        Some(PlaylistPrivacy::Private),
+    );
+    let fail = || {
+        *service.reads.lock().unwrap() = vec![
+            Err(ApiError::Network("offline".into())),
+            Err(ApiError::Parse("cut".into())),
+            Ok(short.clone()),
+        ];
+    };
+    fail();
+    let before = wish.clone();
+    assert!(matches!(
+        write(&service, &mut wish, |_| ()).await,
+        Err(Halt::Read(ApiError::Network(_)))
+    ));
+    assert_eq!(wish, before);
+    assert_eq!(service.writes.lock().unwrap().len(), 2);
+    write(&service, &mut wish, |_| ()).await.unwrap();
+    fail();
+    let before = wish.clone();
+    assert!(matches!(
+        check(&service, &mut wish).await,
+        Err(Halt::Read(_))
+    ));
+    assert_eq!(wish, before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_edit_releases_the_part_for_changes() {
+    use featherplay_ytm::convert;
+    let failed = r#"{"status":"STATUS_FAILED"}"#;
+    let refusal = convert::added(failed).unwrap_err();
+    assert!(refusal.refused());
+    for operation in ["move", "remove"] {
+        assert!(
+            convert::edit_outcome(failed, operation)
+                .unwrap_err()
+                .refused()
+        );
+    }
+    for raw in ["{", "{}", r#"{"dedupeOption":"DEDUPE_OPTION_SKIP"}"#] {
+        assert!(!convert::added(raw).unwrap_err().refused());
+    }
+    let new = new("a a b".split(' ').map(String::from));
+    let (_, mut wish, result) = run(&[Works, Explicit], &new).await;
+    assert_eq!(result, Err(Halt::Failed(refusal)));
+    wish.leave_out(2);
+    assert!(wish.songs[2].track().is_none());
 }
