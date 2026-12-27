@@ -357,6 +357,29 @@ fn resizing_around_the_same_playlist_keeps_the_press() {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_first_retry_strip_keeps_the_focused_playlist_visible() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = opening_picker(50);
+    rt.frame(0.);
+    crate::probe::press(&mut rt, Key::End);
+    rt.settle_all();
+    let last = "destination:PL49";
+    assert_eq!(rt.presented_focus_key(), Some(last));
+    rt.update(|s, _| {
+        destinations_read(
+            s,
+            s.playlists.revision,
+            std::time::Instant::now(),
+            Err(featherplay_ytm::ApiError::ConsentRequired),
+        )
+    });
+    rt.frame(0.);
+    assert!(rt.find("playlist-retry").is_some());
+    focused_in_picker(&rt, last);
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn shrinking_the_picker_keeps_the_focused_playlist_in_view() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let (mut rt, _) = adding(&["song"]);
@@ -366,7 +389,11 @@ fn shrinking_the_picker_keeps_the_focused_playlist_in_view() {
     rt.set_viewport((480., 400.), 1.);
     rt.frame(0.);
     rt.settle_all();
-    let last = "destination:PL99";
+    focused_in_picker(&rt, "destination:PL99");
+}
+
+#[cfg(feature = "probe")]
+fn focused_in_picker(rt: &rune::Runtime<State>, last: &str) {
     assert_eq!(rt.presented_focus_key(), Some(last));
     let [_, top, _, high] = rt.presented("playlist-destinations").unwrap().0;
     let [_, y, _, h] = rt.presented(last).unwrap().0;
@@ -412,19 +439,25 @@ fn consent_arriving_before_a_press_keeps_the_playlist_under_the_pointer() {
 }
 
 #[cfg(feature = "probe")]
+fn opening_picker(cached: usize) -> rune::Runtime<State> {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let cards: Vec<_> = (0..cached)
+        .map(|i| featherplay_ytm::HomeItem::Playlist(summary(&format!("PL{i}"), true)))
+        .collect();
+    s.home.playlist_cards(&cards, true);
+    let song = s.browse_visible_song(0).unwrap().clone();
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
+    rt
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn the_picker_opens_in_the_same_place_for_fast_and_slow_replies() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     for (cached, fresh) in [(9, 3), (3, 9), (0, 9)] {
         let top = |early: bool| {
-            let mut s = crate::probe::start("playlist", true).unwrap();
-            let cards: Vec<_> = (0..cached)
-                .map(|i| featherplay_ytm::HomeItem::Playlist(summary(&format!("PL{i}"), true)))
-                .collect();
-            s.home.playlist_cards(&cards, true);
-            let song = s.browse_visible_song(0).unwrap().clone();
-            let mut rt = browse::tests::still(s, (1100., 760.));
-            rt.update(|s, _| drop(s.hold_reply(|s| add(s, s.source(), vec![song]))));
+            let mut rt = opening_picker(cached);
             if !early {
                 rt.frame(0.);
             }

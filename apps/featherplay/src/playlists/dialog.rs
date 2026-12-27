@@ -497,9 +497,11 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
     let y = ((s.wheel.bar_top.get() - HEAD - d.opening_height) * 0.5)
         .round()
         .max(crate::chrome::BELOW);
+    let room = (height - y - 8.).clamp(0., HEAD + MOST);
+    let viewport = high.min(room - HEAD) - if d.footer.get().is_some() { STRIP } else { 0. };
     panel
         .absolute(x, y)
-        .max_h((height - y - 8.).clamp(0., HEAD + MOST))
+        .max_h(room)
         .px(12.)
         .pb(0.)
         .gap(GAP)
@@ -514,7 +516,7 @@ fn destinations(s: &State, (width, height): (f32, f32), d: &Dialog) -> El {
                 .child(header.pr(24.)),
         )
         .child(list)
-        .child(menu::reveal_on_resize("playlist-destinations", height))
+        .child(menu::reveal_on_resize("playlist-destinations", viewport))
         .child(close.absolute(frame_parts::wide(width) - 48., 16.))
         .on_key_preview(|s: &mut State, event, tx| {
             if event.key == Key::Escape && menus::picked_track(s).is_some() {
