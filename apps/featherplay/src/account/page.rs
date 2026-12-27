@@ -610,6 +610,7 @@ impl Draw<'_> {
     }
 
     // Keep commands that work during the lookup above the incoming accounts.
+    // They are two points higher than the title, which begins as on every page.
     fn account_heading(&self, title: &str, switch: bool) -> El {
         row()
             .flex_wrap()
@@ -623,8 +624,14 @@ impl Draw<'_> {
                     false,
                     Act::Switch,
                 )
+                .mt(-1.)
+                .mb(-1.)
             }))
-            .child(self.plain("account-out", "Sign out", Act::AskOut))
+            .child(
+                self.plain("account-out", "Sign out", Act::AskOut)
+                    .mt(-1.)
+                    .mb(-1.),
+            )
     }
 
     fn choose(&self, of: &People, page: &Page<'_>) -> El {
