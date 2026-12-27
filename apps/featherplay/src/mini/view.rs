@@ -1,4 +1,4 @@
-use featherplay_core::model::{LikeStatus, RepeatMode};
+use featherplay_core::model::{LikeStatus, RepeatMode, Track};
 use featherplay_core::{i18n, text::plain};
 use rune::{El, Family, PressActivation, TextStyle, Tx, col, el, row, text};
 
@@ -128,24 +128,49 @@ impl Frame {
         now: u64,
     ) -> El {
         let look = &self.look;
-        let sleeve = moves.sleeves.view(look, draw);
+        let contents = if let Some(track) = &self.track {
+            el().key("mini-song")
+                .absolute(0., 0.)
+                .size(WIDTH, DECK)
+                .child(moves.sleeves.view(look, draw).absolute(COVER[0], COVER[1]))
+                .child(self.names(moves, at, track))
+                // Tab goes this way: what plays first, then what is about the song.
+                .children(self.buttons::<T>(moves, at))
+                .children(self.seek::<T>(look, moves, now))
+                .children(self.ratings::<T>(moves))
+        } else {
+            let open = Say::new("mini-open", tr("Open featherplay"));
+            col()
+                .key("mini-empty")
+                .absolute(0., 0.)
+                .size(WIDTH, DECK)
+                .center()
+                .gap(16.)
+                .child(
+                    row()
+                        .center_y()
+                        .gap(10.)
+                        .child(Glyph::Note.el(24., look.ink2).a11y_hidden())
+                        .child(parts::say(tr("Nothing playing"), Type::BarTitle, look.ink2)),
+                )
+                .child(
+                    button::pill(look, open, false, Some(Glyph::Open))
+                        .tab_index(1)
+                        .on_press(|m: &mut T| m.issue(Command::Show)),
+                )
+        };
         let capsule = self.volume::<T>(look, &moves.volume, &moves.followers, at);
         el().key("mini-deck")
             .size(WIDTH, DECK)
             .hit()
             .on_wheel(volume::wheel::<T>)
-            .child(sleeve.absolute(COVER[0], COVER[1]))
-            .child(self.names(moves, at))
-            // Tab goes this way: what plays first, then what is about the song.
-            .children(self.buttons::<T>(moves, at))
-            .children(self.seek::<T>(look, moves, now))
-            .children(self.ratings::<T>(moves))
+            .child(motion::answers(contents, self.reduced))
             .children(self.offered.then(|| self.microphone::<T>()))
             .child(capsule.absolute(WIDTH - EDGE - TOOL, BUTTONS + TOOL * 0.5 - volume::SIZE.1))
             .children(self.tools::<T>(moves, at))
     }
 
-    fn names(&self, moves: &Moves, at: &At) -> El {
+    fn names(&self, moves: &Moves, at: &At, track: &Track) -> El {
         let look = &self.look;
         let [left, wide] = BESIDE;
         let way = moves.followers.live(at, |at| [at.name, 0.]);
@@ -159,10 +184,7 @@ impl Frame {
             .family(Family::Named("Manrope"))
             .lh(23.)
             .tracking(-0.012 * 19.);
-        let (name, ink) = match &self.track {
-            Some(track) => (track.display_title(), look.ink),
-            None => (tr("Nothing playing").into(), look.ink2),
-        };
+        let name = track.display_title();
         let name = plain(&name);
         // Balance only lines we can show. A third line would shorten the
         // second for the sake of words hidden behind the ellipsis.
@@ -188,16 +210,13 @@ impl Frame {
             title.child(
                 text(name.as_ref())
                     .font(style)
-                    .color(ink)
+                    .color(look.ink)
                     .w(width)
                     .wrap_anywhere()
                     .max_lines(2)
                     .help_when_truncated(name.as_ref()),
             ),
         );
-        let Some(track) = &self.track else {
-            return group;
-        };
         let by = crate::controls::artists(track);
         if by.is_empty() {
             return group;
@@ -245,7 +264,9 @@ impl Frame {
         let mut all = Vec::with_capacity(tools.len());
         for (i, (key, name, glyph, on, command)) in tools.into_iter().enumerate() {
             let stays = pinned && key == "mini-pin";
-            let entry = self.track.is_none() && key == "mini-open";
+            if self.track.is_none() && key == "mini-open" {
+                continue;
+            }
             let seen = moves.followers.live(at, move |at| {
                 // Under the volume there is no room for it.
                 let least = if stays { 1. - at.volume[1] } else { 0. };
@@ -259,7 +280,6 @@ impl Frame {
                 on,
                 |_, ink| glyph.el(16., ink),
             )
-            .tab_index(i32::from(entry))
             .on_press(move |m: &mut T, tx: &mut Tx| {
                 // A click that brings the window to the front and unpins it
                 // would leave it open with nothing to close it.
@@ -737,7 +757,9 @@ mod tests {
                 .unwrap();
             el.opacity * el.layer_opacity
         };
-        assert!(open(&rt) < 0.01);
+        // Open is the main action even before the pointer or focus arrives.
+        assert!(open(&rt) > 0.99);
+        assert!(rt.find("mini-play").is_none() && rt.find("mini-seek").is_none());
         type_key(&mut rt, rune::Key::Tab, rune::Mods::NONE);
         frames(&mut rt, 20);
         assert!(open(&rt) > 0.99);

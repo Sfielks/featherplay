@@ -5,6 +5,7 @@
 
 mod aside;
 
+use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::Action;
 use featherplay_core::model::{ArtistId, ArtistRef, RepeatMode, Track};
 use featherplay_core::tr;
@@ -16,11 +17,11 @@ use super::words::Whys;
 use super::{light, more, next_repeat, order, sliders, visualizer, volume};
 use crate::imports::Heard;
 use crate::ui::parts::button::{self, On, PLAY, Spot};
-use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
+use crate::ui::parts::{self, Can, Glyph, Inks, Say, float};
 use crate::ui::size::Class;
 use crate::ui::tokens::{self, Type};
 use crate::ui::{font, motion, parts::slide::Kind};
-use crate::{State, lyrics};
+use crate::{Page, State, lyrics, rooms, search};
 
 /// The target of a round button.
 pub(super) const TOOL: (f32, f32) = (36., 40.);
@@ -199,26 +200,6 @@ impl Places {
             Type::BarTitle
         }
     }
-
-    /// The room a song's name takes, and the line under it that ends here.
-    fn takes(&self, s: &State, end: f32) -> f32 {
-        match s.current() {
-            Some(track) => beside::wide(&track.display_title(), self.title())
-                .max(end)
-                .min(self.name),
-            None => {
-                // With no times and no heart, the label can use the clock's
-                // space as far as the start of Shuffle.
-                let room = if !self.narrow() && !self.likes() {
-                    let shuffle = self.play().0 - SHUFFLE - TOOL.0 * 0.5;
-                    (self.name + self.clock + BESIDE).min(shuffle - self.words().0 - 10.)
-                } else {
-                    self.name
-                };
-                beside::wide(&s.tr("Nothing playing"), self.title()).min(room)
-            }
-        }
-    }
 }
 
 /// The bar's own rectangle in a window of this size: x, y, width and height.
@@ -350,7 +331,7 @@ pub(super) fn lid_key(button: &str) -> String {
     format!("{button}-lid")
 }
 
-/// Both labels belong to the song target, which starts at the bar's top edge.
+/// Show a clipped message above the song target, at the bar's top edge.
 pub(super) fn cut_label(s: &State, label: El, text: &str) -> El {
     if s.settings.tooltips {
         label.help_when_truncated(text).help_anchor("bar-current")
@@ -526,14 +507,8 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     out
 }
 
-/// The tools at the right end. Only a narrow bar has Lyrics here.
-fn tools(
-    b: &Tools<'_>,
-    p: &Places,
-    whys: &Whys,
-    hidden: &[&str],
-    capsule: Option<[El; 2]>,
-) -> Vec<El> {
+/// The tools that stay at the right end, even without a song.
+fn tools(b: &Tools<'_>, p: &Places, hidden: &[&str], capsule: Option<[El; 2]>) -> Vec<El> {
     let s = b.s;
     let mut out = Vec::new();
     if let Some(x) = p.volume() {
@@ -562,9 +537,7 @@ fn tools(
         out.push(button);
         out.extend(slider);
     }
-    if p.narrow() {
-        out.push(microphone(b, (p.before_edge(46.), p.middle), whys));
-    } else {
+    if !p.narrow() {
         let open = s.queue_visible();
         let name = s.tr(if open { "Close Up next" } else { "Up next" });
         let on = if open { On::Tone } else { On::Off };
@@ -677,13 +650,83 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
         .on_focus_change(|s: &mut State, on, tx| lyrics::peek(s, on && tx.focus_visible()))
 }
 
+/// No queue action is implied by an empty player. In a room the host
+/// supplies the music, and offline the catalogue has to come back first.
+fn empty(s: &State, p: &Places) -> El {
+    let look = &s.look;
+    let high = p.class.bar();
+    // Half the space for the action, including its longest translation.
+    const HALF: f32 = 104.;
+    let middle = p.play().0;
+    let offline = matches!(&*s.source(), Source::Unreachable);
+    let status = s.tr(if offline {
+        "Offline"
+    } else {
+        "Nothing playing"
+    });
+    let glyph = if offline { Glyph::Offline } else { Glyph::Note };
+    let left = if p.narrow() { 18. } else { 26. };
+    let label = row()
+        .absolute(left, 0.)
+        .h(high)
+        .max_w(middle - left - HALF - 12.)
+        .gap(12.)
+        .center_y()
+        .child(glyph.el(24., look.ink2).a11y_hidden())
+        .child(parts::say(&status, p.title(), look.ink2).shrink());
+    let action = if rooms::following(s) {
+        if s.page == Page::Room {
+            parts::say(&rooms::label(s), Type::Button, look.ink2).max_w(2. * HALF)
+        } else {
+            let say = s.tr("Room details");
+            button::pill(look, Say::new("bar-room", &say), false, Some(Glyph::People))
+                .on_press(rooms::details)
+        }
+    } else if offline {
+        let say = s.tr("Try again");
+        button::pill(look, Say::new("bar-retry", &say), false, None).on_press(|s: &mut State| {
+            s.send(Action::Reconnect);
+        })
+    } else {
+        let say = s.tr("Find music");
+        button::pill(look, Say::new("bar-find", &say), false, Some(Glyph::Search)).on_press(
+            |s: &mut State, tx: &mut Tx| {
+                // Ctrl K in Settings searches settings. This always finds music.
+                if s.library() == Page::Settings {
+                    s.navigate(Page::Home);
+                }
+                search::focus(s, tx);
+            },
+        )
+    };
+    el().key("bar-empty")
+        .absolute(0., 0.)
+        .size(p.width, high)
+        .child(label)
+        .child(
+            row()
+                .absolute(middle - HALF, 0.)
+                .size(2. * HALF, high)
+                .center()
+                .child(action),
+        )
+}
+
 /// One target from the cover to the end of the name.
-fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&Lit>) -> El {
+fn song(
+    b: &Tools<'_>,
+    p: &Places,
+    track: &Track,
+    line: &Line,
+    under: Option<El>,
+    lit: Option<&Lit>,
+) -> El {
     let s = b.s;
     let look = &s.look;
     let (side, cover) = p.cover();
     let (text_x, title_y) = p.words();
-    let room = p.takes(s, line.end());
+    let name = track.display_title();
+    let room = beside::wide(&name, p.title()).max(line.end()).min(p.name);
     let out = lit.and_then(|lit| lit.place.as_ref());
     let less = out.map_or(0., |_| place(p.window).1);
     let wide = text_x + room + 10. - less;
@@ -711,23 +754,6 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             .radius(0.)
             .no_focus_ring()
     };
-    let Some(track) = s.current() else {
-        let name = s.tr("Nothing playing");
-        let base = parts::target(look, Say::new("bar-current", &name), false);
-        return placed(base.aria_disabled(true))
-            .child(ground)
-            .child(
-                cover::cover(look, side, None)
-                    .radius(tokens::radius::BAR_COVER)
-                    .absolute(cover, cover),
-            )
-            .child(
-                cut_label(s, parts::say(&name, title, b.inks.ink), &name)
-                    .absolute(text_x, p.middle - 11.)
-                    .w(room),
-            );
-    };
-    let name = track.display_title();
     let by = line.artists();
     let label = tr!("Now playing: {}", name);
     let up = s.page.is_stage();
@@ -878,7 +904,7 @@ pub(super) fn credit(s: &State, inks: Inks, track: &Track, room: f32, live: bool
 
 /// The bar without its parts, and the only place that decides what it is: its
 /// corners, its tone, the song's light, its edge and its shadow.
-fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
+fn ground(s: &State, p: &Places, lit: Option<&Lit>, empty: bool) -> El {
     let look = &s.look;
     #[cfg(all(test, feature = "probe"))]
     let clear = crate::probe::glass::fault() == crate::probe::glass::Fault::ClearBar;
@@ -907,12 +933,12 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
     if let Some(edge) = look.edge {
         return bar.child(over.border(1., edge));
     }
-    let bar = if clear {
+    let bar = if clear || empty {
         bar
     } else {
         bar.child(light::view(s, size, corner))
     };
-    let page = lit.filter(|_| s.song.bar().is_some()).map(|lit| {
+    let page = lit.filter(|_| !empty && s.song.bar().is_some()).map(|lit| {
         light::page(s, size, corner)
             .key("bar-page")
             .live_opacity(&lit.page)
@@ -996,30 +1022,39 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
         (visual, None)
     };
     // In the order the eye reads, which is the one the keyboard goes in.
-    let bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
+    let playing = match (&heard, s.current()) {
+        (Some(heard), _) => Some((aside::song(&b, &p, heard), aside::line(inks, &p, heard))),
+        (_, Some(track)) => Some((
+            song(&b, &p, track, &line, under, lit.as_ref()),
+            sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y),
+        )),
+        _ => None,
+    };
+    let ground = ground(s, &p, lit.as_ref(), playing.is_none());
+    let contents = if let Some((song, seek)) = playing {
+        el().key("bar-song")
+            .absolute(0., 0.)
+            .size(p.width, p.class.bar())
+            .child(song)
+            .children(heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
+            .children(transport(&b, &p, &whys))
+            .child(seek)
+            .children(
+                times(s, inks, &p, heard.as_ref(), &end)
+                    .into_iter()
+                    .flatten(),
+            )
+            .children(
+                p.narrow()
+                    .then(|| microphone(&b, (p.before_edge(46.), p.middle), &whys)),
+            )
+    } else {
+        empty(s, &p)
+    };
+    let bar = crate::wheel::bounded(ground, sliders::wheel)
         .children(visual)
-        .child(match &heard {
-            Some(heard) => aside::song(&b, &p, heard),
-            None => song(&b, &p, &line, under, lit.as_ref()),
-        })
-        .children(heard.is_none().then(|| heart(&b, &p, &whys)).flatten())
-        .children(transport(&b, &p, &whys))
-        .child(match &heard {
-            Some(heard) => aside::line(inks, &p, heard),
-            None => sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y),
-        })
-        .children(
-            times(s, inks, &p, heard.as_ref(), &end)
-                .into_iter()
-                .flatten(),
-        )
-        .children(tools(
-            &b,
-            &p,
-            &whys,
-            &hidden,
-            volume::view(s, &p, [x, y], still),
-        ))
+        .child(motion::answers(contents, still))
+        .children(tools(&b, &p, &hidden, volume::view(s, &p, [x, y], still)))
         .children(volume::number(s, &p));
     // During the return the card comes up underneath the same canvas.
     let bar = if let (Some(level), Some(moving)) = (card, moving) {

@@ -35,6 +35,49 @@ fn shows(rt: &Runtime<State>, text: &str) -> bool {
 }
 
 #[test]
+fn an_empty_bar_finds_music_without_choosing_a_song() {
+    use crate::Page;
+    use featherplay_controller::catalog::Source;
+    use featherplay_controller::controller::TogetherPhase;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(480.);
+    let mut empty = rt.state.player.clone().unwrap();
+    empty.current = None;
+    empty.playing = false;
+    empty.upcoming = Default::default();
+    report(&mut rt, UiEvent::Player(empty));
+    report(&mut rt, UiEvent::Account { signed_in: false });
+    for page in [Page::Home, Page::Settings, Page::NowPlaying] {
+        rt.update(|s, _| s.navigate(page));
+        rt.frame(0.);
+        let mut actions = rt.state.transport.capture_actions();
+        rt.click("bar-find");
+        rt.frame(0.);
+        assert_eq!(rt.presented_focus_key(), Some("search"), "{page:?}");
+        assert!(rt.state.current().is_none());
+        assert!(!sent(&mut actions).iter().any(|a| matches!(
+            a,
+            Action::Toggle | Action::Play { .. } | Action::QueueFrom(..) | Action::Queue(_)
+        )));
+    }
+    let guest = crate::rooms::tests::room(false, TogetherPhase::Open);
+    report(&mut rt, UiEvent::Together(Some(guest)));
+    assert!(rt.find("bar-find").is_none());
+    rt.click("bar-room");
+    assert_eq!(rt.state.page, Page::Room);
+    assert!(rt.state.following());
+    report(&mut rt, UiEvent::Together(None));
+    rt.state.transport.catalog.set(Source::Unreachable);
+    report(&mut rt, UiEvent::Unreachable);
+    assert!(rt.find("bar-find").is_none());
+    assert!(shows(&rt, "Offline"));
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("bar-retry");
+    assert!(matches!(sent(&mut actions).as_slice(), [Action::Reconnect]));
+}
+
+#[test]
 fn short_credits_show_every_letter() {
     use featherplay_core::model::ArtistRef;
     let _scope = HeadlessScopeGuard::enter();
@@ -758,6 +801,10 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             })
         };
         let first = places(&rt);
+        let tools = |rt: &Runtime<State>| {
+            ["mute", "queue", "more"].map(|key| rt.presented(key).map(|p| p.0))
+        };
+        let shared = tools(&rt);
         let mut order = ORDER.to_vec();
         if width < 800. {
             // In the narrow bar Lyrics is still a tool, after the line.
@@ -885,8 +932,34 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                 _ => {}
             }
             rt.frame(0.);
-            assert_eq!(places(&rt), first, "state {state} at {width}");
-            let bar = |key: &str| !key.is_empty() && rt.find(key).is_some();
+            assert_eq!(tools(&rt), shared, "state {state} at {width}");
+            if state == 7 {
+                assert!(rt.find("bar-find").is_some());
+                for key in [
+                    "bar-current",
+                    "like",
+                    "shuffle",
+                    "previous",
+                    "play",
+                    "next",
+                    "repeat",
+                    "bar-lyrics",
+                    "seek",
+                ] {
+                    assert!(rt.find(key).is_none(), "{key} at {width}");
+                }
+            } else {
+                assert_eq!(places(&rt), first, "state {state} at {width}");
+            }
+            // More keeps the same rows when the song controls are put away.
+            let bar = |key: &str| {
+                !key.is_empty()
+                    && if state == 7 {
+                        order.contains(&key)
+                    } else {
+                        rt.find(key).is_some()
+                    }
+            };
             let left: Vec<_> = ALL.iter().filter(|(key, _)| !bar(key)).collect();
             let heart = bar("like");
             assert_eq!(heart, width >= 1040.);
