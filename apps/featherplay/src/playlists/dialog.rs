@@ -60,9 +60,9 @@ pub(crate) fn panel(s: &State, window: (f32, f32)) -> Option<El> {
                     (
                         &remove,
                         frame_parts::danger(s, "playlist-delete-confirm", &remove).on_entry(
-                            move |s, _| {
+                            move |s, tx| {
                                 if s.playlists.revision == revision {
-                                    delete(s);
+                                    delete(s, tx);
                                 }
                             },
                         ),
@@ -89,13 +89,8 @@ pub(super) fn edit_head(s: &State, target: &EditTarget) -> (Option<String>, Opti
     (art.map(str::to_owned), count)
 }
 
-// An editable header also appears on a collaborator's playlist. Only
-// library ownership or a successful create authorizes rename and delete.
-fn owns(s: &State, d: &Dialog, p: &Playlist) -> bool {
-    s.signed_in
-        && (p.summary.owned
-            || made(s, &p.summary.id.0)
-            || matches!(&d.library, Some(page) if page.rows.iter().any(|r| same(&r.id,&p.summary.id))))
+fn listed(d: &Dialog, p: &Playlist) -> bool {
+    matches!(&d.library, Some(page) if page.rows.iter().any(|r| same(&r.id,&p.summary.id)))
 }
 
 fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
@@ -166,7 +161,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         list = list.child(choice(s, "playlist-radio", &s.tr("Start radio")).on_press(radio));
     }
     list = list.child(menus::copy(s, Link::Playlist(p.summary.id.clone())));
-    let owner = owns(s, d, p);
+    let owner = owns(s, p, listed(d, p));
     if owner && !editing(s, &p.summary.id.0) {
         list = list
             .child(
@@ -681,7 +676,9 @@ pub(super) fn submit(s: &mut State) {
         }
         Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
         Mode::Import(of) => crate::imports::made(s, &of, title, privacy),
-        Mode::Rename(target) if title != target.title && target.current(s, &d.source) => {
+        Mode::Rename(target)
+            if title != target.title && target.current(s, &d.source) == Some(&target.title) =>
+        {
             rename(s, d.source, target.id, title, target.title, true);
         }
         Mode::SaveQueue if s.player.as_deref().is_some_and(|p| p.queue_savable()) => {
@@ -867,13 +864,14 @@ fn edit(s: &mut State, delete: bool) {
     let Some(p) = active(s, &d.source) else {
         return;
     };
-    if !matches!(d.mode, Mode::Tools) || !owns(s, &d, p) {
+    let listed = listed(&d, p);
+    if !matches!(d.mode, Mode::Tools) || !owns(s, p, listed) {
         return;
     }
     let target = EditTarget {
         id: p.summary.id.clone(),
         title: p.summary.title.clone(),
-        sidebar: false,
+        from: EditFrom::Page { listed },
     };
     confirm(s, d.source, target, delete);
 }
@@ -885,7 +883,7 @@ pub(crate) fn sidebar_edit(s: &mut State, id: &str, delete: bool) {
     let target = EditTarget {
         id: PlaylistId(id.into()),
         title: title.into(),
-        sidebar: true,
+        from: EditFrom::Sidebar,
     };
     confirm(s, s.source(), target, delete);
 }
@@ -902,16 +900,25 @@ fn confirm(s: &mut State, source: Arc<Source>, target: EditTarget, delete: bool)
     }
 }
 
-fn delete(s: &mut State) {
+fn delete(s: &mut State, tx: &mut Tx) {
     let Some(Dialog {
         source,
-        mode: Mode::Delete(target),
+        mode: Mode::Delete(mut target),
         ..
     }) = s.playlists.dialog.take()
     else {
         return;
     };
-    if !target.current(s, &source) || !writable(s, &source) {
+    let Some(name) = target.current(s, &source) else {
+        return;
+    };
+    if name != target.title {
+        name.clone_into(&mut target.title);
+        s.presses.opened();
+        tx.focus("playlist-keep", true);
+        return confirm(s, source, target, true);
+    }
+    if !writable(s, &source) {
         return;
     }
     let id = target.id.clone();

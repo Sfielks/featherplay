@@ -1403,7 +1403,7 @@ fn sidebar_delete_expires_when_ownership_changes_under_the_confirmation() {
     else {
         panic!("missing confirmation");
     };
-    assert!(!target.current(&s, source));
+    assert!(target.current(&s, source).is_none());
 }
 
 #[test]

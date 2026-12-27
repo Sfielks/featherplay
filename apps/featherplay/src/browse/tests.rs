@@ -2817,6 +2817,66 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
 
 #[cfg(feature = "probe")]
 #[test]
+fn a_refreshed_playlist_name_needs_a_new_delete_confirmation() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    preview(&mut s, "partly").unwrap();
+    drop(s.hold_reply(view::retry));
+    let mut rt = still(s, (1100., 760.));
+    rt.click("playlist-tools");
+    rt.frame(0.);
+    rt.click("playlist-delete");
+    rt.frame(0.);
+    let id = playlist(&rt.state).unwrap().summary.id.clone();
+    rt.update(|s, _| {
+        let mut list = playlist(s).unwrap().clone();
+        list.summary.title = "Renamed on phone".into();
+        let first = PlaylistPart::First(Box::new(list));
+        receive(
+            s,
+            s.browse.generation,
+            playlist_source(s).unwrap(),
+            Update::Part(first),
+        );
+    });
+    rt.frame(0.);
+    assert_eq!(
+        playlist(&rt.state).unwrap().summary.title,
+        "Renamed on phone"
+    );
+    rt.click("playlist-delete-confirm");
+    rt.frame(0.);
+    wait_for(&mut rt, "delete reply", |rt| {
+        !crate::playlists::editing(&rt.state, &id.0)
+    });
+    assert!(!rt.state.browse.saves.gone(&id.0));
+    assert!(
+        rt.find_by_role("dialog", "Delete “Renamed on phone”?")
+            .is_ok()
+    );
+    assert_eq!(rt.presented_focus_key(), Some("playlist-keep"));
+    rt.update(|s, _| {
+        let mut list = playlist(s).unwrap().clone();
+        list.summary.owned = false;
+        list.editable = false;
+        let first = PlaylistPart::First(Box::new(list));
+        receive(
+            s,
+            s.browse.generation,
+            playlist_source(s).unwrap(),
+            Update::Part(first),
+        );
+    });
+    rt.frame(0.6);
+    rt.click("playlist-delete-confirm");
+    rt.frame(0.);
+    assert!(!crate::playlists::dialog_open(&rt.state));
+    assert!(!crate::playlists::editing(&rt.state, &id.0));
+    assert!(!rt.state.browse.saves.gone(&id.0));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn a_pick_during_retry_belongs_to_the_occurrence_that_was_shown() {
     use crate::playlists::{has_picks, pick, selected};
     let mut s = crate::probe::start("playlist", true).unwrap();

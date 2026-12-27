@@ -157,21 +157,42 @@ struct Dialog {
 struct EditTarget {
     id: PlaylistId,
     title: String,
-    sidebar: bool,
+    from: EditFrom,
+}
+
+#[derive(Clone, Copy)]
+enum EditFrom {
+    Sidebar,
+    /// An editable header alone doesn't prove ownership. Keep the result of
+    /// the tools menu's library check while the question is open.
+    Page {
+        listed: bool,
+    },
 }
 
 impl EditTarget {
-    fn current(&self, s: &State, source: &Arc<Source>) -> bool {
-        if crate::account::pending(s) {
-            return false;
+    fn current<'a>(&self, s: &'a State, source: &Arc<Source>) -> Option<&'a str> {
+        if crate::account::pending(s) || !s.signed_in || s.browse.saves.gone(&self.id.0) {
+            return None;
         }
-        if self.sidebar {
-            Arc::ptr_eq(&s.source(), source)
-                && s.home.sidebar_playlist(&self.id.0) == Some((self.title.as_str(), true))
-        } else {
-            active(s, source).is_some_and(|p| same(&p.summary.id, &self.id))
-        }
+        let (name, owned) = match self.from {
+            EditFrom::Sidebar => {
+                if !Arc::ptr_eq(&s.source(), source) {
+                    return None;
+                }
+                s.home.sidebar_playlist(&self.id.0)?
+            }
+            EditFrom::Page { listed } => {
+                let p = active(s, source).filter(|p| same(&p.summary.id, &self.id))?;
+                (p.summary.title.as_str(), owns(s, p, listed))
+            }
+        };
+        owned.then_some(name)
     }
+}
+
+fn owns(s: &State, p: &Playlist, listed: bool) -> bool {
+    s.signed_in && (p.summary.owned || made(s, &p.summary.id.0) || p.editable && listed)
 }
 
 enum Mode {
@@ -544,7 +565,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         EditTarget {
             id: list.id,
             title: list.title,
-            sidebar: true,
+            from: EditFrom::Sidebar,
         },
     );
     match what {
