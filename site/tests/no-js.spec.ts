@@ -110,6 +110,13 @@ test("the app's window is a still to look at, not controls that do nothing; the 
   }
 });
 
+test("a tablet shows the window under the words, wide enough for its controls", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 768 });
+  await page.goto("/");
+  expect((await page.locator("[data-window]").boundingBox())!.width).toBeGreaterThan(600);
+  expect((await page.locator("[data-window] [data-bar-title]").boundingBox())!.width).toBeGreaterThan(80);
+});
+
 test("the bar stays docked and solid over the sections, so nothing reads through its words", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const scheme of ["dark", "light"] as const) {

@@ -351,13 +351,25 @@ function bindReplica(root: HTMLElement, player: Player) {
   }
 
   // --- What the visitor does ---------------------------------------------------------
+  // The bar's menu closes on a pick, on Escape, and on a press or the keys going anywhere else.
+  const closeMenu = () => {
+    menu.open = false;
+    $(menu, "summary")!.focus();
+  };
+  for (const type of ["pointerdown", "focusin", "keydown"])
+    document.addEventListener(
+      type,
+      (e) => {
+        if (!menu.open) return;
+        if ((e as KeyboardEvent).key === "Escape") {
+          e.preventDefault();
+          closeMenu();
+        } else if (type !== "keydown" && !menu.contains(e.target as Node)) menu.open = false;
+      },
+      true,
+    );
   root.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    if (e.key === "Escape" && menu.open) {
-      menu.open = false;
-      $(menu, "summary")!.focus();
-      return e.preventDefault();
-    }
     if (e.key === "Escape" && sheetOpener) {
       e.preventDefault();
       const opener = sheetOpener;
@@ -382,7 +394,7 @@ function bindReplica(root: HTMLElement, player: Player) {
   root.addEventListener("click", (e) => {
     const target = (e.target as Element).closest<HTMLElement>("[data-play], [data-act], [data-page], [data-tab], [data-chip], .line");
     if (!(e.target as Element).closest('.sidebar, [data-act="sidebar"]')) closeOver();
-    if (!(e.target as Element).closest("summary")) menu.open = false;
+    if ((e.target as Element).closest(".menu")) closeMenu();
     if (!target || !root.contains(target)) return;
     // A click on a control with a tooltip hides the tooltip until the pointer leaves.
     const tipped = target.closest<HTMLElement>(".fp-tipped");
@@ -538,12 +550,15 @@ function bindReplica(root: HTMLElement, player: Player) {
 
   const fill = (list: HTMLElement | null, ids: string[], current: string | null) => {
     if (!list) return;
+    // The row with the keys is drawn anew: they stay at its place, or go to Play.
+    const at = [...list.children].indexOf(document.activeElement!);
     list.replaceChildren(
       ...ids
         .map((id) => songs.find((s) => s.id === id))
         .filter((s): s is Song => !!s)
         .map((s) => songRow(rowTemplate, s, s.id === current, player.state.playing)),
     );
+    if (at >= 0) ((list.children[at] ?? list.lastElementChild ?? $(root, ".play")) as HTMLElement).focus();
   };
 
   /** What this window keeps showing while it's driven from outside (data-outside-view). */
@@ -782,8 +797,6 @@ function bindReplica(root: HTMLElement, player: Player) {
     const tab: QueueTab = s.queueTab === "lyrics" && !lyricsTab ? "next" : s.queueTab;
     const tabs = `${tab}|${lyricsTab}`;
     if (tabs !== last.tabs) {
-      root.dataset.queueTab = tab;
-      root.dataset.lyricsTab = String(lyricsTab);
       setAll(root, "[data-tab]", (el) => {
         el.setAttribute("aria-selected", String(el.dataset.tab === tab));
         el.tabIndex = el.dataset.tab === tab ? 0 : -1;

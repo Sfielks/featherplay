@@ -232,6 +232,12 @@ const steps = [
     position: relative;
     min-height: 0;
   }
+  /* Without script, a tablet has no room for the window beside the words: it goes under them. */
+  @media (width < 1100px) {
+    :global(:root:not(.js)) .first {
+      grid-template: "head" auto "col" auto "win" 540px / minmax(0, 1fr);
+    }
+  }
   /* Shown under the bar, never behind it. */
   .skip-app {
     position: absolute;

@@ -555,8 +555,8 @@ const song = songById(demoStart.songId)!;
     }
   }
   /* Until the visitor clicks into the window, the wheel over it scrolls the page: its lists
-     don't scroll. */
-  .window:not([data-active]) :global(.rows) {
+     and pages don't scroll. */
+  .window:not([data-active]) :global(:is(.rows, .page)) {
     overflow: hidden;
   }
 

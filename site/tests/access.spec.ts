@@ -34,8 +34,8 @@ test("Home's words to press have room and each panel names its tab", async ({ pa
   await app.locator(".back").press("Enter");
   for (const words of [".band-from", "[data-band-all]"]) {
     await expect(app.locator(words)).toBeVisible();
-    // (In the app's own pixels: the window is drawn a little smaller to fit the page.)
-    expect(await app.locator(words).evaluate((el: HTMLElement) => el.offsetHeight), words).toBeGreaterThanOrEqual(24);
+    // (On the screen: the window is drawn smaller to fit the page.)
+    expect((await app.locator(words).boundingBox())!.height, words).toBeGreaterThanOrEqual(23.99);
   }
 });
 

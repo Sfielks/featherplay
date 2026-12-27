@@ -117,6 +117,8 @@ describe("player", () => {
     expect(p.search("レイニー")?.id).toBe("rain");
     // And by artist.
     expect(p.search("buckley")?.title).toBe("Origami");
+    expect(p.search("not quite connected")?.title).toBe("She Dreams in Blue");
+    expect(p.search("undefined")).toBeNull();
     expect(p.state.view).toBe("search");
     expect(p.search("no such song")).toBeNull();
     expect(p.state.query).toBe("no such song");

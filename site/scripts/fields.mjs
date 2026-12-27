@@ -1,6 +1,6 @@
 // Now playing's ground for each demo cover, as the app works it out (follow/backdrop.rs): the
 // cover shrunk to 24 px, blurred wide, each part toned dark or near white in its own hue; from
-// that the three bands down the page, the floating card's and the bar's tint, and the lyrics'
+// that the three bands down the page, the bar's tint, and the lyrics'
 // three inks, each keeping its contrast floor on the field's worst pixel. Writes the song set's
 // src/sets/free/fields.css, one rule per song (run by hand when a cover changes, then commit it):
 //   node scripts/fields.mjs
@@ -202,14 +202,13 @@ function field(blurred, dark, grounds) {
   const small = blurred.map((p) => tone(p, dark));
   const ground = quantise(mean(small, 4, 20));
   const m = toLch(ground);
-  const card = quantise(toSrgb(dark ? { l: 0.215, c: Math.min(m.c, 0.035), h: m.h } : { l: 0.975, c: Math.min(m.c, 0.018), h: m.h }));
   const st = stops(small, dark);
   const bands = [];
   for (let k = 0; k <= 16; k++) bands.push(mix(st[0], st[1], k / 16), mix(st[1], st[2], k / 16));
   const sign = dark ? 1 : -1;
   // (The window's own grounds under the lines too: DRAWN, below.)
   const worst = [...shown(grid(small)), ...bands, ...grounds].reduce((w, p) => (sign * luminance(p) > sign * luminance(w) ? p : w), ground);
-  return { stops: st, card, band: floored(ground, dark), ink: inks(worst, ground, m, dark) };
+  return { stops: st, band: floored(ground, dark), ink: inks(worst, ground, m, dark) };
 }
 // Home's Now playing card: the field's mean held to a floor (pages/home/hero.slint
 // BandInk.floored), so it's always a step above the Shortcut tiles beside it: dark, OKLCH
@@ -285,7 +284,6 @@ for (const [id, cover] of Object.entries(covers)) {
       `--f${t}-top: ${hex(f.stops[0])};`,
       `--f${t}-mid: ${hex(f.stops[1])};`,
       `--f${t}-low: ${hex(f.stops[2])};`,
-      `--f${t}-card: ${hex(f.card)};`,
       `--f${t}-ground: ${hex(f.ink.ground)};`,
       `--f${t}-band: ${hex(f.band)};`,
       `--f${t}-ink1: ${hex(f.ink.current)};`,
@@ -301,7 +299,7 @@ writeFileSync(
   out,
   `/* Written by scripts/fields.mjs: Now playing's field for each demo cover, as the app's
    follow/backdrop.rs makes it. Per theme (d dark, l light): the bands at the page's top, 55 %
-   down and foot; the Up next card's and the bar's tint; the field's mean (the side tab's lyrics
+   down and foot; the bar's tint; the field's mean (the side tab's lyrics
    card) and Home's card's colour, the mean held to a floor; the lyrics' inks (playing, to come,
    sung). Then the window's colours as the app draws them now: the song page's light, head and
    foot, its Up next card and bar, the bar and Up next over the other pages, and Home's card from

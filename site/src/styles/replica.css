@@ -278,7 +278,8 @@
   }
 
   /* ---------- The app's frame ---------- */
-  &[data-rail="true"] {
+  /* (As light as `.replica`, so a narrow window's own width, below, still wins.) */
+  &:where([data-rail="true"]) {
     --side-w: 72px;
   }
   .app {
@@ -553,9 +554,12 @@
 
   /* Pages */
   .page {
-    padding: 32px 40px var(--bar-clear);
+    padding: 32px 40px calc(var(--bar-clear) + 16px);
     height: calc(var(--app-h) - var(--top-h));
-    overflow: hidden;
+    /* What is lower scrolls up, clear of the bar (once clicked into: Window.astro). */
+    overflow: hidden auto;
+    scroll-padding-block: 20px var(--bar-clear);
+    scrollbar-width: none;
   }
   .page-title {
     margin-bottom: 14px;
@@ -690,11 +694,13 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  /* (Two buttons of words: 24 px to press, in the room of their line.) */
+  /* (Two buttons of words: 24 px to press on the screen, in the room of their line.) */
   .band-from,
   .band-next button:not(.row) {
-    margin-block: -2px;
-    padding-block: 2px;
+    --press: max(24px, var(--tgt, 0px));
+    position: relative;
+    height: var(--press);
+    margin-block: calc((20px - var(--press)) / 2);
   }
   .band-from {
     align-self: start;
@@ -950,15 +956,6 @@
   }
   .pill.solid svg {
     fill: currentColor;
-  }
-  .pill.tonal {
-    background: var(--tonal);
-  }
-  .pill.tonal:hover {
-    background: var(--tonal-hover);
-  }
-  .pill.tonal:active {
-    background: var(--tonal-pressed);
   }
   .pill .i-pause,
   &[data-playing="true"] .pill .i-play {
@@ -2091,7 +2088,6 @@
     position: relative;
   }
   .volume {
-    --ink: var(--th-text);
     position: absolute;
     inset: auto -4px -4px;
     height: 220px;
@@ -2112,6 +2108,15 @@
     opacity: 1;
     transform: none;
     pointer-events: auto;
+  }
+  /* (One of the bar's two at a time: the open menu stands where the volume would.) */
+  .bar-end:has(.more[open]) .volume {
+    visibility: hidden;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .volume {
+      transform: none;
+    }
   }
   .vol-rail {
     position: absolute;
@@ -2163,13 +2168,11 @@
   .more summary::-webkit-details-marker {
     display: none;
   }
-  .more button {
+  .menu {
     position: absolute;
     right: 0;
     bottom: calc(100% + 34px);
-    display: flex;
-    gap: 12px;
-    padding: 12px 16px;
+    display: grid;
     border-radius: 14px;
     background: var(--g-popover);
     box-shadow: /* taste-skill-ignore: the app's own menu */
@@ -2177,6 +2180,25 @@
       0 4px 16px color-mix(in srgb, #00000026 calc(var(--light) * 100%), #00000080);
     white-space: nowrap;
     animation: fade-in var(--t-fast) var(--ease-out);
+  }
+  .more button {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    min-height: 44px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    text-align: left;
+  }
+  /* The heart is here where the bar has no room for it (below); its words are its name. */
+  .more .like {
+    font-weight: 600;
+  }
+  .more .like::after {
+    content: attr(aria-label);
+  }
+  :is(.more .like, .in-menu) {
+    display: none;
   }
   .more button:hover {
     background: color-mix(in srgb, var(--g-popover) 92%, var(--text));
@@ -2275,8 +2297,15 @@
   .replica .band {
     --art: 208px;
   }
+  .replica .band-next {
+    padding-top: 16px;
+  }
+  .replica .band-next .row {
+    height: 52px;
+  }
 }
-@container app (width >= 1000px) {
+/* The Library's two columns where its page has the room (Up next takes some of it). */
+@container home (width >= 760px) {
   .replica .lib {
     grid-template-columns: minmax(0, 1fr) 360px;
   }
@@ -2398,11 +2427,12 @@
   .replica[data-sheet="true"] :is(.tab, .clear) {
     min-height: var(--tgt, 0px);
   }
-  .replica[data-sheet="true"] .toast {
+  /* (What opens from the bar comes over the sheet.) */
+  .replica[data-sheet="true"] :is(.bar, .toast) {
     z-index: 6;
   }
   .replica .page {
-    padding: 24px 24px var(--bar-clear);
+    padding: 24px 24px calc(var(--bar-clear) + 16px);
   }
 }
 @keyframes sheet-in {
@@ -2452,7 +2482,7 @@
     color: transparent;
   }
   .replica .page {
-    padding: 20px 20px var(--bar-clear);
+    padding: 20px 20px calc(var(--bar-clear) + 16px);
   }
 }
 
@@ -2503,7 +2533,7 @@
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-cover {
     flex: none;
-    width: 76px;
+    width: 68px;
     border-radius: 8px;
   }
   .replica[data-view="lyrics"][data-has-lyrics="true"] .np-text {
@@ -2548,6 +2578,15 @@
 @container app (width < 1040px) {
   .replica .transport .like {
     visibility: hidden;
+  }
+  .replica .more .like {
+    display: flex;
+  }
+  .replica .in-menu {
+    display: inline;
+  }
+  .replica .in-bar {
+    display: none;
   }
   .replica .seek {
     width: min(300px, 100cqw - 528px);
@@ -2626,6 +2665,13 @@
   .replica :is([aria-selected="true"], [aria-pressed="true"]) {
     border: 2px solid ButtonText;
   }
+  /* White on the cover's dark veil, as ever; and the search's edge says it has the keys. */
+  .replica .cover-play {
+    forced-color-adjust: none;
+  }
+  .replica .field:focus-within {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* ---------- The transport outside the window (src/scripts/below/outside.ts) ----------
@@ -2635,6 +2681,10 @@
   --bar-clear: 0px;
   & .bar {
     display: none;
+  }
+  /* (A picture there: a finger over it moves the site.) */
+  & .page {
+    overflow: hidden;
   }
   /* A phone's window is drawn small: its lines are the app's own Text size "Large" (24 px, 28 from 560 px on), where the page's other windows show "Medium". */
   & .lyrics {

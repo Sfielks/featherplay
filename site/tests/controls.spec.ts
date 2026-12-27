@@ -38,7 +38,7 @@ test("like fills the heart in text1, everywhere it shows, and lists the song in 
   const like = bar(page).getByRole("button", { name: "Like", exact: true });
   await like.click();
   await expect(bar(page).getByRole("button", { name: "Remove like" })).toHaveAttribute("aria-pressed", "true");
-  const fill = await bar(page).locator(".like svg").evaluate((el) => getComputedStyle(el).fill);
+  const fill = await bar(page).locator(".transport .like svg").evaluate((el) => getComputedStyle(el).fill);
   expect(fill).not.toBe("none");
   await replica(page).getByRole("button", { name: "Back", exact: true }).click();
   await replica(page).getByRole("button", { name: "Library", exact: true }).click();
@@ -74,6 +74,90 @@ test("the bar's menu opens and works by keyboard, and Escape or a press elsewher
   await expect(item).toBeVisible();
   await replica(page).locator("[data-np-title]").click();
   await expect(item).toBeHidden();
+});
+
+test("the bar's menu closes when the keys or a press go outside the window, and keeps the keys after a pick", async ({ page }) => {
+  await ready(page);
+  const button = bar(page).locator(".more summary");
+  const item = bar(page).getByRole("button", { name: "Not for me" });
+  await button.press("Enter");
+  await page.locator("h1, h2").first().dispatchEvent("pointerdown");
+  await expect(item).toBeHidden();
+  await button.press("Enter");
+  await item.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(item).toBeHidden();
+  await button.press("Enter");
+  await item.press("Enter");
+  await expect(item).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test("the open menu keeps the volume away", async ({ page }) => {
+  await ready(page);
+  const volume = bar(page).locator("[data-volume-wrap]");
+  await bar(page).locator(".mute").hover();
+  await expect(volume).toBeVisible();
+  await bar(page).locator(".more summary").click();
+  await bar(page).locator(".mute").hover();
+  await expect(volume).toBeHidden();
+});
+
+/** The app filling the screen, on one of its pages. */
+async function filling(page: Page, width: number, height: number, name = "") {
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await ready(page);
+  await replica(page).locator('[data-act="maximise"]').click();
+  await wake(page);
+  await replica(page).getByRole("button", { name: "Back", exact: true }).click();
+  if (name) await replica(page).getByRole("button", { name, exact: true }).click();
+}
+
+test("what opens from the bar comes over the queue's sheet", async ({ page }) => {
+  await filling(page, 900, 820);
+  await bar(page).locator('[data-act="queue"]').click();
+  await expect(replica(page)).toHaveAttribute("data-sheet", "true");
+  await bar(page).locator(".more summary").click();
+  const like = bar(page).locator(".menu").getByRole("button", { name: "Like", exact: true });
+  await like.click();
+  await expect(bar(page).locator(".more")).not.toHaveAttribute("open");
+  await bar(page).locator(".mute").hover();
+  await bar(page).getByRole("slider", { name: "Volume" }).click({ position: { x: 4, y: 20 } });
+  await expect(replica(page).locator("[data-liked-list] [data-row]")).toHaveCount(1);
+});
+
+test("Library's playlists keep their room beside Up next", async ({ page }) => {
+  await filling(page, 1100, 768, "Library");
+  await bar(page).locator('[data-act="queue"]').click();
+  for (const card of (await replica(page).locator(".lib .card").all()).slice(0, 2))
+    expect((await card.boundingBox())!.width).toBeGreaterThan(120);
+});
+
+test("in a low window Home's card holds its three songs, and the pages scroll to their last card", async ({ page }) => {
+  await filling(page, 1280, 720);
+  const card = (await replica(page).locator(".band").boundingBox())!;
+  const row = (await replica(page).locator("[data-band-rows] .row").last().boundingBox())!;
+  expect(row.y + row.height).toBeLessThanOrEqual(card.y + card.height);
+  const last = replica(page).locator('[data-pane="home"] .card').last();
+  await page.mouse.move(card.x + 300, card.y + card.height + 20);
+  await page.mouse.wheel(0, 2000);
+  const top = (await bar(page).boundingBox())!.y;
+  await expect.poll(async () => { const b = (await last.boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(top);
+  // A song picked there by keyboard: the keys stay in the list, which now starts one song on.
+  await replica(page).locator("[data-band-rows] .row").first().press("Enter");
+  await expect(replica(page).locator("[data-band-rows] .row").first()).toBeFocused();
+});
+
+test("a folded sidebar takes no room in a narrow window", async ({ page }) => {
+  await filling(page, 1280, 800);
+  await replica(page).locator('[data-act="sidebar"]').click();
+  await expect(replica(page)).toHaveAttribute("data-rail", "true");
+  await page.locator("[data-window]").evaluate((w) => (w.style.width = "500px"));
+  await expect(replica(page).locator(".sidebar")).toBeHidden();
+  const nav = (await replica(page).locator(".tb-nav").boundingBox())!;
+  const field = (await replica(page).locator(".field").boundingBox())!;
+  expect(nav.x + nav.width).toBeLessThanOrEqual(field.x);
 });
 
 test("Up next and Related are tabs; Related lists songs like this one", async ({ page }) => {

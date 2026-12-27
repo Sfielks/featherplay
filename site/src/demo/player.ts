@@ -489,7 +489,7 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
         found = songs.find((s) => s.id === link[1]) ?? null;
       } else if (fold(query)) {
         const q = fold(query);
-        found = songs.find((s) => fold(s.title).includes(q) || fold(s.artist).includes(q)) ?? null;
+        found = songs.find((s) => fold(`${s.title}\n${s.artist}\n${s.album?.title ?? ""}`).includes(q)) ?? null;
       }
       state.result = found;
       emit();
@@ -671,7 +671,7 @@ export function lyricsSource(song: Song): string {
   return `Lyrics: ${song.lyricsBy}`;
 }
 
-/** Now playing's line under the artist: "album · year", or "" for a track without an album. */
+/** Now playing's line under the artist: "album, year", or "" for a track without an album. */
 export function albumLine(song: Song): string {
   return song.album ? `${song.album.title}, ${song.album.year}` : "";
 }

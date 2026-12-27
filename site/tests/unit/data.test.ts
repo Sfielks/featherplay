@@ -441,6 +441,8 @@ describe.each(sets)("Now playing's fields (src/sets/%s/fields.css, scripts/field
           const ground = f[`${t}-${part}`];
           expect(ground, `${s.id} ${t}-${part}`).toMatch(/^#/);
           const row = mix(over, ground, tone);
+          // The seek line's track: 48 % of the first ink.
+          expect(contrast(mix(first, ground, 0.48), ground), `${s.id} ${t} track on ${part}`).toBeGreaterThanOrEqual(3);
           for (const ink of [first, second]) {
             for (const under of [ground, mix(over, ground, hover), row, mix(over, row, hover)])
               expect(contrast(ink, under), `${s.id} ${t} ${ink} on ${part} (${under})`).toBeGreaterThanOrEqual(4.5);

@@ -35,13 +35,13 @@ const summaryId = `${id}-summary`;
 // Where the lines sit without script, by the app's rule (src/demo/follow.ts followOffset): the
 // current line's centre a third of the way down the panel, between the top and the list's
 // end. A line is a sixth of its 24 px type above and below plus 32.8 px a row of words, a
-// long one wraps to two rows in the 576 px column beside the side panel (about 11 px a
+// long one wraps to two rows in the 544 px column beside the side panel (about 11 px a
 // character of the face), lines are 24 * 0.3 px apart (a line every 48 px) with no extra room between
 // verses, and the credit under them takes 24 + 19 (replica.css, as the app's lyrics.slint).
 // The panel's height is left to CSS (cqh, the .lyrics box is a size container), so the phone
 // layout's shorter panel is right too; the script measures it all exactly once it runs.
 const LYRIC = 24;
-const LINE_WIDTH = 576;
+const LINE_WIDTH = 544;
 // A Japanese character is a full em wide; its romanization is a row of its own at 0.62 of the
 // size (replica.css .ro), wrapping at about 7 px a character.
 const textW = (t: string) => [...t].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? LYRIC : 11), 0);
@@ -95,8 +95,6 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   data-queue-open="false"
   data-side-open="true"
   data-rail="false"
-  data-queue-tab="next"
-  data-lyrics-tab={String(lyricsTab)}
   data-song={song.id}
   data-at={positionMs}
   role="group"
@@ -364,7 +362,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
           <div>
             <h3 class="page-h">Liked songs</h3>
             <div class="songs" data-liked-list></div>
-            <p class="empty" data-liked-empty>Songs you like show up here. Press the heart in the bar.</p>
+            <p class="empty" data-liked-empty>Songs you like show up here. <span class="in-bar">Press the heart in the bar.</span><span class="in-menu">Press Like in the bar's menu.</span></p>
           </div>
         </div>
       </section>
@@ -643,7 +641,10 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         </button>
         <details class="more">
           <summary class="fp-ib" aria-label="More" tabindex="0"><Icon name="more" size={20} /></summary>
-          <button type="button" data-act="notforme"><Icon name="notForMe" size={20} /><span><b>Not for me</b><small>Skips the song and marks it as one you dislike</small></span></button>
+          <div class="menu">
+            <button class="like" type="button" data-act="like" aria-label="Like" aria-pressed="false"><Icon name="heart" size={20} /></button>
+            <button type="button" data-act="notforme"><Icon name="notForMe" size={20} /><span><b>Not for me</b><small>Skips the song and marks it as one you dislike</small></span></button>
+          </div>
         </details>
       </div>
     </div>
