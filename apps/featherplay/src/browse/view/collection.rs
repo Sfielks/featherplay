@@ -491,9 +491,6 @@ pub(super) fn tools(s: &State, width: f32, choice: Option<&super::liked::Choice>
         trn!("{n} song" | "{n} songs" % n)
     };
     let mut bar = row().w_full().h(TOOLS).center_y().gap(8.);
-    if choice.is_some() {
-        bar = bar.mb(space::TOOL_GAP);
-    }
     let playlist = data.list_id().is_some() && n > 0;
     if playlist && b.order.finding {
         return bar.child(super::find(s, width));

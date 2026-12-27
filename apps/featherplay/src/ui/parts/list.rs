@@ -570,7 +570,7 @@ pub(crate) fn song_place(look: &Look, nth: usize) -> El {
 pub(crate) fn collection_places(look: &Look, album: bool) -> El {
     let tools = row()
         .w_full()
-        .h(52.)
+        .h(height::LIST_HEAD)
         .center_y()
         .gap(8.)
         .child(bar(look, 64., 11.))
