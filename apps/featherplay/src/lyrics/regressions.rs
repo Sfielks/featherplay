@@ -340,6 +340,46 @@ fn song_lyrics_stays_put_and_opens_the_words_in_one_press() {
 }
 
 #[test]
+fn side_lyrics_take_the_preview_line_only_and_can_open_large() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-now-playing", true).unwrap();
+    let mut rt = with_lines(s, (1568., 980.));
+    rt.update(|s, _| preview_words(s, "original"));
+    arrive(&mut rt);
+    let around = |rt: &Runtime<State>| {
+        ["now-title", "now-cover", "now-tools"].map(|key| rt.presented(key).unwrap().0)
+    };
+    let before = around(&rt);
+    assert!(rt.find("now-line").is_some());
+    for tab in ["queue-tab-lyrics", "queue-tab-up-next", "queue-tab-lyrics"] {
+        rt.click(tab);
+        rt.frame(0.);
+        assert_eq!(on_side(&rt.state), tab == "queue-tab-lyrics");
+        assert_eq!(rt.find("now-line").is_some(), !on_side(&rt.state));
+        let label = if on_side(&rt.state) {
+            "Show large lyrics"
+        } else {
+            "Show lyrics"
+        };
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("bar-lyrics")
+                    && e.accessible_name.as_deref() == Some(label))
+        );
+        assert_eq!(around(&rt), before);
+        arrive(&mut rt);
+        assert_eq!(around(&rt), before);
+    }
+    rt.click("song-lyrics");
+    arrive(&mut rt);
+    assert!(on_page(&rt.state) && !rt.state.queue_visible());
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(rt.find("now-line").is_some() && !on_side(&rt.state));
+}
+
+#[test]
 fn the_lyrics_beside_the_song_lie_on_its_colour() {
     let _scope = HeadlessScopeGuard::enter();
     for dark in [true, false] {

@@ -695,7 +695,7 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
 
 /// Whether the cover shows the line that is sung.
 pub(crate) fn shows_line(s: &State) -> bool {
-    s.page.is_stage() && s.settings.lyrics && !lyrics::showing(s)
+    s.page.is_stage() && s.settings.lyrics && !lyrics::showing(s) && !lyrics::on_side(s)
 }
 
 /// Whether the words have a place on the page. It keeps them as it closes.
@@ -765,10 +765,12 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
             None => room(18.).child(told),
         });
     }
+    // Keep the line's seat while the panel sings it. The notice and its
+    // recovery action above still belong to the song when no words were found.
     let line = s
         .lyrics
         .under_cover(s.position_ms)
-        .filter(|_| lyrics::status(s) == lyrics::Match::Found);
+        .filter(|_| shows_line(s) && lyrics::status(s) == lyrics::Match::Found);
     let line = line.map(|(line, lit)| {
         let target = parts::target(&s.look, Say::new("now-line", line), false)
             .h(24.)
