@@ -14,8 +14,6 @@ use crate::controls::{Pace, Run, Way, own};
 use crate::{State, art};
 
 pub(crate) const CORNER: f32 = 18.;
-/// Windows rounds a window that has the desktop's material by this itself.
-const MATERIAL: f32 = 8.;
 /// How far what is in a window travels when it opens and closes.
 pub(crate) const RISE: f32 = 8.;
 
@@ -407,8 +405,10 @@ impl Toned {
 }
 
 impl Frame {
+    /// The desktop clips its material after composition. Rounding the tint
+    /// inside it would expose the bare material, especially at larger zooms.
     pub(crate) fn corner(&self) -> f32 {
-        if self.glass { MATERIAL } else { self.round }
+        if self.glass { 0. } else { self.round }
     }
 
     /// The colour of the window, or what draws that while it changes. Each has
@@ -440,9 +440,13 @@ impl Frame {
     /// The light that falls on its edge, over all that its colour is made of.
     pub(crate) fn light(&self, look: &Look) -> El {
         let [w, h] = self.size;
-        let ground = el().absolute(0., 0.).size(w, h).radius(self.corner());
-        // The desktop draws the outside of its own window.
-        look.front().rim(ground).inert()
+        let ground = el().absolute(0., 0.).size(w, h).inert();
+        if self.glass {
+            // Keep the slot when the desktop supplies the border.
+            ground
+        } else {
+            look.front().rim(ground.radius(self.round))
+        }
     }
 }
 

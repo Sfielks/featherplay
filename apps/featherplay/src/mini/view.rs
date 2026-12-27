@@ -60,16 +60,24 @@ impl Frame {
         };
         let over = !self.below;
         let deck_y = if over { (h - DECK).max(0.) } else { 0. };
+        // The material still fills the native window while a resize is pending.
+        let fraction = move |at: &At| {
+            if glass {
+                1.
+            } else {
+                (moves::tall(at.room) / h).min(1.)
+            }
+        };
         let turn = moves.leaves().map(|&last| {
             let to = self.tone;
             let [x, y] = COVER.map(|v| v + cover::SIDE * 0.5);
             moves.followers.shape(&at, move |at, shape| {
-                let high = moves::tall(at.room).min(h);
+                let high = h * fraction(at);
                 let span = [if over { h - high } else { 0. }, high];
                 last.spread(&to, at.way, window, span, [x, y + deck_y], shape)
             })
         });
-        let tall = (moves.followers).live(&at, move |at| (moves::tall(at.room) / h).min(1.));
+        let tall = moves.followers.live(&at, fraction);
         let grows = |el: El| el.origin(0.5, f32::from(over)).live_h_frac(&tall);
         let ground = window.ground(&self.tone, turn.as_ref(), grows);
         // It comes from the edge that it hangs on.
@@ -555,6 +563,29 @@ mod tests {
     fn frames(rt: &mut rune::Runtime<crate::State>, n: usize) {
         for _ in 0..n {
             rt.frame(1. / 60.);
+        }
+    }
+
+    #[test]
+    fn the_song_tints_the_whole_window_when_the_desktop_draws_its_corners() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = runtime(crate::probe::start("still-mini-player", true).unwrap());
+        for glass in [false, true] {
+            rt.update(move |s, _| s.desk = glass);
+            frames(&mut rt, 60);
+            let image = rt.capture_subtree_pixels("mini-player").unwrap();
+            let (w, h) = image.size();
+            let rgba = image.rgba();
+            let pixel = |x, y| &rgba.as_chunks::<4>().0[(y * w + x) as usize];
+            for x in [0, w - 1] {
+                for y in [0, h - 1] {
+                    if glass {
+                        assert_eq!(pixel(x, y), pixel(w / 2, 8), "corner at {x}, {y}");
+                    } else {
+                        assert_eq!(pixel(x, y)[3], 0);
+                    }
+                }
+            }
         }
     }
 

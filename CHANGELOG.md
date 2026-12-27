@@ -151,6 +151,8 @@ Notable changes to featherplay, newest first. The format follows
 - The mini player and tray menu have **Shuffle** and **Repeat**. On Windows, drag the
   pinned mini player to set its position across restarts. On Linux, choose a corner
   in **Settings > General > Mini player opens at** on desktops that support it.
+- The mini player and Quick search keep their tint all the way to the corners
+  on glass and Mica.
 - Linux uses Inter for body text. On Wayland, touchpads scroll as far as in other apps.
 
 ### Windows
