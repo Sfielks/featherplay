@@ -367,24 +367,28 @@ pub fn load(dir: &Path, from: i64, to: i64) -> Vec<PlayRecord> {
     out
 }
 
-/// The month files in `dir`.
-fn month_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+/// The month files in `dir`. A folder that can't be listed is not an empty one.
+fn month_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
     };
-    entries
-        .flatten()
-        .filter(|e| e.file_name().to_str().and_then(month_in_name).is_some())
-        .map(|e| e.path())
-        .collect()
+    let mut months = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().and_then(month_in_name).is_some() {
+            months.push(entry.path());
+        }
+    }
+    Ok(months)
 }
 
 /// Removes every record ("Clear listening stats"), the playing song's with them. A file that
 /// can't be removed doesn't keep the others from going; the first such error is returned.
 pub fn clear(dir: &Path) -> io::Result<()> {
-    let months = month_files(dir);
-    let removed = months.iter().map(fs::remove_file);
-    removed.fold(forget_playing(dir), |all, one| all.and(one))
+    let playing = forget_playing(dir);
+    let removed = month_files(dir)?.into_iter().map(fs::remove_file);
+    removed.fold(playing, |all, one| all.and(one))
 }
 
 /// The most of `playing.json` that's read: one line.
@@ -451,7 +455,7 @@ impl PlayRecord {
 /// Rewrites each month without the lines `drop` picks (atomically, a file at a time); a month
 /// left empty goes. Lines this build can't read stay as they are.
 pub fn retain(dir: &Path, drop: impl Fn(&PlayRecord) -> bool) -> io::Result<()> {
-    for path in month_files(dir) {
+    for path in month_files(dir)? {
         let bytes = fs::read(&path)?;
         let mut kept = Vec::with_capacity(bytes.len());
         let mut dropped = false;
@@ -1028,6 +1032,18 @@ mod tests {
             clear(&dir).unwrap();
             assert!(left().is_empty());
         }
+        // Nothing is said to be gone from a folder that can't be listed.
+        append_all(&dir, &months).unwrap();
+        let folder = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            // FILE_FLAG_BACKUP_SEMANTICS, which opens a folder.
+            .custom_flags(0x0200_0000)
+            .open(&dir)
+            .unwrap();
+        assert!(clear(&dir).is_err());
+        drop(folder);
+        assert_eq!(left().len(), 3);
         let _ = fs::remove_dir_all(&dir);
     }
 
