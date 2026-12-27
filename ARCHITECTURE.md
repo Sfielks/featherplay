@@ -89,10 +89,10 @@ Under `apps/featherplay/src/`, start with these modules.
   the player bar. Where the cover, the words and Up next do not fit side by side, Up next lies
   over the words or has their place. `song::words` says which, and the microphone then puts Up
   next away. `stage.rs` and `shell.rs` only draw what its `Frame` hands them.
-  `stage::next` draws Up next as one surface, whatever its shape. The shelves of Home and
-  Explore run on under the panel and end with room for it (`home::runs_on`). Every other page
-  ends at its edge. No screen puts the song beside the
-  library yet.
+  `stage::next` draws Up next as one surface, whatever its shape. Home and Explore fit
+  their shelves to the visible column. The shell also passes the width the page regains
+  when the panel closes, so `home::shelves` can keep songs on their rows. No screen
+  puts the song beside the library yet.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
