@@ -15,11 +15,11 @@ pub(crate) fn page_sample(s: &mut State, kind: &str) {
         "playlists" => select_library(s, Tab::Playlists),
         "podcasts" => select_library(s, Tab::Podcasts),
         "LM" | "MPSPPLLIpuogIsAZQ" => open(s, Detail::Playlist(PlaylistId(kind.into()))),
-        "own" => {
+        "own" | "linked" => {
             let Rows::Playlist(p) = &mut s.browse.content.groups[0].rows else {
                 unreachable!()
             };
-            p.summary.owned = true;
+            p.summary.owned = kind == "own";
             p.editable = true;
         }
         "plain" => s.browse.content.top = None,
@@ -2818,16 +2818,32 @@ fn playlist_tools_keep_the_link_on_failure_and_work_with_the_rows_already_read()
 #[cfg(feature = "probe")]
 #[test]
 fn a_refreshed_playlist_name_needs_a_new_delete_confirmation() {
+    for sidebar in [false, true] {
+        refreshed_delete(sidebar);
+    }
+}
+
+#[cfg(feature = "probe")]
+fn refreshed_delete(sidebar: bool) {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("playlist", true).unwrap();
     preview(&mut s, "partly").unwrap();
     drop(s.hold_reply(view::retry));
     let mut rt = still(s, (1100., 760.));
-    rt.click("playlist-tools");
-    rt.frame(0.);
-    rt.click("playlist-delete");
-    rt.frame(0.);
     let id = playlist(&rt.state).unwrap().summary.id.clone();
+    if sidebar {
+        rt.update(|s, _| {
+            let item = HomeItem::Playlist(playlist(s).unwrap().summary.clone());
+            tell_home(&mut s.home, Tab::Playlists, &[item], true);
+            crate::playlists::sidebar_edit(s, bare_playlist_id(&id.0), true);
+        });
+    } else {
+        rt.click("playlist-tools");
+        rt.frame(0.);
+        rt.click("playlist-delete");
+    }
+    rt.frame(0.);
+    assert!(rt.find("playlist-delete-confirm").is_some());
     rt.update(|s, _| {
         let mut list = playlist(s).unwrap().clone();
         list.summary.title = "Renamed on phone".into();

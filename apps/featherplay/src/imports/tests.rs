@@ -969,6 +969,7 @@ fn a_missing_import_on_recheck_stays_out_of_the_library_and_batch_creation() {
     book.lock().unwrap().made.clear();
     rt.click("import-check");
     until(&mut rt, |s| s.imports.writes.is_none());
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
     crate::browse::tests::absent_after_refresh(&mut rt.state, "PLcopy1");
     let wish = rt.state.imports.wish().unwrap();
     assert!(wish.playlist().is_none() && wish.deleted);

@@ -183,7 +183,7 @@ fn pinnable_in(s: &State, held: &Carry, list: usize) -> bool {
 fn own(s: &State, entry: &Entry, held: &Carry) -> bool {
     let same = |id: &PlaylistId| bare_playlist_id(&id.0) == entry.id;
     entry.kind == Kind::Playlist
-        && s.home.shortcuts.playlist_owners.get(&entry.id) == Some(&true)
+        && matches!(s.home.sidebar_playlist(&entry.id), Some((_, true)))
         && !matches!(&held.from, Lifted::Playlist(id) if same(id))
         && !held
             .items
@@ -1059,8 +1059,7 @@ mod tests {
 
         // One that is not the person's own takes neither.
         rt.update(|s, _| {
-            let owners = &mut s.home.shortcuts.playlist_owners;
-            owners.insert(own.to_owned(), false);
+            s.home.shortcuts.playlists.get_mut(own).unwrap().1 = false;
         });
         let card = rt.elements().into_iter().filter_map(|e| e.key);
         let mut card = card.filter(|key| key.starts_with("card-demo-album") && !key.ends_with(&id));

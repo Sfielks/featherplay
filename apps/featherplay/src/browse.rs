@@ -1384,11 +1384,10 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             }
             b.content.replace(data);
             if library == Page::Library
-                && complete
                 && (!cached || matches!(&*origin, Source::Unreachable))
                 && let Some(Rows::Cards(items)) = b.content.groups.first().map(|g| &g.rows)
             {
-                tell_home(&mut s.home, b.tab, items);
+                tell_home(&mut s.home, b.tab, items, complete);
             }
             b.reorder();
             if library == Page::List {
@@ -1415,6 +1414,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if group.rows.len() == 0 {
                 b.shelf.coming.here(i, b.tried.is_some() && !still);
             }
+            if fresh && let Rows::Cards(items) = &next.rows {
+                tell_home(&mut s.home, Tab::SHELVES[i], items, complete);
+            }
             if complete || next.rows.len() > group.rows.len() {
                 group.rows = next.rows;
             }
@@ -1422,12 +1424,6 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 group.fill = Fill::Refreshing;
             } else {
                 group.fill = if complete { Fill::Ready } else { Fill::Partial };
-            }
-            if fresh
-                && complete
-                && let Rows::Cards(items) = &group.rows
-            {
-                tell_home(&mut s.home, Tab::SHELVES[i], items);
             }
             b.reorder();
         }
@@ -1448,6 +1444,9 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             let mut data = Content::playlist(p);
             b.settle(&mut data);
             b.content = data;
+            if let Some(p) = b.content.as_playlist() {
+                s.home.playlist_page(p);
+            }
             if let Some(Detail::ArtistList(_, artist)) = &b.detail {
                 b.content.maker = Some(artist.id.clone());
                 b.content.subtitle.clone_from(&artist.name);
@@ -1591,7 +1590,7 @@ fn note_page(s: &mut State) {
 }
 
 /// The sidebar and Home's shortcuts know the library from the lists read here.
-fn tell_home(home: &mut crate::home::Home, tab: Tab, items: &[HomeItem]) {
+fn tell_home(home: &mut crate::home::Home, tab: Tab, items: &[HomeItem], complete: bool) {
     use featherplay_store::LibraryList;
     let list = match tab {
         Tab::Playlists => LibraryList::Playlists,
@@ -1599,7 +1598,11 @@ fn tell_home(home: &mut crate::home::Home, tab: Tab, items: &[HomeItem]) {
         Tab::Artists => LibraryList::Artists,
         _ => return,
     };
-    crate::home::library(home, items, list);
+    if complete {
+        crate::home::library(home, items, list);
+    } else if tab == Tab::Playlists {
+        home.playlist_cards(items, false);
+    }
 }
 
 #[derive(Clone, Copy)]

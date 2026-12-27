@@ -157,42 +157,26 @@ struct Dialog {
 struct EditTarget {
     id: PlaylistId,
     title: String,
-    from: EditFrom,
-}
-
-#[derive(Clone, Copy)]
-enum EditFrom {
-    Sidebar,
-    /// An editable header alone doesn't prove ownership. Keep the result of
-    /// the tools menu's library check while the question is open.
-    Page {
-        listed: bool,
-    },
+    page: bool,
 }
 
 impl EditTarget {
     fn current<'a>(&self, s: &'a State, source: &Arc<Source>) -> Option<&'a str> {
-        if crate::account::pending(s) || !s.signed_in || s.browse.saves.gone(&self.id.0) {
+        if self.page {
+            active(s, source).filter(|p| same(&p.summary.id, &self.id))?;
+        } else if !Arc::ptr_eq(&s.source(), source) {
             return None;
         }
-        let (name, owned) = match self.from {
-            EditFrom::Sidebar => {
-                if !Arc::ptr_eq(&s.source(), source) {
-                    return None;
-                }
-                s.home.sidebar_playlist(&self.id.0)?
-            }
-            EditFrom::Page { listed } => {
-                let p = active(s, source).filter(|p| same(&p.summary.id, &self.id))?;
-                (p.summary.title.as_str(), owns(s, p, listed))
-            }
-        };
-        owned.then_some(name)
+        owned(s, &self.id.0)
     }
 }
 
-fn owns(s: &State, p: &Playlist, listed: bool) -> bool {
-    s.signed_in && (p.summary.owned || made(s, &p.summary.id.0) || p.editable && listed)
+pub(crate) fn owned<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    if !s.signed_in || crate::account::pending(s) || s.browse.saves.gone(id) {
+        return None;
+    }
+    let (name, mine) = s.home.sidebar_playlist(id)?;
+    mine.then_some(name)
 }
 
 enum Mode {
@@ -234,8 +218,8 @@ fn present(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str, picks: b
     let needs_library = match &mode {
         Mode::Tools => browse::playlist(s).is_some_and(|p| {
             p.editable
-                && !p.summary.owned
-                && !made(s, &p.summary.id.0)
+                && ((!p.summary.owned && !made(s, &p.summary.id.0))
+                    || owned(s, &p.summary.id.0).is_none())
                 && s.playlists
                     .selection
                     .visible(&source, browse::playlist_order(s))
@@ -317,6 +301,8 @@ fn destinations_read(
         complete: false,
         error: Some(error),
     });
+    s.browse.saves.mend_destinations(&mut page.rows, asked);
+    s.home.playlist_answers(page.rows.iter(), page.complete);
     let known = dialog.library.as_ref();
     // An omitted list can come on another page. An explicit loss of
     // ownership takes effect immediately, even on an incomplete read.
@@ -339,7 +325,6 @@ fn destinations_read(
     let mut ids = HashSet::new();
     page.rows
         .retain(|p| destination(p) && ids.insert(bare_playlist_id(&p.id.0).to_owned()));
-    s.browse.saves.mend_destinations(&mut page.rows, asked);
     if let Some(old) = known {
         // Leave choices under the pointer. Retire a press if a row went away.
         let order: std::collections::HashMap<_, _> = old
@@ -567,7 +552,7 @@ pub(crate) fn preview(s: &mut State, what: &str, name: &str) -> Result<(), Strin
         EditTarget {
             id: list.id,
             title: list.title,
-            from: EditFrom::Sidebar,
+            page: false,
         },
     );
     match what {
@@ -656,6 +641,7 @@ fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
 pub(crate) fn forget_creation(s: &mut State, id: &PlaylistId) {
     s.playlists.created.retain(|other| !same(other, id));
     s.browse.saves.forget_creation(id);
+    s.home.forget_playlist(id);
 }
 
 fn refresh(s: &mut State, id: &PlaylistId) {
@@ -680,7 +666,9 @@ pub(crate) fn confirmed(
     if key.trim().is_empty() || s.browse.saves.gone(key) {
         return None;
     }
-    let title = s.browse.saves.local_title(key).unwrap_or(title);
+    let title = owned(s, key)
+        .or_else(|| s.browse.saves.local_title(key))
+        .unwrap_or(title);
     let list = PlaylistSummary {
         owned: true,
         count: count.and_then(|n| u32::try_from(n).ok()),

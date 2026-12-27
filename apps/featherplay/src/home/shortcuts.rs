@@ -231,9 +231,8 @@ pub(super) struct Shortcuts {
     peek: Option<Kind>,
     sidebar_menu: Option<sidebar::Menu>,
     lists_focused: bool,
-    // Only the current account's library or creation response grants menu actions.
-    // Neither pins, played entries nor the disk cache establish ownership.
-    playlist_owners: HashMap<String, bool>,
+    // Current login only. Pins, plays and disk caches cannot prove ownership.
+    playlists: HashMap<String, (String, bool)>,
     sidebar_fetching: [bool; 3],
     drops: drops::Drops,
     /// By kind, then the short list.
@@ -300,28 +299,11 @@ fn update_library(home: &mut Home, items: &[HomeItem], list: LibraryList, comple
         LibraryList::Artists => 2,
         _ => return,
     };
+    if list == LibraryList::Playlists {
+        home.playlist_cards(items, complete);
+    }
     let sc = &mut home.shortcuts;
     sc.refreshed[slot] = complete;
-    if list == LibraryList::Playlists {
-        let mut owners = HashMap::new();
-        for item in items {
-            if let HomeItem::Playlist(p) = item
-                && !account_playlist(&p.id.0)
-                && !podcast_playlist(&p.id.0)
-            {
-                // The visible list keeps the first occurrence across pages.
-                owners
-                    .entry(bare_playlist_id(&p.id.0).to_owned())
-                    .or_insert(p.owned);
-            }
-        }
-        if !complete {
-            for (id, owned) in sc.playlist_owners.drain() {
-                owners.entry(id).or_insert(owned);
-            }
-        }
-        sc.playlist_owners = owners;
-    }
     let mut entries: Vec<_> = items.iter().filter_map(Entry::card).collect();
     if list == LibraryList::Artists {
         canonical_entries(&sc.artists, &mut entries);
@@ -655,6 +637,54 @@ pub(crate) fn filled(s: &mut State, id: &PlaylistId, title: &str) {
 }
 
 impl Home {
+    pub(crate) fn playlist_cards(&mut self, items: &[HomeItem], complete: bool) {
+        let rows = items.iter().filter_map(|item| match item {
+            HomeItem::Playlist(p) => Some(p),
+            _ => None,
+        });
+        self.playlist_answers(rows, complete);
+    }
+
+    /// Every live list reports the name and owner together. The first occurrence
+    /// wins across overlapping pages. Only a complete list can retire missing IDs.
+    pub(crate) fn playlist_answers<'a>(
+        &mut self,
+        rows: impl Iterator<Item = &'a PlaylistSummary>,
+        complete: bool,
+    ) {
+        let sc = &mut self.shortcuts;
+        if complete {
+            sc.playlists.clear();
+        }
+        let mut seen = HashSet::new();
+        for p in rows {
+            let id = bare_playlist_id(&p.id.0);
+            if !account_playlist(id) && !podcast_playlist(id) && seen.insert(id) {
+                sc.playlists.insert(id.into(), (p.title.clone(), p.owned));
+            }
+        }
+        sc.sidebar_order += 1;
+    }
+
+    pub(crate) fn playlist_page(&mut self, p: &featherplay_ytm::Playlist) {
+        let id = bare_playlist_id(&p.summary.id.0);
+        // Collaborators can edit songs too. An editable header alone cannot grant ownership.
+        let sc = &mut self.shortcuts;
+        if let Some((title, owned)) = sc.playlists.get_mut(id) {
+            title.clone_from(&p.summary.title);
+            *owned = p.summary.owned || p.editable && *owned;
+        } else if p.summary.owned {
+            sc.playlists
+                .insert(id.into(), (p.summary.title.clone(), true));
+        }
+        sc.sidebar_order += 1;
+    }
+
+    pub(crate) fn forget_playlist(&mut self, id: &PlaylistId) {
+        self.shortcuts.playlists.remove(bare_playlist_id(&id.0));
+        self.shortcuts.sidebar_order += 1;
+    }
+
     /// Only a live answer for this login can say which lists are ours.
     pub(crate) fn destinations(
         &self,
@@ -664,9 +694,9 @@ impl Home {
         let mut seen = HashSet::new();
         let rows: Vec<_> = sc.stored.library[slot]
             .iter()
-            .filter(|e| sc.playlist_owners.get(&e.id) == Some(&true) && seen.insert(&e.id))
-            .filter_map(|e| match e.item() {
-                HomeItem::Playlist(p) => Some(PlaylistSummary { owned: true, ..p }),
+            .filter(|e| matches!(sc.playlists.get(&e.id), Some((_, true))) && seen.insert(&e.id))
+            .filter_map(|e| match sc.card_of(e) {
+                HomeItem::Playlist(p) => Some(p),
                 _ => None,
             })
             .collect();
@@ -695,7 +725,7 @@ impl Home {
         let mine = |e: &&Entry| {
             e.kind == Kind::Playlist
                 && e.valid()
-                && (sc.playlist_owners.get(&e.id) == Some(&true) || made(&e.id))
+                && (matches!(sc.playlists.get(&e.id), Some((_, true))) || made(&e.id))
         };
         let mut seen = HashSet::new();
         let lists = known.filter(mine).filter(|e| seen.insert(e.id.as_str()));
@@ -731,11 +761,12 @@ impl Shortcuts {
             list.retain(|e| !is(e));
             // A pin of it stays, and has no Remove of its own any more.
             if entry.kind == Kind::Playlist {
-                self.playlist_owners.retain(|id, _| !ids.contains(id));
+                self.playlists.retain(|id, _| !ids.contains(id));
             }
         } else {
             if matches!(item, HomeItem::Playlist(p) if p.owned) {
-                self.playlist_owners.insert(entry.id.clone(), true);
+                self.playlists
+                    .insert(entry.id.clone(), (entry.title.clone(), true));
             }
             if made {
                 // Above the other recent rows, in the short sidebar too.
@@ -743,9 +774,9 @@ impl Shortcuts {
             }
             if !list.iter().any(is) {
                 if entry.kind == Kind::Playlist {
-                    self.playlist_owners
+                    self.playlists
                         .entry(entry.id.clone())
-                        .or_insert(false);
+                        .or_insert_with(|| (entry.title.clone(), false));
                 }
                 list.insert(0, entry);
             }
@@ -1054,8 +1085,11 @@ impl Shortcuts {
     /// The card that a row stands for, as far as the sidebar knows it.
     fn card_of(&self, entry: &Entry) -> HomeItem {
         let mut card = entry.item();
-        if let HomeItem::Playlist(p) = &mut card {
-            p.owned = self.playlist_owners.get(&entry.id) == Some(&true);
+        if let HomeItem::Playlist(p) = &mut card
+            && let Some((title, owned)) = self.playlists.get(&entry.id)
+        {
+            p.title.clone_from(title);
+            p.owned = *owned;
         }
         card
     }

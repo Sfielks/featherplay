@@ -30,6 +30,94 @@ fn tap(rt: &mut rune::Runtime<State>, (x, y): (f32, f32)) {
 
 #[cfg(feature = "probe")]
 #[test]
+fn the_ownership_read_names_the_playlist_before_deleting() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    browse::tests::page_sample(&mut s, "linked");
+    let source = browse::playlist_source(&s).unwrap();
+    let mut row = browse::playlist(&s).unwrap().summary.clone();
+    row.title = "Renamed on phone".into();
+    row.owned = true;
+    drop(s.hold_reply(|s| show(s, source, Mode::Tools, "")));
+    let revision = s.playlists.revision;
+    destinations_read(
+        &mut s,
+        revision,
+        std::time::Instant::now(),
+        Ok(LibraryRead::complete(vec![row.clone()])),
+    );
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-delete");
+    rt.frame(0.);
+    if rt.find_by_role("dialog", "Delete “Quiet hours”?").is_ok() {
+        rt.click("playlist-delete-confirm");
+        rt.frame(0.);
+        probe_wait(&mut rt, |s| !editing(s, &row.id.0));
+    }
+    assert!(!rt.state.browse.saves.gone(&row.id.0));
+    assert!(
+        rt.find_by_role("dialog", "Delete “Renamed on phone”?")
+            .is_ok()
+    );
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_library_change_reaches_the_open_delete_question() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let mut row = browse::playlist(&s).unwrap().summary.clone();
+    let mut rt = browse::tests::still(s, (1100., 760.));
+    rt.click("playlist-tools");
+    rt.frame(0.);
+    rt.click("playlist-delete");
+    rt.frame(0.);
+    row.title = "New name".into();
+    for owned in [true, false] {
+        row.owned = owned;
+        rt.update(|s, _| {
+            crate::home::library(
+                &mut s.home,
+                &[featherplay_ytm::HomeItem::Playlist(row.clone())],
+                featherplay_store::LibraryList::Playlists,
+            )
+        });
+        rt.frame(0.6);
+        rt.click("playlist-delete-confirm");
+        rt.frame(0.);
+        assert!(!editing(&rt.state, &row.id.0));
+        assert_eq!(
+            rt.find_by_role("dialog", "Delete “New name”?").is_ok(),
+            owned
+        );
+    }
+    assert!(!rt.state.browse.saves.gone(&row.id.0));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn rename_asks_again_for_a_new_name_and_stops_for_a_missing_playlist() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut row = browse::playlist(&s).unwrap().summary.clone();
+    sidebar_edit(&mut s, bare_playlist_id(&row.id.0), false);
+    row.title = "Phone".into();
+    row.owned = true;
+    for answer in [&[row.clone()][..], &[][..]] {
+        assert!(dialog_open(&s));
+        s.playlists.draft = TextEdit::new("Laptop");
+        s.home.playlist_answers(answer.iter(), true);
+        dialog::submit(&mut s);
+        assert!(!editing(&s, &row.id.0));
+        if !answer.is_empty() {
+            assert_eq!(s.playlists.draft.text.trim(), "Phone");
+        }
+    }
+    assert!(!dialog_open(&s));
+}
+
+#[cfg(feature = "probe")]
+#[test]
 fn the_cached_picker_skips_an_overlapping_page() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("playlist", true).unwrap();

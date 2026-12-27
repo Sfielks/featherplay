@@ -47,7 +47,7 @@ fn edit_rows(s: &State, place: &Place) -> Option<bool> {
     if playlists::editing(s, id) {
         return None;
     }
-    s.home.shortcuts.playlist_owners.get(id).copied()
+    s.home.sidebar_playlist(id).map(|(_, owned)| owned)
 }
 
 impl Shortcuts {
@@ -79,9 +79,8 @@ impl Home {
     // A pin or a play can still carry an earlier name. Confirm the title as
     // written in the library, including any styled characters.
     pub(crate) fn sidebar_playlist(&self, id: &str) -> Option<(&str, bool)> {
-        let owned = *self.shortcuts.playlist_owners.get(id)?;
-        let entry = self.listed(id)?;
-        Some((&entry.title, owned))
+        let (title, owned) = self.shortcuts.playlists.get(bare_playlist_id(id))?;
+        Some((title, *owned))
     }
 }
 
@@ -89,8 +88,10 @@ impl Home {
 pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&str>) {
     let id = bare_playlist_id(&id.0);
     let sc = &mut s.home.shortcuts;
-    if title.is_none() {
-        sc.playlist_owners.remove(id);
+    if let Some(name) = title {
+        sc.playlists.insert(id.into(), (name.into(), true));
+    } else {
+        sc.playlists.remove(id);
     }
     for entries in [
         &mut sc.stored.library[Kind::Playlist as usize],

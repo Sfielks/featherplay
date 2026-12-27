@@ -89,10 +89,6 @@ pub(super) fn edit_head(s: &State, target: &EditTarget) -> (Option<String>, Opti
     (art.map(str::to_owned), count)
 }
 
-fn listed(d: &Dialog, p: &Playlist) -> bool {
-    matches!(&d.library, Some(page) if page.rows.iter().any(|r| same(&r.id,&p.summary.id)))
-}
-
 fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
     let selection = s
         .playlists
@@ -161,7 +157,7 @@ fn tools(s: &State, width: f32, d: &Dialog, p: &Playlist) -> El {
         list = list.child(choice(s, "playlist-radio", &s.tr("Start radio")).on_press(radio));
     }
     list = list.child(menus::copy(s, Link::Playlist(p.summary.id.clone())));
-    let owner = owns(s, p, listed(d, p));
+    let owner = !d.refreshing && owned(s, &p.summary.id.0).is_some();
     if owner && !editing(s, &p.summary.id.0) {
         list = list
             .child(
@@ -711,9 +707,7 @@ pub(super) fn submit(s: &mut State) {
         }
         Mode::Copy(copy) => copy::begin(s, d.source, *copy, title, privacy),
         Mode::Import(of) => crate::imports::made(s, &of, title, privacy),
-        Mode::Rename(target)
-            if title != target.title && target.current(s, &d.source) == Some(&target.title) =>
-        {
+        Mode::Rename(target) if target.current(s, &d.source).is_some() => {
             rename(s, d.source, target.id, title, target.title, true);
         }
         Mode::SaveQueue if s.player.as_deref().is_some_and(|p| p.queue_savable()) => {
@@ -783,6 +777,12 @@ fn rename(
     previous: String,
     undoable: bool,
 ) {
+    if owned(s, &id.0) != Some(&previous) {
+        return sidebar_edit(s, &id.0, false);
+    }
+    if title == previous {
+        return;
+    }
     let (target, name, origin) = (id.clone(), title.clone(), source.clone());
     let owner = crate::imports::rename_owner(s, &target);
     let work = move |src: Arc<Source>| async move {
@@ -899,31 +899,24 @@ fn edit(s: &mut State, delete: bool) {
     let Some(p) = active(s, &d.source) else {
         return;
     };
-    let listed = listed(&d, p);
-    if !matches!(d.mode, Mode::Tools) || !owns(s, p, listed) {
-        return;
+    if matches!(d.mode, Mode::Tools) && !d.refreshing {
+        confirm(s, d.source, p.summary.id.clone(), true, delete);
     }
-    let target = EditTarget {
-        id: p.summary.id.clone(),
-        title: p.summary.title.clone(),
-        from: EditFrom::Page { listed },
-    };
-    confirm(s, d.source, target, delete);
 }
 
 pub(crate) fn sidebar_edit(s: &mut State, id: &str, delete: bool) {
-    let Some((title, true)) = s.home.sidebar_playlist(id) else {
+    confirm(s, s.source(), PlaylistId(id.into()), false, delete);
+}
+
+fn confirm(s: &mut State, source: Arc<Source>, id: PlaylistId, page: bool, delete: bool) {
+    let Some(title) = owned(s, &id.0) else {
         return;
     };
     let target = EditTarget {
-        id: PlaylistId(id.into()),
+        id,
         title: title.into(),
-        from: EditFrom::Sidebar,
+        page,
     };
-    confirm(s, s.source(), target, delete);
-}
-
-fn confirm(s: &mut State, source: Arc<Source>, target: EditTarget, delete: bool) {
     if editing(s, &target.id.0) {
         return;
     }
@@ -938,7 +931,7 @@ fn confirm(s: &mut State, source: Arc<Source>, target: EditTarget, delete: bool)
 fn delete(s: &mut State, tx: &mut Tx) {
     let Some(Dialog {
         source,
-        mode: Mode::Delete(mut target),
+        mode: Mode::Delete(target),
         ..
     }) = s.playlists.dialog.take()
     else {
@@ -948,10 +941,9 @@ fn delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     if name != target.title {
-        name.clone_into(&mut target.title);
         s.presses.opened();
         tx.focus("playlist-keep", true);
-        return confirm(s, source, target, true);
+        return confirm(s, source, target.id, target.page, true);
     }
     if !writable(s, &source) {
         return;
