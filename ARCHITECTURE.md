@@ -1117,7 +1117,10 @@ featherplay. Three parts:
   `VideoType::Room`, and each one that plays is looked up by its id (`together_fill`; alone,
   the next one too). Scrobbles, now playing, Discord's status and the statistics go by that
   answer, wait for it, and are dropped if the catalogue doesn't know the song
-  (`controller/room_songs.rs`). A catalogue that can't be reached hasn't answered: what waits
+  (`controller/room_songs.rs`). Clearing all plays in Settings or at sign-out runs through
+  `Controller::clear_stats`. Like switching off recording, it forgets local plays still
+  waiting for a title and leaves pending scrobbles alone.
+  A catalogue that can't be reached hasn't answered: what waits
   goes on waiting, in memory, and it's asked again after 4 s, then twice as long each time up
   to 10 minutes, with the next song, once the session is back, and at quit for as long as
   leaving the room may take. One one-off timer, and none while paused with nothing waiting.

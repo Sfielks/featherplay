@@ -146,15 +146,25 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         }
         // Stop and failure can both leave a useful partial import.
         UiEvent::PastListens(news) if past.finished(news) => refresh(s),
-        UiEvent::StatsCleared(true) => {
-            s.stats.ask = Default::default();
-            reset(s);
-            refresh(s);
-        }
-        UiEvent::StatsCleared(false) => {
-            s.notice(tr!(
-                "Some listening stats couldn't be cleared. Another program may be using them."
-            ));
+        UiEvent::StatsCleared { from_settings, ok } => {
+            if *from_settings {
+                past.removing = false;
+            }
+            if *ok {
+                s.stats.ask = Default::default();
+                #[cfg(feature = "probe")]
+                {
+                    s.stats.cleared = true;
+                }
+                reset(s);
+                if *from_settings {
+                    s.tell(Message::new(tr!("Listening stats cleared")).done());
+                }
+            } else {
+                s.notice(tr!(
+                    "Some listening stats couldn't be cleared. Another program may be using them."
+                ));
+            }
             refresh(s);
         }
         _ => {}
@@ -201,29 +211,21 @@ pub(crate) fn toggle(s: &mut State) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Remove {
-    Imported,
-    All,
-}
-
-fn remove(s: &mut State, what: Remove) {
+fn removing(s: &mut State) {
     let past = &mut s.stats.past;
-    if s.page != Page::Settings || past.removing || past.import.is_some() {
-        return;
-    }
-    if what == Remove::Imported && !matches!(past.saved, Some((1.., _))) {
-        return;
-    }
     past.removing = true;
     past.revision = past.revision.wrapping_add(1);
     past.failed = false;
     reset(s);
-    #[cfg(feature = "probe")]
-    {
-        s.stats.cleared = true;
-        removed(s, what, true);
+}
+
+fn remove_imported(s: &mut State) {
+    if s.page != Page::Settings || busy(s) || !matches!(s.stats.past.saved, Some((1.., _))) {
+        return;
     }
+    removing(s);
+    #[cfg(feature = "probe")]
+    removed(s, true);
     #[cfg(not(feature = "probe"))]
     {
         let post = s.post();
@@ -231,28 +233,17 @@ fn remove(s: &mut State, what: Remove) {
         task::blocking_detached(&s.transport.runtime, move || {
             task::write_in_order(move || {
                 let dir = super::directory();
-                let result = match what {
-                    Remove::All => stats::remove(&dir, None),
-                    Remove::Imported => stats::remove(&dir, Some(&|r| r.src.is_some())),
-                };
-                post.send(move |s: &mut State| removed(s, what, result.is_ok()));
+                let result = stats::remove(&dir, Some(&|r| r.src.is_some()));
+                post.send(move |s: &mut State| removed(s, result.is_ok()));
             });
         });
     }
 }
 
-fn removed(s: &mut State, what: Remove, ok: bool) {
+fn removed(s: &mut State, ok: bool) {
     s.stats.past.removing = false;
-    match (what, ok) {
-        (Remove::All, true) => {
-            s.stats.ask = Default::default();
-            s.tell(Message::new(tr!("Listening stats cleared")).done());
-        }
-        (Remove::All, false) => s.notice(tr!(
-            "Some listening stats couldn't be cleared. Another program may be using them."
-        )),
-        (Remove::Imported, false) => s.notice(tr!("The listens couldn't be taken out")),
-        (Remove::Imported, true) => {}
+    if !ok {
+        s.notice(tr!("The listens couldn't be taken out"));
     }
     refresh(s);
 }
@@ -330,9 +321,7 @@ pub(crate) fn past(s: &State) -> PastRow {
         Some(job) => (!job.stopping).then_some(("stats-stop", tr!("Stop"), stop)),
         None if past.can_start() => Some(("stats-import", tr!("Bring in"), start)),
         None if !past.removing && matches!(past.saved, Some((1.., _))) => {
-            Some(("stats-remove", tr!("Take them out"), |s| {
-                remove(s, Remove::Imported);
-            }))
+            Some(("stats-remove", tr!("Take them out"), remove_imported))
         }
         None => None,
     };
@@ -350,7 +339,9 @@ pub(crate) fn busy(s: &State) -> bool {
 }
 
 pub(crate) fn clear(s: &mut State) {
-    remove(s, Remove::All);
+    if s.page == Page::Settings && !busy(s) && s.send(Action::ClearStats) {
+        removing(s);
+    }
 }
 
 #[cfg(test)]

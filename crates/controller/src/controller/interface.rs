@@ -154,6 +154,8 @@ pub enum Action {
     Speakers(SpeakerAction),
     /// Settings › Stats: bring the ListenBrainz listens in, or stop bringing them in.
     PastListens(bool),
+    /// Settings requested a full clear, including listens still waiting for a title.
+    ClearStats,
     /// A page's Try again while the stored session can't connect (`Source::Unreachable`):
     /// connect with it again (`reconnect.rs`).
     Reconnect,
@@ -440,8 +442,11 @@ pub enum UiEvent {
     Filters(featherplay_core::filters::ListenFilters),
     /// Bringing the ListenBrainz listens in (`plays.rs`), for Settings › Stats.
     PastListens(PastListens),
-    /// The listening stats were cleared with a sign-out, or couldn't be.
-    StatsCleared(bool),
+    /// A sign-out can also clear the stats while Settings waits for its own answer.
+    StatsCleared {
+        from_settings: bool,
+        ok: bool,
+    },
     /// Playlist tools: pending removal (Undo toast), removal result, and saved queue.
     Playlist(PlaylistEvent),
     /// The listen-together room changed (the pill, the details), `None`: not in one.

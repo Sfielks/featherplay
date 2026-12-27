@@ -97,7 +97,8 @@ fn local(action: &Action) -> bool {
         | Action::Listen(_)
         | Action::ListenedEnough
         | Action::Reconnect => false,
-        Action::Toggle
+        Action::ClearStats
+        | Action::Toggle
         | Action::Next
         | Action::Previous
         | Action::Play { .. }

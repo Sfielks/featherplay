@@ -2,7 +2,7 @@
 //! one's own, and where the focus is after a search.
 
 use featherplay_controller::controller::{
-    AccountAction, Action, Change, LastfmStatus, ListenBrainzStatus,
+    AccountAction, Action, Change, LastfmStatus, ListenBrainzStatus, UiEvent,
 };
 use featherplay_controller::presence::Status;
 use featherplay_store::Equalizer;
@@ -109,6 +109,30 @@ fn a_way_to_a_setting_ends_at_something_safe_and_changes_nothing() {
         landed(&rt, tab, e);
         assert_eq!(rt.state.settings, was, "{}", e.name);
         assert_eq!(sent(&mut actions), [""; 0], "{}", e.name);
+    }
+}
+
+#[test]
+fn clearing_stats_waits_for_the_controller() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(open_all);
+    let mut actions = rt.state.transport.capture_actions();
+    for ok in [false, true] {
+        let s = &mut rt.state;
+        crate::stats::clear(s);
+        crate::stats::clear(s);
+        assert_eq!(sent(&mut actions), ["ClearStats"]);
+        assert!(crate::stats::busy(s));
+        s.event(UiEvent::StatsCleared {
+            from_settings: false,
+            ok: true,
+        });
+        assert!(crate::stats::busy(s));
+        s.event(UiEvent::StatsCleared {
+            from_settings: true,
+            ok,
+        });
+        assert!(!crate::stats::busy(s));
     }
 }
 

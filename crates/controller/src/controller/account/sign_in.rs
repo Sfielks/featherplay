@@ -302,7 +302,7 @@ impl Controller {
         }
         self.settings.pins.clear();
         self.save_settings_now();
-        self.clear_stats();
+        self.clear_stats(false);
         crate::diagnostics::remove_older(&crate::diagnostics::log_dir(&self.paths));
     }
 }

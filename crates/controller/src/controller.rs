@@ -695,6 +695,7 @@ impl Controller {
             }
             Action::Speakers(a) => self.speaker_action(a),
             Action::PastListens(go) => self.past_listens(go),
+            Action::ClearStats => self.clear_stats(true),
             Action::TrimMemory => {
                 self.song_versions.prune_expired(Instant::now());
                 crate::stats::trim_cache();

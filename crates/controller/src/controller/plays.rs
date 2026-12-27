@@ -158,13 +158,19 @@ impl Controller {
                 Err(e) => log!("the last run's song not added: {}", e.kind()),
             });
         } else if !self.settings.keep_listening_stats {
-            self.forget_listen();
+            self.stop_recording();
         }
     }
 
-    /// "Listening stats" is off: nothing is kept of the song playing.
-    pub(super) fn forget_listen(&mut self) {
+    /// Both a full clear and switching recording off retire unresolved local plays.
+    fn forget_listens(&mut self) {
+        self.room_songs.forget_listens();
         self.play_log.kept = None;
+    }
+
+    /// "Listening stats" is off: nothing is kept of the song playing.
+    pub(super) fn stop_recording(&mut self) {
+        self.forget_listens();
         let dir = self.play_log.dir.clone();
         crate::task::write_in_order(move || {
             if let Err(e) = stats::forget_playing(&dir) {
@@ -232,17 +238,16 @@ impl Controller {
         if !matches!(p, PastListens::Going(..)) {
             self.play_log.import = None;
             if std::mem::take(&mut self.play_log.clear_again) {
-                self.clear_stats();
+                self.clear_stats(false);
             }
         }
         (self.ui.events)(UiEvent::PastListens(p));
     }
 
     /// Removes every record, behind the plays still waiting to be written.
-    pub(super) fn clear_stats(&mut self) {
+    pub(super) fn clear_stats(&mut self, from_settings: bool) {
         self.past_listens(false);
-        self.play_log.kept = None;
-        self.room_songs.forget_listens();
+        self.forget_listens();
         self.play_log.clear_again = self.play_log.import.is_some();
         let (tx, dir) = (self.tx.clone(), self.play_log.dir.clone());
         crate::task::write_in_order(move || {
@@ -250,7 +255,10 @@ impl Controller {
             if let Err(e) = &result {
                 log!("clearing the listening stats failed: {}", e.kind());
             }
-            let _ = tx.send(Msg::StatsCleared(result.is_ok()));
+            let _ = tx.send(Msg::StatsCleared {
+                from_settings,
+                ok: result.is_ok(),
+            });
         });
     }
 }
@@ -487,6 +495,45 @@ mod tests {
         let rows = stats::load(&c.play_log.dir, 0, i64::MAX);
         let who: Vec<_> = rows.iter().map(|r| r.who.as_deref()).collect();
         assert_eq!(who, [Some("first")]);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_late_room_answer_cannot_restore_a_forgotten_listen() {
+        use super::super::account::{AccountAction, Change};
+
+        for clear in [true, false] {
+            let home = crate::test_home("plays-forgotten");
+            let paths = featherplay_store::Paths::from_home(&home);
+            let mut c = crate::controller::tests::offline(paths).await;
+            let mut listen = listen_then_next(5, 100, 99).remove(0);
+            listen.track.video_type = VideoType::Room;
+            c.scrobble(listen.track.clone(), listen.started, Default::default());
+            c.listened(listen, false);
+            if clear {
+                c.action(super::super::Action::ClearStats);
+                assert!(crate::task::writes_done(Duration::from_secs(5)).await);
+                assert!(matches!(
+                    c.rx.try_recv(),
+                    Ok(Msg::StatsCleared {
+                        from_settings: true,
+                        ok: true
+                    })
+                ));
+            } else {
+                for on in [false, true] {
+                    c.account_action(AccountAction::Set(Change::KeepListeningStats(on)));
+                }
+            }
+            assert!(c.room_songs.waits(), "the scrobble still waits");
+            c.together_filled(TrackId("a".into()), Ok(Some(track("a"))));
+            assert!(crate::task::writes_done(Duration::from_secs(5)).await);
+            assert!(!c.room_songs.waits());
+            assert!(
+                stats::load(&c.play_log.dir, 0, i64::MAX).is_empty(),
+                "clear={clear}"
+            );
+        }
     }
 
     /// 3 s is no listen: nothing to write.
