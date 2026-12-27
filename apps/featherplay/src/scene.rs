@@ -63,9 +63,14 @@ struct Left {
 struct Return {
     to: Left,
     /// What is to get the focus. Rune scrolls to it when it does.
-    focus: Option<String>,
+    focus: Option<Focus>,
     /// Polls left to get there once the page has its content.
     tries: u8,
+}
+
+enum Arrival {
+    Play,
+    First,
 }
 
 /// Everything the library is built from. It is as it was while this is.
@@ -118,8 +123,10 @@ pub(crate) struct Scene {
     had_within: [bool; 3],
     had: Option<Focus>,
     spot: Spot,
-    /// The page that was replaced since then.
+    /// The page that held focus when navigation began.
     leaving: Option<Spot>,
+    /// A keyboard visit whose first controls may still be loading.
+    entering: Option<Arrival>,
     returning: Option<Return>,
     /// Set by the window's wheel and buttons. Input of any kind wins over
     /// bringing a page back to its place.
@@ -158,6 +165,7 @@ impl Default for Scene {
             had: None,
             spot: Spot::default(),
             leaving: None,
+            entering: None,
             returning: None,
             touched: Rc::default(),
             #[cfg(all(test, feature = "probe"))]
@@ -212,7 +220,10 @@ impl Scene {
     /// Replace the library's page.
     pub(crate) fn enter(&mut self, page: Page) {
         let spot = std::mem::take(&mut self.spot);
-        self.leaving.get_or_insert(spot);
+        if self.within[0] {
+            self.leaving.get_or_insert(spot);
+        }
+        self.entering = None;
         self.returning = None;
         self.library = page;
         self.loaded = true;
@@ -226,6 +237,7 @@ impl Scene {
         self.built.set(None);
         self.spot = Spot::default();
         self.leaving = None;
+        self.entering = None;
         self.returning = None;
         self.openers = [None, None];
         self.next_opener = None;
@@ -698,10 +710,26 @@ fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 3])
         }
     }
     scene.seen_next = next;
-    if let Some(spot) = scene.leaving.take()
-        && within[0]
-    {
-        spot.0.borrow_mut().focus = had.clone();
+    if let Some(spot) = scene.leaving.take() {
+        // A page can change before the first poll after a Tab. If it has
+        // already been replaced, only the previous poll knows the opener.
+        let opener = if tx.focus_within("page-content") {
+            focus(tx)
+        } else {
+            had.clone().filter(|_| within[0])
+        };
+        if opener.as_ref().is_some_and(|(_, ring)| *ring)
+            && !s.wheel.interrupted(tx)
+            && !scene.returns()
+        {
+            scene.entering = Some(if scene.library == Page::List {
+                Arrival::Play
+            } else {
+                Arrival::First
+            });
+        }
+        spot.0.borrow_mut().focus = opener;
+        scene.touched.set(false);
     }
     let (from, to) = (scene.seen, scene.place);
     scene.seen = to;
@@ -745,27 +773,58 @@ impl Scene {
 fn go_back(s: &mut State, tx: &mut Tx) {
     if s.scene.touched.take() {
         s.scene.returning = None;
+        s.scene.entering = None;
+    }
+    let loading = s.browse.loading() || s.home.loading();
+    if !loading
+        && let Some(arrival) = s.scene.entering.take()
+        && s.library_live()
+        && !s.asking()
+    {
+        match arrival {
+            Arrival::Play => {
+                tx.focus_in("page-content", "browse-play-0", true);
+                // Empty lists and errors can have controls but no Play.
+                s.scene.entering = Some(Arrival::First);
+                tx.wake_after(Duration::ZERO);
+            }
+            Arrival::First if !tx.focus_within("page-content") => {
+                tx.focus_next_in("page-content", true)
+            }
+            Arrival::First => {}
+        }
     }
     let Some(back) = &mut s.scene.returning else {
         return;
     };
     // Focusing scrolls to what gets the focus, so the offset comes after it.
     if let Some((key, ring)) = back.to.focus.take() {
-        back.focus = Some(key.clone());
-        tx.focus_when_shown(key, ring);
+        let ring =
+            ring && !s.wheel.interrupted(tx) && (tx.focused().is_none() || tx.focus_visible());
+        tx.focus_when_shown_in("page-content", &key, ring);
+        back.focus = Some((key, ring));
     }
     let offset = back.to.offset;
-    if s.browse.loading() || s.home.loading() {
+    if loading {
         // The content wakes the window when it comes.
         return;
     }
     let there = (s.scene.spot.0.borrow().offset - offset).abs() < 0.5;
+    if back
+        .focus
+        .as_ref()
+        .is_some_and(|(key, _)| Some(key.as_str()) == tx.focused())
+    {
+        back.focus = None;
+    }
     if back.tries == 0 || there && back.focus.is_none() {
+        if let Some((_, ring)) = back.focus.take()
+            && !tx.focus_within("page-content")
+        {
+            tx.focus_next_in("page-content", ring);
+        }
         s.scene.returning = None;
         return;
-    }
-    if back.focus.as_deref() == tx.focused() {
-        back.focus = None;
     }
     let list = list(s);
     if let Some(back) = &mut s.scene.returning {
@@ -818,11 +877,16 @@ impl Frame {
     /// `covers` is false while something other than the song has the window.
     pub(crate) fn new(
         s: &State,
-        cx: &Cx<State>,
+        cx: &mut Cx<State>,
         class: Class,
         immersive: bool,
         covers: bool,
     ) -> Self {
+        // A replaced page's nearest surviving neighbour is often Account.
+        // Within a page Rune should still hand focus to the next row.
+        if s.scene.leaving.is_some() || s.scene.entering.is_some() || s.scene.returns() {
+            cx.no_focus_rescue();
+        }
         let size = cx.window_size();
         let layout = Layout {
             class,

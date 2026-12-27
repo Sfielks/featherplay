@@ -39,6 +39,7 @@ pub(crate) fn app(state: State) -> App<State> {
     let integrated = !state.settings.system_title_bar;
     let app = crate::wheel::configure(App::new(spec), state)
         .on_key_capture(|s, _, tx| {
+            s.scene.touched.set(true);
             preferences::announcement::input(s, tx);
             false
         })

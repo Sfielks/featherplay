@@ -73,7 +73,10 @@ Under `apps/featherplay/src/`, start with these modules.
   the song opens, the library is built again only when a poll or a handler changed
   something (`Scene::polled`). The scene also
   remembers where a page was scrolled and what was searched for in Settings, and brings the
-  page back that way. Code outside the page that acts on it, such as a shortcut or a menu,
+  page back that way. Only while replacing a page, the scene suppresses Rune's move to
+  the nearest surviving control. Keyboard focus goes to Play or the first control on
+  the new page. Back restores the opener. Rune still returns focus when a dialog closes.
+  Code outside the page that acts on it, such as a shortcut or a menu,
   asks `State::library_live` first: it is false under the song, the card of Up next in
   a narrow or medium window and the sidebar's drawer. A reply to an earlier edit asks
   `State::library`, which names the page wherever it is. That card takes the input from all but

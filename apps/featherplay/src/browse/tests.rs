@@ -1267,6 +1267,61 @@ fn a_playlist_change_invalidates_history_even_with_the_other_id_prefix() {
 }
 
 #[cfg(feature = "probe")]
+fn top_album() -> rune::Runtime<State> {
+    let mut s = crate::probe::start("still-search", true).unwrap();
+    let albums = s
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .library_albums()
+        .unwrap();
+    s.browse.content.top = Some(HomeItem::Album(albums.into_iter().next().unwrap()));
+    still(s, (1280., 800.))
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn enter_opens_the_album_at_play_and_back_returns_to_the_result() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = top_album();
+    rt.update(|_, tx| tx.focus("search-open", true));
+    rt.frame(0.);
+    assert_eq!(rt.presented_focus_key(), Some("search-open"));
+    type_key(&mut rt, rune::Key::Enter, rune::Mods::NONE);
+    wait_for(&mut rt, "album", |rt| rt.find("browse-play-0").is_some());
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("browse-play-0"));
+    rt.update(|s, _| s.back());
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert_eq!(rt.presented_focus_key(), Some("search-open"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_page_without_play_takes_focus_at_its_first_control() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut rt = top_album();
+    rt.update(|_, tx| tx.focus("search-open", true));
+    rt.frame(0.);
+    rt.update(|s, _| {
+        s.remember_page();
+        s.show(Page::List);
+        preview(s, "failed").unwrap();
+    });
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
+    assert!(rt.find("browse-retry").is_some());
+    assert_eq!(rt.presented_focus_key(), Some("browse-retry"));
+    rt.click("back");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(!rt.elements().iter().any(|e| e.focused && e.focus_visible));
+}
+
+#[cfg(feature = "probe")]
 #[test]
 fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
     let mut s = crate::probe::start("search", true).unwrap();
