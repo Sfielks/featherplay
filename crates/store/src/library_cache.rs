@@ -193,23 +193,14 @@ impl LibraryCache {
     }
 
     /// On the ordered writer, edit the last saved list. Only a missing or damaged
-    /// list starts empty. A read that fails is tried again for a moment, as a scan
-    /// or a backup soon lets go. Then the file is left alone for the next edit.
+    /// list starts empty. A failed read leaves the file alone for the next edit.
     pub fn update<T: Default + DeserializeOwned + Serialize>(
         &self,
         identity: &str,
         list: LibraryList,
         change: impl FnOnce(&mut T) -> bool,
     ) -> io::Result<()> {
-        let mut read = self.read(identity, list);
-        for _ in 0..3 {
-            if read.is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            read = self.read(identity, list);
-        }
-        let mut value = read?.unwrap_or_default();
+        let mut value = self.read(identity, list)?.unwrap_or_default();
         if change(&mut value) {
             self.save(identity, list, &value)?;
         }

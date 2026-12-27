@@ -1784,11 +1784,8 @@ fn save_pins(
 ) {
     update(cache, identity, LibraryList::Pinned, |pinned| {
         change_pins(pinned, keys, entries, command);
-        for entry in held {
-            if !pinned.iter().any(|p| p.key() == entry.key()) {
-                pinned.push(entry);
-            }
-        }
+        let there: HashSet<_> = pinned.iter().map(Entry::key).collect();
+        pinned.extend(held.into_iter().filter(|p| !there.contains(&p.key())));
         true
     });
 }
