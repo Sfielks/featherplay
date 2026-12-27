@@ -118,6 +118,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 2. Choose a CSV, TXT, JSON or M3U file (up to 10 MB), or drop it on the window.
    featherplay searches for the songs one at a time without using your account. You can
    keep listening. If the connection drops, the search resumes when you're back online.
+   For streams, include song titles in M3U descriptions or use a table with column
+   headings. In a table without headings, rows with network addresses are skipped.
 3. Review **To check** and **Not found**. Click a cover to listen first, then **Choose**
    a match, press `1` to `5`, try your own search or leave the song out. Previews don't
    count towards History, Stats or scrobbles.

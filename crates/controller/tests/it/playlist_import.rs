@@ -127,6 +127,10 @@ fn forms_without_a_sample_and_files_that_are_no_list() {
         (b"PK\x03\x04rest", Unreadable::Packed),
         (b"title,artist\n", Unreadable::NoSongs),
         (
+            b"https://example.invalid/listen?data=a;PRIVATE;VALUE\n",
+            Unreadable::NoSongs,
+        ),
+        (
             b"<playlist><location>http://example.invalid/a - b</location></playlist>",
             Unreadable::NotAList,
         ),
@@ -159,6 +163,7 @@ fn a_file_is_read_as_a_person_would() {
         ("a.m3u", "#EXTM3U\n/home/me/Ana - Song.flac\n", song, 0),
         ("a.m3u8", "#EXTM3U\nhttps://example.invalid/listen.mp3?ticket=TEST_ONLY\nfile:///home/me/Ana%20-%20Song.flac\n", song, 1),
         ("a.m3u", "# mine\n#EXTINF:200,Ana - Song\n/home/me/x/y.mp3\n", long, 0),
+        ("a.m3u", "#EXTINF:200 tvg-logo=\"https://example.invalid/a,PRIVATE\",Ana - Song\nhttps://example.invalid/b", long, 0),
         ("a.txt", "D:\\Music\\Ana - Song.mp3\nD:\\Music\\Ana - Song.mp3\n",
             "Song | Ana |  |  |  | ; Song | Ana |  |  |  | ", 0),
         // Headings in the languages of the exports, and none at all.

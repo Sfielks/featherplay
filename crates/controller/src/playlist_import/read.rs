@@ -827,6 +827,13 @@ impl Found {
     ) -> Result<(), Unreadable> {
         let mut by_name: HashMap<String, usize> = HashMap::new();
         for mut row in rows(text, separator).skip(usize::from(header)) {
+            // Without headings a delimiter may belong to the address itself.
+            // Its other pieces can't be trusted as titles or artists either.
+            if !header && let Some(address) = row.iter().find(|cell| network(cell)) {
+                self.count_row()?;
+                self.leave_out(address);
+                continue;
+            }
             let mut take = |column: Option<usize>| {
                 column
                     .and_then(|c| row.get_mut(c))
@@ -934,8 +941,15 @@ impl Found {
                 continue;
             }
             let before = before.unwrap_or_default();
-            let (length, song) = before.split_once(',').unwrap_or((before, ""));
-            // Attributes can follow the length.
+            // A quoted attribute such as tvg-logo can itself contain commas.
+            let mut quoted = false;
+            let separator = |c| {
+                if c == '"' {
+                    quoted = !quoted;
+                }
+                c == ',' && !quoted
+            };
+            let (length, song) = before.split_once(separator).unwrap_or((before, ""));
             let length = length.split(' ').next().unwrap_or_default();
             let description = if song.trim().is_empty() { path } else { song };
             if network(description) {
