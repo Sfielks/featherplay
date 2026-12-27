@@ -995,7 +995,9 @@ refused, while catalogue reads get a signed-out reply as before (a 401/403 answe
 catalogue in it, is refused too); an unclear answer keeps the session. A history page that
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
-Sign-in and sign-out write an empty `{config}/signed-out` file before changing the login.
+Sign-out writes `clear` to `{config}/signed-out` before changing the login. The next
+sign-in finishes removing any library files that were still in use, even after a
+restart. Sign-in itself writes an empty marker, so a failed save never asks for a clear.
 Startup and reconnect skip the login unless the file is known to be absent. A new
 sign-in needs that file before writing to the store. Only a successful write and an
 exact read-back let it remove the file. A renewal leaves the file alone. While a new

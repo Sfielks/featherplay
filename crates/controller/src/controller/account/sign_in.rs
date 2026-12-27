@@ -29,6 +29,19 @@ fn marker(paths: &Paths) -> std::path::PathBuf {
     paths.config.join("signed-out")
 }
 
+// An empty marker protects an unconfirmed save. Only explicit sign-out owes a clear.
+const CLEAR: &[u8] = b"clear";
+
+fn clear_requested(paths: &Paths) -> io::Result<bool> {
+    let path = marker(paths);
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(meta) if !meta.is_file() || meta.len() == 0 => Ok(false),
+        Err(e) => Err(e),
+        Ok(_) => Ok(featherplay_store::read_cache(&path, CLEAR.len())? == CLEAR),
+    }
+}
+
 pub(in crate::controller) fn read_login(
     paths: &Paths,
     outside: &dyn Outside,
@@ -71,8 +84,23 @@ impl Controller {
         (self.ui.events)(UiEvent::Account { signed_in: false });
     }
 
+    fn finish_sign_out(&mut self) -> io::Result<()> {
+        if self.account.clear_library || clear_requested(&self.paths)? {
+            LibraryCache::new(&self.paths).clear()?;
+            self.account.clear_library = false;
+        }
+        Ok(())
+    }
+
     pub(super) fn sign_in(&mut self, cookies: Cookies) {
         if self.account.signing_in.is_some() {
+            return;
+        }
+        if let Err(e) = self.finish_sign_out() {
+            log!("finishing sign-out failed: {}", e.kind());
+            (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SignInFailed(
+                tr!("Another program is using your files").into(),
+            )));
             return;
         }
         self.account.signing_in = Some(Vec::new());
@@ -222,7 +250,8 @@ impl Controller {
         self.ui.catalog.sign_out();
         self.session_file.set_owner(None);
         self.clear_ratings();
-        if let Err(e) = LibraryCache::new(&self.paths).clear() {
+        self.account.clear_library = true;
+        if let Err(e) = self.finish_sign_out() {
             log!("removing the library cache failed: {}", e.kind());
         }
         self.forget_saved_streams();
@@ -239,7 +268,7 @@ impl Controller {
                 Some(id) if id != current.id => return,
                 Some(_) => {}
             }
-            let marked = featherplay_store::write_atomic(&marker(&self.paths), b"").is_ok();
+            let marked = featherplay_store::write_atomic(&marker(&self.paths), CLEAR).is_ok();
             (current.id, marked)
         };
         if !marked {

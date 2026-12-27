@@ -374,10 +374,13 @@ fn token(text: &str) -> AccountAction {
     AccountAction::ListenbrainzSave(Token(text.into()))
 }
 
-const LOCAL: [LibraryList; 4] = [
+const LOCAL: [LibraryList; 7] = [
     LibraryList::Recent,
     LibraryList::Played,
+    LibraryList::Filled,
     LibraryList::Hidden,
+    LibraryList::Pinned,
+    LibraryList::ArtistPages,
     LibraryList::Picked,
 ];
 
@@ -471,6 +474,43 @@ async fn login_ignores_an_unreadable_file_left_by_a_test_build() {
     r.restore_library(false).await;
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn sign_out_finishes_removing_a_held_list_before_the_next_login() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut r = Rig::new("held-list").await;
+    r.sign_in("SAPISID=A").await;
+    r.seed_library();
+    let path = r.c.paths.cache.join("library/own/hidden.json");
+    let held = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    r.fake.refuse(&[(Call::Delete, YT)]);
+    r.sign_out().await;
+    assert!(path.exists());
+    r.fake.refuse(&[]);
+    r.retry_login().await;
+    r.c.account = Default::default();
+    r.c.account.outside = r.fake;
+    assert_eq!(r.next_login(), None);
+    r.begin_login("SAPISID=B");
+    assert!(
+        r.events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, UiEvent::AccountNotice(AccountEvent::SignInFailed(_))))
+    );
+    assert!(r.c.api.is_none());
+    assert_eq!(r.fake.has(YT), None);
+    drop(held);
+    r.sign_in("SAPISID=B").await;
+    assert_eq!(r.next_login().as_deref(), Some("SAPISID=B"));
+    assert!(!path.exists());
+}
+
 #[tokio::test]
 async fn login_replacement_keeps_local_files_until_sign_out() {
     let mut r = Rig::new("replace").await;
@@ -488,7 +528,10 @@ async fn login_replacement_keeps_local_files_until_sign_out() {
     r.c.session_expired();
     r.fake.refuse(&[(Call::Get, YT)]);
     assert_eq!(r.next_login(), None);
+    r.sign_in("SAPISID=C").await;
+    assert!(!r.c.session_file.persistent());
     r.fake.refuse(&[]);
+    r.sign_in("SAPISID=C").await;
     r.restore_library(false).await;
     r.sign_out().await;
     assert!(!r.c.paths.cache.join("library").exists());

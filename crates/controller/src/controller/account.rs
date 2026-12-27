@@ -242,6 +242,8 @@ type SessionAnswer = Box<dyn FnOnce(&mut Controller) + Send>;
 pub(super) struct AccountState {
     pub(super) outside: &'static dyn Outside,
     login: Arc<Mutex<sign_in::Login>>,
+    /// Also remember an incomplete clear here in case writing the marker failed.
+    clear_library: bool,
     /// While checking or storing a replacement, keep the old session's
     /// answers only in case the new login is refused.
     signing_in: Option<Vec<SessionAnswer>>,
