@@ -159,10 +159,10 @@ pub(crate) fn view(
                 })
                 .child(head);
             let list = layout.list;
-            let songs = results(s, list, gutter, None);
+            let songs = results(s, list, gutter, None, cx.window_size().1);
             layout.beside(s, aside, songs, (list, gutter))
         }
-        head => results(s, width, gutter, head),
+        head => results(s, width, gutter, head, cx.window_size().1),
     };
     page = page.child(if search || choice.is_some() {
         content
@@ -183,7 +183,7 @@ pub(crate) fn collection_open(s: &State) -> bool {
         )
 }
 
-fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
+fn results(s: &State, width: f32, gutter: f32, head: Option<El>, height: f32) -> El {
     let b = &s.browse;
     let data = &b.content;
     let t = &s.theme;
@@ -244,6 +244,12 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
             // sticks. Keep the cover outside and fading rows after the tools.
             if let Some(choice) = &choice {
                 let tools = collection::tools(s, width, Some(choice));
+                // The three placeholders alone cannot keep the cover scrolled
+                // away. Reserve the viewport down to the list's bottom padding.
+                if waiting {
+                    let clear = height - crate::chrome::HEIGHT - s.class().foot();
+                    section = section.min_h((clear - 22. - underlap).max(0.));
+                }
                 section = section.child(tools.sticky_top(0.));
             } else if !data.groups.is_empty() && !waiting {
                 let tools = b.shelf.coming.cards(0, collection::tools(s, width, None));
