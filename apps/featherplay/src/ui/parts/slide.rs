@@ -583,7 +583,7 @@ pub(crate) fn slide<S: 'static>(
         knob = knob.fill(Color::WHITE).border(1., Color::BLACK.alpha(0.4));
     }
     // The volume's mark is too small for a ring, which goes round the line.
-    let ringed = |base: El, away: f32| base.focus_ring_for(say.key, 2., away, inks.ink);
+    let ringed = |base: El, away: f32| base.focus_ring_for(say.key, 2., away, look.ink);
     if kind != Kind::Volume {
         knob = ringed(knob, 3.);
     }
@@ -702,7 +702,7 @@ fn numbered(look: &Look, inks: Inks, key: &str, number: &str, knob: &Knob) -> El
         .cast(round().fill(inks.ink).live_opacity(&knob.full));
     let hollow = round().border(1.5, inks.ink2).live_opacity(&knob.hollow);
     let disc = round()
-        .focus_ring_for(key, 2., 3., inks.ink)
+        .focus_ring_for(key, 2., 3., look.ink)
         .live_scale(&knob.size)
         .child(full)
         .child(hollow);

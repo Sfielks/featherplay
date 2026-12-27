@@ -700,6 +700,7 @@ pub(crate) fn ground_turns(s: &State) -> bool {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.focus_ring(2., 2., s.look.ink);
     s.art.begin_view();
     let window = crate::frosted::one(s, window(s, cx));
     let page = crate::scene::keep(s, window);

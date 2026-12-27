@@ -108,8 +108,15 @@ pub fn section(t: &Theme, value: &str) -> El {
     named_heading(t, value, tokens::Type::Section)
 }
 
-// The keyboard ring stays separate from the fill so selection and focus are
-// visible together. The shell handles Space for playback.
+#[cfg(test)]
+#[test]
+fn legacy_targets_use_the_window_focus_ring() {
+    let t = Theme::new(&featherplay_store::Settings::default(), false);
+    let target = target(&t, "name", "Name");
+    assert!(target.cold.get().unwrap().focus.ring.is_none());
+}
+
+// The shell sets the window's keyboard ring and handles Space for playback.
 pub(crate) fn target(t: &Theme, id: &str, label: &str) -> El {
     let target = row()
         .key(id)
@@ -117,7 +124,6 @@ pub(crate) fn target(t: &Theme, id: &str, label: &str) -> El {
         .label(label)
         .focusable(true)
         .press_on_return()
-        .focus_ring(2., 2., t.accent)
         .hit()
         .center_y();
     if t.hover_held {

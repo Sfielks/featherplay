@@ -739,7 +739,7 @@ fn primary(s: &State, button: El, ink: El, width: f32) -> El {
         .key("home-primary")
         .h(40.)
         .radius(20.)
-        .focus_ring_for("home-toggle", 2., 2., s.theme.accent)
+        .focus_ring_for("home-toggle", 2., 2., s.look.ink)
         .mount_whole()
         .child(button);
     motion::spans(place, &s.home.primary_width, width, None, still)

@@ -137,7 +137,7 @@ pub(super) fn menu(s: &State) -> El {
         let name = if active { chosen(s) } else { s.tr(label) };
         let mut item = hit(t, &key, &name)
             .role("menuitem")
-            .focus_ring(2., -2., t.accent)
+            .focus_ring(2., -2., s.look.ink)
             .a11y_selected(active)
             .h(36.)
             .px(10.)

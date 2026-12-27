@@ -386,7 +386,7 @@ pub(crate) fn search_box(
         .children(show_icon.then_some(icon))
         .child(configure(input));
     if t.high_contrast {
-        bar = bar.focus_within_ring(2., 0., t.accent.alpha(0.32));
+        bar = bar.focus_visible_within_ring(2., 0., s.look.ink);
     }
     // Keep the focused editor's trailing inset at 44 px through letter one.
     if !edit.text.is_empty() {

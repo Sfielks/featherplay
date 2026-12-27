@@ -325,7 +325,7 @@ fn grip(f: &Form<'_>, held: bool, key: &str, number: Option<&str>) -> El {
             look.ink2
         })
         .radius(radius)
-        .focus_ring_for(key, 2., 3., look.edge.map_or(look.ink, |_| look.accent));
+        .focus_ring_for(key, 2., 3., look.ink);
     let pad = look.low().cast(pad);
     // Keep the mark on the axis while the pad grows or shrinks around it.
     let mark = row().absolute(0., 0.).size(34., 22.).center();

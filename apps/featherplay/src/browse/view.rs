@@ -858,7 +858,7 @@ fn find(s: &State, width: f32) -> El {
         .radius(18.)
         .hover_group_pointer()
         .hover_motion(response, response)
-        .focus_within_ring(2., 0., t.accent.alpha(0.32))
+        .focus_visible_within_ring(2., 0., s.look.ink)
         .fill(if t.themed || !t.dark {
             t.raised
         } else {

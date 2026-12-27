@@ -122,7 +122,7 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
             .role("option")
             .a11y_selected(i == current)
             // The scroll viewport clips the part of an outline outside the row.
-            .focus_ring(2., -2., t.accent)
+            .focus_ring(2., -2., s.look.ink)
             .h(36.)
             .px(10.)
             .gap(8.)

@@ -73,7 +73,7 @@ pub(super) fn action(s: &State, key: &str, label: &str, icon: Icon) -> El {
         .w_full()
         .px(10.)
         .gap(12.)
-        .focus_ring(2., -2., t.accent)
+        .focus_ring(2., -2., s.look.ink)
         .child(icon.element(18., t.dim))
         .child(body(t, label).min_w(0.).grow(1.).help_when_truncated(label))
 }

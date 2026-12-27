@@ -1029,7 +1029,7 @@ impl Song {
         tile = tile
             .key(key.clone())
             .focusable(true)
-            .focus_ring(2., 2., t.accent);
+            .focus_ring(2., 2., s.look.ink);
         tile = self.keys(tile, key, selectable.is_some());
         // A descendant button owns its own press. Keep the whole row lit over
         // the cover and tools, but darken just the cover on a cover press.

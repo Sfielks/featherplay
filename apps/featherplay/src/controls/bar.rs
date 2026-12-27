@@ -702,7 +702,7 @@ fn song(b: &Tools<'_>, p: &Places, line: &Line, under: Option<El>, lit: Option<&
             height - inset - if p.narrow() { 0. } else { inset },
         )
         .radius(corner)
-        .focus_ring_for("bar-current", 2., 0., b.inks.ink)
+        .focus_ring_for("bar-current", 2., 0., b.s.look.ink)
         .inert()
         .a11y_hidden();
     let placed = |base: El| {

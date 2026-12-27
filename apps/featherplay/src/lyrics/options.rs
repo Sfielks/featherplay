@@ -239,7 +239,7 @@ pub(super) fn chooser(s: &State) -> El {
                     .fill(look.tone)
                     .border(1., look.field_edge)
                     .color(look.ink)
-                    .focus_ring(2., 2., t.accent)
+                    .focus_ring(2., 2., s.look.ink)
                     .on_edit(|s: &mut State| &mut s.lyrics.picker.query)
                     .on_input_key(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| match ev.key {
                         Key::Enter => {

@@ -454,7 +454,7 @@ fn line(s: &State, key: &str, name: &str, spoken: &str, picture: El) -> El {
         .w_full()
         .px(10.)
         .gap(12.)
-        .focus_ring(2., -2., t.accent)
+        .focus_ring(2., -2., s.look.ink)
         .child(picture)
         .child(words)
 }
