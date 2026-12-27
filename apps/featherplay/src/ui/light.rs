@@ -32,6 +32,8 @@ pub(crate) struct Band {
     dip: f32,
     /// With no cover.
     none: f32,
+    /// The theme's ground hue for a wholly achromatic sleeve.
+    neutral: [f32; 2],
 }
 
 const DARK: Band = Band {
@@ -42,6 +44,7 @@ const DARK: Band = Band {
     gain: 0.8,
     dip: 0.,
     none: 0.225,
+    neutral: [0.; 2],
 };
 
 const LIGHT: Band = Band {
@@ -52,6 +55,7 @@ const LIGHT: Band = Band {
     gain: 0.42,
     dip: 0.035,
     none: 0.945,
+    neutral: [0.; 2],
 };
 
 /// How a new song's colours take over what is shown: one value from 0 to 1, at
@@ -135,7 +139,9 @@ impl Band {
     /// It moves closer where the light would leave too little for the text.
     pub(crate) fn on(ground: Color, home: Color, dark: bool) -> Self {
         let plain = Self::plain(dark);
-        let (base, home) = (ground.to_oklab()[0], home.to_oklab()[0]);
+        let [base, a, b, _] = ground.to_oklab();
+        let chroma = a.hypot(b).max(f32::EPSILON);
+        let home = home.to_oklab()[0];
         let ink = if dark { Color::WHITE } else { Color::BLACK };
         let at = |k: f32| {
             let from = |l: f32| (base + (l - home) * k).clamp(0., 1.);
@@ -145,6 +151,7 @@ impl Band {
                 cap: plain.cap * k,
                 dip: plain.dip * k,
                 none: from(plain.none),
+                neutral: [a, b].map(|v| v * (plain.cap * k / chroma).min(1.)),
                 ..plain
             }
         };
@@ -197,6 +204,17 @@ fn smooth(t: f32) -> f32 {
 
 /// The light a cover throws, or the neutral one when there is no cover.
 pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
+    field(cover, band, [0.; 2])
+}
+
+/// Up next takes its colour from the bar. Keep both in the theme when
+/// the entire cover falls below the threshold for colour.
+pub(crate) fn bar(cover: &Cells, band: Band) -> Cells {
+    field(Some(cover), band, band.neutral)
+}
+
+fn field(cover: Option<&Cells>, band: Band, grey: [f32; 2]) -> Cells {
+    const GREY: f32 = 0.008;
     let mut out = [[band.none, 0., 0.]; SIDE * SIDE];
     let Some(cover) = cover else {
         return out;
@@ -225,7 +243,7 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
         // Strongest at the bar, where it comes from, and in the middle.
         let near = 0.42 + 0.58 * smooth(y * 1.05) * (0.78 + 0.22 * ((x - 0.5) * 2.6).cos());
         // Under this much colour a cell is grey and stays grey.
-        let colour = (chroma * band.gain).min(band.cap) * smooth((chroma - 0.008) / 0.022);
+        let colour = (chroma * band.gain).min(band.cap) * smooth((chroma - GREY) / 0.022);
         let (light, colour) = if band.dark {
             let glow = (0.16 + 0.84 * l.clamp(0., 1.).sqrt()) * near;
             (band.lo + (band.hi - band.lo) * glow, colour * near)
@@ -239,7 +257,8 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
             )
         };
         let k = if chroma > 1e-4 { colour / chroma } else { 0. };
-        *cell = [light, a * k, b * k];
+        let [a, b] = if most <= GREY { grey } else { [a * k, b * k] };
+        *cell = [light, a, b];
     }
     out
 }
@@ -314,6 +333,28 @@ mod tests {
     }
 
     #[test]
+    fn a_monochrome_sleeve_keeps_the_colour_of_the_theme() {
+        let settings = Settings {
+            colour_theme: ColourTheme::CatppuccinMocha,
+            ..Settings::default()
+        };
+        let look = Look::new(&Theme::new(&settings, true));
+        let band = look.light.band.unwrap();
+        let cover = cells(|x, _| if x < 12 { 0 } else { 0xffffff });
+        let [_, a, b, _] = look.ground.to_oklab();
+        assert!(
+            bar(&cover, band)
+                .iter()
+                .all(|[_, x, y]| a * x + b * y > 0.0001)
+        );
+        let colour = cells(|x, _| if x < 12 { 0x0055ff } else { 0xffffff });
+        assert_eq!(bar(&colour, band), cast(Some(&colour), band));
+        for plain in [DARK, LIGHT] {
+            assert_eq!(bar(&cover, plain), cast(Some(&cover), plain));
+        }
+    }
+
+    #[test]
     fn the_inks_can_be_read_on_every_cover_in_every_theme() {
         for colour_theme in ColourTheme::ALL {
             for dark in [true, false] {
@@ -328,7 +369,9 @@ mod tests {
                 };
                 let lights = covers()
                     .into_iter()
-                    .map(|(name, cover)| (name, cast(Some(&cover), band)))
+                    .flat_map(|(name, cover)| {
+                        [(name, cast(Some(&cover), band)), (name, bar(&cover, band))]
+                    })
                     .chain([("none", cast(None, band))]);
                 for (name, light) in lights {
                     for ground in painted(&light) {

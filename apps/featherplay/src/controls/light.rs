@@ -8,7 +8,7 @@ use featherplay_core::model::TrackId;
 use rune::{Color, El, Pixels, Tx, el};
 
 use super::flow::{Way, evenly};
-use crate::ui::light::{Band, Cells, Change, cast};
+use crate::ui::light::{self, Band, Cells, Change};
 use crate::ui::motion::{Swell, Tick, speed};
 use crate::ui::parts::cover;
 use crate::{State, art};
@@ -216,7 +216,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
             .and_then(|url| art::light_cells(s, url, true));
         let light = &mut s.controls.light;
         light.to = match &cells {
-            Some(cells) => cover::bar_field(&cast(Some(cells), band), band.dark(), (ACROSS, DOWN)),
+            Some(cells) => cover::bar_field(&light::bar(cells, band), band.dark(), (ACROSS, DOWN)),
             None => {
                 let [l, a, b, _] = ground.to_oklab();
                 vec![[l, a, b]; ACROSS * DOWN]
