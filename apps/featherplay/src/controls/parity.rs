@@ -409,6 +409,20 @@ fn home_names_the_release_only_for_the_song_it_belongs_to() {
             assert!(shows(&rt, &album.title));
             rt.set_viewport((480., 680.), 1.);
             rt.frame(0.);
+            // The one-line credit keeps the artist and year first. Make room
+            // for the album's minimum link between the two separators.
+            let [x, _, room, _] = rt.presented("home-details").unwrap().0;
+            let artist_x = rt.presented("home-artist").unwrap().0[0];
+            let used = artist_x - x
+                + super::measured(&artist, 13., 600.)
+                + 2. * (super::measured("·", 13., 400.) + 12.)
+                + super::measured("0000", 13., 400.);
+            if room < used + 48. {
+                assert!(rt.find("home-album").is_none());
+                assert!(rt.find("home-year").is_some() && shows(&rt, &artist));
+                rt.set_viewport((480. + used + 48. - room, 680.), 1.);
+                rt.frame(0.);
+            }
             let album_width = rt.presented("home-album").unwrap().0[2];
             assert!(album_width >= 48. && album_width < after[2][2]);
             assert!(rt.find("home-year").is_some());
