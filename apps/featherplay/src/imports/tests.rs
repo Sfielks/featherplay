@@ -894,23 +894,47 @@ fn names(book: &Shared) -> Vec<String> {
 /// the app was closed. Nothing is written for that.
 #[test]
 fn a_playlist_that_was_not_read_is_looked_at_again() {
+    check_again(ApiError::Network("no answer".into()));
+}
+
+#[test]
+fn an_import_keeps_its_id_when_the_first_count_cannot_find_it() {
+    check_again(ApiError::NotFound);
+}
+
+fn check_again(error: ApiError) {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
     let mute = Book {
-        check_failure: Some(ApiError::Network("no answer".into())),
+        check_failure: Some(error),
         ..Book::default()
     };
     let (mut rt, book) = library(mine(mute), folder.path());
-    rt.update(|s, tx| preview(s, "exact", tx).unwrap());
+    rt.update(|s, tx| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists);
+        preview(s, "exact", tx).unwrap();
+    });
     rt.frame(0.1);
     makes(&mut rt);
     until(&mut rt, |s| s.imports.writes.is_none());
     assert_eq!(stands(&rt.state), Some(Stand::Unseen));
+    assert_eq!(book.lock().unwrap().made.len(), 1);
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    assert!(
+        rt.state
+            .home
+            .destinations()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|row| row.id.0 == "PLcopy1")
+    );
     assert!(rt.find("notice-open").is_none());
     // The person looks too, in vain, and leaves the page.
+    book.lock().unwrap().check_failure = Some(ApiError::Network("no answer".into()));
     rt.click("import-check");
     until(&mut rt, |s| s.imports.writes.is_none());
+    assert_eq!(book.lock().unwrap().made.len(), 1);
     rt.update(|s, _| s.navigate(Page::Home));
     assert!(!rt.state.imports.jobs[0].finished());
     let runtime = rt.state.transport.runtime.clone();

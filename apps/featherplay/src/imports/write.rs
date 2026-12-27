@@ -721,19 +721,14 @@ fn ended(
     let unseen = wish.unseen();
     let target = wish.playlist().cloned();
     let whole = wish.lacks() == Some(0);
-    let missing = matches!(
-        end,
-        Err(Stop::Write(
-            Halt::Read(ApiError::NotFound) | Halt::Failed(ApiError::NotFound)
-        ))
-    );
-    let gone = missing && (matches!(does, Does::Looks { .. }) || !unseen);
+    let gone = matches!(&end, Err(Stop::Write(halt))
+        if crate::playlists::copy::missing(halt, does == Does::Adds && unseen));
     if gone && !quiet {
         wish.unmade();
     }
     // A create can succeed even when a later append or the count fails.
     let playlist = target.as_ref().and_then(|target| {
-        if missing || !known {
+        if gone || !known {
             return None;
         }
         if !makes && does == Does::Adds {

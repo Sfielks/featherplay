@@ -157,9 +157,7 @@ fn what_did_not_go_well_is_said() {
     assert_eq!(book.lock().unwrap().writes, 1);
 }
 
-#[test]
-fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
-    let _scope = HeadlessScopeGuard::enter();
+fn interrupted_copy() -> (Runtime<State>, Arc<Mutex<Book>>, Vec<Track>) {
     let (mut rt, book, songs) = page(Book {
         loses: Some(2),
         ..Book::default()
@@ -174,6 +172,13 @@ fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
     let line = copied(&mut rt);
     assert!(line.contains("No reply"), "{line}");
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    (rt, book, songs)
+}
+
+#[test]
+fn resuming_a_copy_never_repeats_an_unanswered_append_or_offers_deletion() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, songs) = interrupted_copy();
     rt.click("notice-act");
     until(&mut rt, |s| s.playlists.copying.is_none());
     let rows = rt.state.home.destinations().unwrap();
@@ -324,15 +329,39 @@ fn a_short_source_needs_a_second_read_before_copying() {
 }
 
 #[test]
-fn a_copy_gone_at_the_count_is_not_announced_as_created() {
+fn a_copy_keeps_its_id_when_the_first_count_cannot_find_it() {
     let _scope = HeadlessScopeGuard::enter();
-    let (mut rt, _, _) = page(Book {
+    let (mut rt, book, _) = page(Book {
         check_failure: Some(ApiError::NotFound),
         ..Default::default()
     });
-    let said = copied(&mut rt);
-    assert!(said.contains("isn't in your library any more"), "{said}");
-    assert!(!made(&rt.state, "PLcopy1"));
+    rt.update(|s, _| {
+        crate::home::library(&mut s.home, &[], featherplay_store::LibraryList::Playlists)
+    });
+    copied(&mut rt);
+    assert_eq!(book.lock().unwrap().made.len(), 1);
+    assert!(rt.state.home.sidebar_playlist("PLcopy1").is_some());
+    assert!(
+        rt.state
+            .home
+            .destinations()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|row| row.id.0 == "PLcopy1")
+    );
+    assert!(rt.find_by_role("button", "Make a new one").is_err());
+}
+
+#[test]
+fn a_missing_copy_on_resume_offers_to_make_another() {
+    let _scope = HeadlessScopeGuard::enter();
+    let (mut rt, book, _) = interrupted_copy();
+    book.lock().unwrap().check_failure = Some(ApiError::NotFound);
+    rt.click("notice-act");
+    until(&mut rt, |s| s.playlists.copying.is_none());
+    assert!(rt.find_by_role("button", "Make a new one").is_ok());
+    assert_eq!(book.lock().unwrap().writes, 2);
 }
 
 #[test]
