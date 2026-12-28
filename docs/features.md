@@ -472,6 +472,8 @@ All off until you turn them on, except Match song volumes.
 - **Draw with** (Settings > General) lets you choose **Graphics card** (the
   default) or **Processor** while music plays. The setting names the one that
   draws the window. Without a graphics card, the player uses the processor.
+  A minimised window then keeps its memory, while the graphics card's mode gives
+  most of it back after 30 seconds.
   When the card drops out for a moment, as during a driver update, the windows return to it
   by themselves. While it is gone, the processor draws them.
   On Linux this choice is for the main window. The mini player, desktop lyrics and quick

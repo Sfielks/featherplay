@@ -230,11 +230,10 @@ Make one commit with these changes, and push it after publishing (step 5):
 
 - In `README.md`, update the installer link and file name and the `Get-FileHash` example.
   Keep links for readers on older interfaces pointed at their own guides. Put the
-  installer and portable file sizes in **Download**, in MB of 1,048,576 bytes to two decimals. Repeat the
-  installer size in the **Download** row of **How light?**.
+  installer and portable file sizes in **Download**, in MB of 1,048,576 bytes to two decimals.
 - Keep the measured version separate from the download version. When you measure
-  again, update the three figures under the pitch, the table heading, figures and
-  measurement note, and `site/src/data/numbers.ts` together. Update **How light, on
+  again, update the table heading, figures and measurement note under **How light?**,
+  and `site/src/data/numbers.ts` together. Update **How light, on
   Linux** in `docs/linux.md` only with a new Linux run.
 - In `site/src/data/release.ts`, set `version` and each file's size in bytes from the
   draft. Include both architectures for the AppImage and archive, and the x86_64

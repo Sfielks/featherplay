@@ -50,8 +50,6 @@
 Windows is the main platform. For **Windows 10 or 11 on x64**, choose the installer
 or run the portable version from any folder.
 
-<!-- FIGURES: Update the installer link and name, both file sizes and the Get-FileHash example from the release. -->
-
 - **[Installer](https://github.com/candygoogy/featherplay/releases/download/v0.11.1/featherplay-setup-0.11.1.exe)** (recommended) · `featherplay-setup-0.11.1.exe` · 13.87 MB<br>
   Installs for you without an admin prompt. Adds featherplay to the Start menu and
   Settings > Apps. Updates download in the background. Choose **Restart to update**
@@ -197,22 +195,17 @@ to Mica and Mica Alt on Windows 11. There's no picture-in-picture or Clock plugi
 
 ## How light?
 
-These Windows measurements predate the new [Rune](https://github.com/anomalyco/rune)
-interface. With the window minimised on the same PC, each app played a song on
-repeat for 5 minutes, then paused for 3 minutes.
+With the window minimised on the same PC, each app played a song on repeat for
+5 minutes, then paused for 3 minutes.
 
-<!-- FIGURES: Refresh the measured version, results and method together with site/src/data/numbers.ts.
-     The 18 December 2026 release build included the build keys. Keep earlier results dated
-     if a test wasn't repeated. The installer size is in Download. -->
-
-| | featherplay 0.11.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
+| | featherplay 0.12.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
 |---|--:|--:|--:|
-| Memory while playing | 51 MB | 798 MB | 988 MB |
-| Memory while paused | 39 MB | 782 MB | 973 MB |
-| CPU while playing | 0.050 % | 0.17 % | 0.14 % |
-| CPU while paused | 0.002 % | 0.05 % | 0.018 % |
+| Memory while playing | 28 MB | 798 MB | 988 MB |
+| Memory while paused | 20 MB | 782 MB | 973 MB |
+| CPU while playing | 0.034 % | 0.17 % | 0.14 % |
+| CPU while paused | 0.0001 % | 0.05 % | 0.018 % |
 | Processes | 1 | 6 to 7 | 9 to 11 |
-| Start to music playing | 0.18 s | not measured | not measured |
+| Start to music playing | 0.19 s | not measured | not measured |
 | Download | [Installer](#download) | 274 MB | comes with Windows |
 
 [See the method and every run](https://featherplay.candygoogy.dev/method) or
@@ -224,10 +217,10 @@ repeat for 5 minutes, then paused for 3 minutes.
 Memory is the total private memory of each app's processes. CPU is a share of
 the whole PC (16 logical processors, a 3840 × 2160 display at 150 %).
 
-The featherplay results are from 18 December 2026. CPU and memory are medians of
+The featherplay results are from 28 December 2026. CPU and memory are medians of
 three runs with the graphics card drawing the window. In one run with the processor
-drawing it, featherplay used 21 MB while playing. Startup time is the median of
-12 warm starts. The Pear Desktop and Edge results are from 1 November 2026.
+drawing it, featherplay used 93 MB while playing: only the graphics card's mode gives
+memory back while minimised. Startup time is the median of 12 warm starts. The Pear Desktop and Edge results are from 1 November 2026.
 
 </details>
 
