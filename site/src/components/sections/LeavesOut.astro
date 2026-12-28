@@ -6,7 +6,7 @@
 // its files in Pear's folder; the first is lit to begin with, so the idea shows itself. On a phone
 // featherplay's one file is a card, the three words one control, and the folders are in the sheet.
 // Facts: src/data/numbers.ts.
-import { installFolders, leftOutTotals, type FolderEntry, type LeftOut } from "../../data/numbers";
+import { figureFor, installFolders, leftOutTotals, type FolderEntry, type LeftOut } from "../../data/numbers";
 import { formatBytes } from "../../data/format";
 import { release, sizeLabel } from "../../data/release";
 
@@ -31,8 +31,8 @@ const notes: { word: string; why: string; short: string; group: LeftOut }[] = [
   {
     word: "Electron",
     group: "electron",
-    why: "One native program, written in Rust and drawn with Slint, instead of a web app in a frame.",
-    short: "Rust runs the player. Slint draws the window.",
+    why: "The player and its window are one native program written in Rust.",
+    short: "The player and its window are one Rust program.",
   },
   {
     word: "Video",
@@ -44,7 +44,7 @@ const notes: { word: string; why: string; short: string; group: LeftOut }[] = [
 // A file's type, for its icon: a folder, an app, a library, data or text.
 const kind = (e: FolderEntry) =>
   e.files ? "folder" : /\.exe$/.test(e.name) ? "app" : /\.dll$/.test(e.name) ? "dll" : /\.(txt|html|json)$/.test(e.name) ? "text" : "data";
-const installedBytes = featherplay.bytes + featherplay.installed.uninstallerBytes + featherplay.installed.runtimeBytes + featherplay.installed.noticeBytes;
+const installedBytes = featherplay.installed.exeBytes + featherplay.installed.uninstallerBytes + featherplay.installed.noticeBytes;
 // The two installed folders to scale: Pear's bar is the whole length, featherplay's its share.
 const installedShare = `${((installedBytes / pear.bytes) * 100).toFixed(2)}%`;
 const exeLabel = release.portable ? sizeLabel(release.portable).replace(" ", " ") : mb(featherplay.bytes);
@@ -134,9 +134,8 @@ import { notes as pens } from "../../data/notes";
           <svg class="bar" aria-hidden="true"><rect class="track" width="100%" height="100%" rx="3"></rect><rect class="fill" width="100%" height="100%" rx="3"></rect></svg>
         </p>
         <figcaption>
-          The exe, licence notices, uninstaller (about {mb(featherplay.installed.uninstallerBytes)}) and the Visual&nbsp;C++ runtime (about {
-            mb(featherplay.installed.runtimeBytes)
-          }) take up about {Math.round(installedBytes / pear.bytes * 100)}% of the space Pear Desktop uses.
+          The exe, licence notices and uninstaller (about {mb(featherplay.installed.uninstallerBytes)}) take up
+          about {Math.round(installedBytes / pear.bytes * 100)}% of the space Pear Desktop uses.
         </figcaption>
       </figure>
     </div>
@@ -183,7 +182,7 @@ import { notes as pens } from "../../data/notes";
       </ul>
     </div>
   </div>
-  <p class="source-line t-small ink2">Pear Desktop 3.12.0, listed on 1 November 2026. The portable exe is from featherplay {release.version}.</p>
+  <p class="source-line t-small ink2">Pear Desktop 3.12.0, listed on 1 November 2026. The portable exe is from featherplay {release.version}. The installed estimate is for {figureFor("featherplay").version}.</p>
 </section>
 
 <style>

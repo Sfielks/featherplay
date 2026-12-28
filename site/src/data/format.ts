@@ -5,7 +5,7 @@ export const decimals: Record<NumericMetric, number> = {
   memoryMB: 0,
   memoryPausedMB: 0,
   cpuPlayingPct: 3,
-  cpuPausedPct: 3,
+  cpuPausedPct: 4,
   // Start to music playing in hundredths (0.48 s), click to sound in thousandths (0.009 s).
   startToSoundS: 2,
   clickToSoundS: 3,

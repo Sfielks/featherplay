@@ -5,7 +5,7 @@ import { RESTS } from "../src/scripts/story-math";
 import { warmth } from "../src/data/desk";
 import { songs, demoStart } from "../src/data/songs";
 import { stops } from "../src/scene/path";
-import { deck, inside, journey, live, root, settled, sharp, to } from "./stage";
+import { deck, inside, journey, live, memoryHeading, root, settled, sharp, to } from "./stage";
 
 // The opening's journey into the tray (src/components/Journey.astro, src/scripts/journey.ts): the
 // pinned stage and its scene where they can run, the plain page where they can't, and the page's
@@ -299,7 +299,7 @@ test.describe("where it runs", () => {
     const first = () => page.evaluate(() => (window as unknown as { first: string }).first);
     await page.goto("/#journey-memory", early);
     await expect.poll(first).toBe("0.0,0.0,1.0,0.0,0.0");
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
     await page.waitForTimeout(400);
     await page.reload(early);
     await expect.poll(first).toBe("0.0,0.0,1.0,0.0,0.0");
@@ -797,7 +797,7 @@ test.describe("what it asks of the page", () => {
     });
     // No pin over a still: the page a failed scene gives, at the stop the visitor was at.
     await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
     await expect(inside(page).locator("[data-bind=title]")).toHaveText(songs[1].title);
     await expect(deck(page).getByRole("slider")).toHaveValue("69650");
     // Everything works on it, and the scene isn't asked for again.
@@ -830,7 +830,7 @@ test.describe("what it asks of the page", () => {
     });
     await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
     expect(took).toBeLessThan(8000);
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
   });
 
   test("one slow spell doesn't cost the scene, two close together do", async ({ page }) => {
@@ -1160,7 +1160,7 @@ test.describe("on a phone", () => {
 /** The plain page: every stop's words and picture one under the other, and the player working. */
 async function plain(page: Page, pick = 1) {
   await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
-  for (const name of ["Tuck it in the tray.", "51 MB of memory."]) await expect(page.getByRole("heading", { name })).toBeVisible();
+  for (const name of ["Tuck it in the tray.", memoryHeading]) await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(journey(page).locator("[data-stop] > img")).toHaveCount(3);
   expect(await journey(page).evaluate((el) => el.offsetHeight / innerHeight)).toBeLessThan(6);
   expect((await reachable(page)).filter((e) => !e.seen)).toEqual([]);
@@ -1225,7 +1225,7 @@ test.describe("where it can't run", () => {
     for (const why of ["gpu", "script"]) {
       await page.goto(`/?${why}#journey-memory`);
       await expect(root(page), why).not.toHaveAttribute("data-journey", /.*/);
-      await expect(page.getByRole("heading", { name: "51 MB of memory." }), why).toBeInViewport();
+      await expect(page.getByRole("heading", { name: memoryHeading }), why).toBeInViewport();
     }
     await plain(page);
   });
@@ -1234,13 +1234,13 @@ test.describe("where it can't run", () => {
     await page.route("**/scene/cells.*", (r) => (page.url().includes("?file") ? r.fulfill({ status: 404 }) : r.continue()));
     await page.goto("/?file#journey-memory");
     await expect(root(page)).not.toHaveAttribute("data-journey", /.*/);
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
     await page.goto("/?lost#journey-memory");
     await drawn(page);
     await journey(page).locator("canvas").evaluate((c: HTMLCanvasElement) => c.getContext("webgl2")!.getExtension("WEBGL_lose_context")!.loseContext());
     await expect(journey(page).locator(".view")).toHaveAttribute("style", /still-icon/);
     await expect(root(page)).not.toHaveAttribute("data-journey", /.*/, { timeout: 10_000 });
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
     await plain(page);
   });
 
@@ -1339,7 +1339,7 @@ test.describe("where it can't run", () => {
     await page.goto("/#journey-memory");
     await expect(root(page)).not.toHaveAttribute("data-journey", /.*/, { timeout: 20_000 });
     await expect(journey(page).locator("canvas")).not.toHaveClass(/drawn/);
-    await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+    await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
     await plain(page);
   });
 

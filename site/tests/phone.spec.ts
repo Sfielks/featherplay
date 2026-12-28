@@ -3,7 +3,7 @@ import { songs, demoStart } from "../src/data/songs";
 import { stops } from "../src/scene/path";
 import { expect, test } from "./test";
 import { headlineFont } from "./helpers";
-import { journey, live, root, settled, to } from "./stage";
+import { journey, live, memoryHeading, root, settled, to } from "./stage";
 
 // The opening on a phone (src/styles/phone.css, src/scripts/phone.ts): the player at the screen's
 // foot and the sheet that rises from it, the row of covers, the link for the computer, and the page
@@ -593,7 +593,7 @@ test("the player and its sheet work where the stage can't run", async ({ page })
   const plain = async (why: string) => {
     await expect(dock(page), why).not.toHaveAttribute("inert", /.*/);
     await expect(root(page), why).not.toHaveAttribute("data-journey", /.*/);
-    for (const name of ["Tuck it in the tray.", "51 MB of memory."]) await expect(page.getByRole("heading", { name }), why).toBeVisible();
+    for (const name of ["Tuck it in the tray.", memoryHeading]) await expect(page.getByRole("heading", { name }), why).toBeVisible();
     await expect(journey(page).locator("[data-stop] > img"), why).toHaveCount(3);
     // (The next song waits as this one did.)
     await dock(page).getByRole("button", { name: "Next song" }).tap();
@@ -828,7 +828,7 @@ test("an address or a reload in the middle of the journey is at that place at on
   await live(page);
   await expect.poll(() => scrolled(page)).toBe(y);
   await expect.poll(() => journey(page).locator(".icon").evaluate((e) => Number(getComputedStyle(e).opacity))).toBe(1);
-  await expect(page.getByRole("heading", { name: "51 MB of memory." })).toBeInViewport();
+  await expect(page.getByRole("heading", { name: memoryHeading })).toBeInViewport();
 });
 
 test("the player asked for before its script has come opens once it has, unless something else was pressed since", async ({ page }) => {

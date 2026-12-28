@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { memoryHeading } from "./stage";
 
 /** The scene's files by name (scripts/scene-assets.mjs). */
 const { markup } = JSON.parse(readFileSync(new URL("../src/scene/manifest.json", import.meta.url), "utf8"));
@@ -33,7 +34,7 @@ test("the opening's stops are pictures with their words, one under the other, an
     await page.setViewportSize(size);
     await page.goto("/");
     const opening = page.locator("[data-opening]");
-    for (const name of ["Tuck it in the tray.", "51 MB of memory."]) await expect(opening.getByRole("heading", { level: 2, name })).toBeVisible();
+    for (const name of ["Tuck it in the tray.", memoryHeading]) await expect(opening.getByRole("heading", { level: 2, name })).toBeVisible();
     await expect(opening.getByRole("img", { name: /mark beside the volume control/ })).toBeVisible();
     await expect(opening.getByRole("img", { name: /ridges around a white play triangle/ })).toBeVisible();
     await expect(opening.getByRole("img", { name: /in among the icon/ })).toBeVisible();

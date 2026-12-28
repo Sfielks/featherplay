@@ -49,7 +49,7 @@ function folders(): Node[] {
     rest,
     make("h3", "Installed on Windows"),
     make("dl", ...installed),
-    make("p", "Installing featherplay adds licence notices, an uninstaller and the Visual C++ runtime."),
+    make("p", "The installer adds licence notices and an uninstaller."),
   ];
 }
 

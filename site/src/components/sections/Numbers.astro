@@ -3,7 +3,7 @@
 // argument. featherplay's column is the app's own floating glass, tinted by the playing song as
 // the window and the capsule are, rising above and below the panel with the mark at its head;
 // its figures larger, the other two columns quieter. Where a row compares (memory, CPU,
-// processes, download) each figure has a bar drawn to scale against the row's largest, so 51 MB
+// processes, download) each figure has a bar drawn to scale against the row's largest, so 28 MB
 // against 798 and 988 shows as a sliver against two long bars; a range of processes is solid to
 // its fewest and fainter to its most. The rows only featherplay has stay figures, and come last
 // beside the line that says so (click to sound is 0.8.0's, and its note says so). The first row
@@ -56,7 +56,7 @@ function barsOf(m: Metric) {
     return { lo: m === "processes" ? f.processes.min / top : hi, hi };
   });
 }
-/** A figure in its number and its unit ("39" "MB", "0.063" "%"), the unit set smaller. The
+/** A figure in its number and its unit ("28" "MB", "0.034" "%"), the unit set smaller. The
  *  no-break space stays in the text. */
 function parts(t: string) {
   const m = /^(.*?)(?: (MB|s)|(%))$/.exec(t);
@@ -94,7 +94,7 @@ const memTop = Math.max(...figures.map((f) => f.memoryMB));
   </figure>
   </div>
   <div class="method">
-    <p><span class="on-phone">One Windows PC, three players tested separately.</span><span class="on-desk" data-measured>Measured on one Windows PC. We tested featherplay {ours.version} with hardware acceleration on 18 December 2026,
+    <p><span class="on-phone">One Windows PC, three players tested separately.</span><span class="on-desk" data-measured>Measured on one Windows PC. We tested featherplay {ours.version} with hardware acceleration on 28 December 2026,
       and Pear Desktop and Edge on 1 November.</span> <a class="text-link" href="/method"><span class="on-desk">How these were measured</span><span class="on-phone">How we measured</span></a></p>
     <button class="btn tonal all-rows" type="button" aria-controls="figures" aria-expanded="false" data-all-rows>
       <span class="on-desk" data-all-label>All {rows.length} measurements</span>

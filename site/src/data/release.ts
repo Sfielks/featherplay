@@ -1,8 +1,8 @@
 // The download: version 0.11.1, the files on the v0.11.1 release (built by release.yml on
 // 18 December 2026). Each file links straight to its download; the release page has the
-// checksums and notes. featherplay's memory, CPU and start figures (numbers.ts) are 0.11.0's,
-// measured on 18 December on a release build of its code made on the measuring PC (click to
-// sound is still 0.8.0's, of 27 November).
+// checksums and notes. We measured memory, CPU and warm starts for 0.12.0 on 28 December.
+// We built the exe on the measuring PC with the release code and keys before the release
+// files were available. Click to sound is still 0.8.0's, from 27 November.
 //
 // Two ways to get it: the per-user installer (recommended: no admin prompt, a Start menu
 // entry, an uninstaller that removes everything) and the portable exe. A file's bytes are
@@ -114,7 +114,7 @@ export function downloadOptions(r: Release = release): DownloadOption[] {
     out.push({
       id: "installer",
       title: "Installer",
-      note: "Installs just for you, with no admin prompt. Includes the Visual C++ runtime and adds featherplay to the Start menu.",
+      note: "Installs just for you, with no admin prompt. Adds featherplay to the Start menu.",
       action: "Download the installer",
       file: r.installer,
       primary: true,
@@ -123,7 +123,7 @@ export function downloadOptions(r: Release = release): DownloadOption[] {
     out.push({
       id: "portable",
       title: "Portable exe",
-      note: "One file, nothing to install. Keep it anywhere and run it. It needs the Visual C++ runtime, which most PCs have.",
+      note: "One file, nothing to install. Keep it anywhere and run it.",
       action: "Download the exe",
       file: r.portable,
       primary: out.length === 0,

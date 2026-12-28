@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { releases, songs, spaced } from "../../src/data/songs";
 import { set as free } from "../../src/sets/free/songs";
-import { clicksFrom, figures, metrics, timesLess } from "../../src/data/numbers";
+import { clicksFrom, figures, metrics, processorMode, settledMemoryMB, shownWindow, timesLess, timings } from "../../src/data/numbers";
 import { figureText } from "../../src/data/format";
 import { release } from "../../src/data/release";
 import { contrast, lyricInks, mix } from "../../src/data/colour";
@@ -156,16 +156,16 @@ describe("figures", () => {
     expect(figures.map((f) => f.app)).toEqual(["featherplay", "Pear Desktop", "YouTube Music in Edge"]);
   });
 
-  it("holds featherplay 0.11.0's measurement of 18 December 2026, drawing with the graphics card (clicks 0.8.0's), and the others' of 1 November, nothing provisional", () => {
+  it("uses 0.12.0's graphics card runs on 28 December 2026, 0.8.0's clicks and the other players' results from 1 November", () => {
     const by = Object.fromEntries(figures.map((f) => [f.app, f]));
     expect(by["featherplay"]).toMatchObject({
-      version: "0.11.0",
-      memoryMB: 51,
-      memoryPausedMB: 39,
-      cpuPlayingPct: 0.05,
-      cpuPausedPct: 0.002,
+      version: "0.12.0",
+      memoryMB: 28,
+      memoryPausedMB: 20,
+      cpuPlayingPct: 0.0344,
+      cpuPausedPct: 0.0001,
       processes: { min: 1, max: 1 },
-      startToSoundS: 0.177,
+      startToSoundS: 0.1905,
       clickToSoundS: 0.0265,
       downloadMB: 13.87,
     });
@@ -197,6 +197,22 @@ describe("figures", () => {
     }
   });
 
+  it("keeps the warm starts, processor run and visible window separate from the minimised runs", () => {
+    expect(timings.startToSoundS).toEqual({ median: 0.1905, min: 0.171, max: 0.254, n: 12 });
+    expect(processorMode).toEqual({
+      memoryMB: 93,
+      memoryPausedMB: 92,
+      cpuPlayingPct: 0.0344,
+      cpuPausedPct: 0.0001,
+      source: "measurements/final-0120/raw/table-B-processor-{playing,paused}.csv",
+    });
+    expect(settledMemoryMB).toEqual({ gpu: 20.7, processor: 92.4 });
+    expect(shownWindow).toEqual({
+      gpu: { taskManagerMB: 91, gpuMB: 125 },
+      source: "measurements/final-0120/raw/table-rest.jsonl",
+    });
+  });
+
   it("every figure points at the files it was measured in, or at none where it wasn't measured", () => {
     for (const f of figures) {
       for (const m of metrics) {
@@ -206,8 +222,13 @@ describe("figures", () => {
         else expect(f.sources[m], `${f.app} ${m}`).toMatch(/^measurements\/[^/]*final/);
       }
     }
-    expect(figures[0].sources.memoryMB).toMatch(/final-1214b\/csv\/grc-/);
-    expect(figures[0].sources.startToSoundS).toMatch(/final-1214b\/csv\/start/);
+    const raw = "measurements/final-0120/raw/";
+    expect(figures[0].sources.memoryMB).toBe(`${raw}table-B-{1,2,3}-playing.csv`);
+    expect(figures[0].sources.memoryPausedMB).toBe(`${raw}table-B-{1,2,3}-paused.csv`);
+    expect(figures[0].sources.cpuPlayingPct).toBe(`${raw}table-passes.jsonl`);
+    expect(figures[0].sources.cpuPausedPct).toBe(`${raw}table-passes.jsonl`);
+    expect(figures[0].sources.processes).toBe(`${raw}table-passes.jsonl`);
+    expect(figures[0].sources.startToSoundS).toBe(`${raw}table-starts.csv`);
     // Click to sound wasn't measured again: 0.8.0's clicks, and clicksFrom says so.
     expect(figures[0].sources.clickToSoundS).toMatch(/final-1127b\/csv\/clicks-gpu-/);
     expect(clicksFrom).toEqual({ version: "0.8.0", date: "27 November" });
@@ -224,20 +245,21 @@ describe("figures", () => {
   });
 
   it("works out how many times less featherplay uses, from the figures", () => {
-    expect(timesLess("memoryMB", "Pear Desktop")).toBe(16);
-    expect(timesLess("memoryMB", "YouTube Music in Edge")).toBe(19);
-    expect(timesLess("cpuPlayingPct", "Pear Desktop")).toBe(3);
-    expect(timesLess("cpuPlayingPct", "YouTube Music in Edge")).toBe(3);
+    expect(timesLess("memoryMB", "Pear Desktop")).toBe(29);
+    expect(timesLess("memoryMB", "YouTube Music in Edge")).toBe(35);
+    expect(timesLess("cpuPlayingPct", "Pear Desktop")).toBe(5);
+    expect(timesLess("cpuPlayingPct", "YouTube Music in Edge")).toBe(4);
     expect(timesLess("downloadMB", "Pear Desktop")).toBe(20);
   });
 
   it("reads each figure the way the page shows it", () => {
     const [fp, pear, edge] = figures;
-    expect(figureText(fp, "memoryMB")).toBe("51 MB");
-    expect(figureText(fp, "cpuPlayingPct")).toBe("0.05%");
-    expect(figureText(fp, "cpuPausedPct")).toBe("0.002%");
+    expect(figureText(fp, "memoryMB")).toBe("28 MB");
+    expect(figureText(fp, "memoryPausedMB")).toBe("20 MB");
+    expect(figureText(fp, "cpuPlayingPct")).toBe("0.034%");
+    expect(figureText(fp, "cpuPausedPct")).toBe("0.0001%");
     expect(figureText(pear, "cpuPausedPct")).toBe("0.05%");
-    expect(figureText(fp, "startToSoundS")).toBe("0.18 s");
+    expect(figureText(fp, "startToSoundS")).toBe("0.19 s");
     expect(figureText(fp, "clickToSoundS")).toBe("0.026 s");
     expect(figureText(pear, "startToSoundS")).toBe("—");
     expect(figureText(edge, "clickToSoundS")).toBe("—");

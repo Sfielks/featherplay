@@ -30,6 +30,7 @@ test.describe("without JavaScript", () => {
       for (const app of ["Pear Desktop", "YouTube Music in Edge"]) expect(figureText(figures.find((f) => f.app === app)!, m as never)).toBe(NOT_MEASURED);
     }
     await expect(numbers(page)).toContainText("We didn’t time Pear Desktop or Edge.");
+    await expect(numbers(page)).toContainText("featherplay 0.12.0 with hardware acceleration on 28 December 2026");
     await expect(numbers(page)).toContainText("Edge comes with Windows");
     expect(await numbers(page).innerText()).not.toMatch(/provisional/i);
   });
@@ -163,17 +164,18 @@ test("the sizes are weighed like with like, installed against installed, and dra
   const ours = weigh.locator('[data-scale="featherplay"]');
   const pear = weigh.locator('[data-scale="pear"]');
   await expect(weigh.locator(".weigh-h")).toHaveText("Installed");
-  await expect(ours).toContainText("about 46 MB");
+  await expect(ours).toContainText("about 49 MB");
   await expect(pear).toContainText("Pear Desktop");
   await expect(pear).toContainText("396 MB");
   await expect(weigh).toContainText("uninstaller");
-  await expect(weigh).toContainText("Visual C++ runtime");
+  await expect(weigh).not.toContainText("Visual C++ runtime");
+  await expect(leaves(page)).toContainText("The installed estimate is for 0.12.0.");
   await expect(weigh).toContainText("licence notices");
   await expect(weigh).toContainText("about 12% of the space");
   // featherplay's bar is its installed size against Pear's whole bar.
   await weigh.scrollIntoViewIfNeeded();
   const [a, b] = await Promise.all([ours, pear].map((r) => r.locator(".fill").evaluate((f) => f.getBoundingClientRect().width)));
-  const installed = installFolders.featherplay.bytes + installFolders.featherplay.installed.uninstallerBytes + installFolders.featherplay.installed.runtimeBytes + installFolders.featherplay.installed.noticeBytes;
+  const installed = 46_164_480 + 4_427_264 + 1_067 + 374_087;
   expect(a / b).toBeCloseTo(installed / installFolders.pear.bytes, 2);
   // The exe in its own window, its size as Explorer shows it.
   await expect(leaves(page).locator(".ours")).toContainText("featherplay.exe");
@@ -245,14 +247,25 @@ test.describe("/method without JavaScript", () => {
       "Pear Desktop 3.12.0",
       "Edge 156.0.4314.58",
       "1 November 2026",
-      "18 December",
+      "featherplay 0.12.0 in both drawing modes on 28 December 2026",
+      "93 MB",
+      "Only the graphics card mode gives memory back when minimised.",
+      "91 MB in Task Manager",
+      "125 MB of dedicated graphics memory",
+      "0.171 to 0.254 s",
+      "72 to 159 ms",
+      "91 to 100 ms",
+      "60 samples",
+      "36 samples",
+      "the script couldn’t read the sampler’s result",
       "27 November",
       "3840 × 2160",
       "1920 × 1245 pixels",
       "Start to music playing",
       "Click to sound",
       "Hovered first means",
-      "run-starts.ps1",
+      "table.py",
+      "table-rest.jsonl",
       "run-clicks.ps1",
       "1,048,576 bytes",
       "16 logical",

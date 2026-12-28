@@ -1,6 +1,6 @@
 ---
 // How the comparison's figures were measured, and where each one comes from. The setups are
-// the two measurements' (featherplay 0.11.0 on 18 December 2026, in both its drawing modes, Pear
+// the two measurements' (featherplay 0.12.0 on 28 December 2026, in both its drawing modes, Pear
 // Desktop and Edge on 1 November; their write-ups are kept outside the repo), plus 0.8.0's click
 // timings (27 November) and 0.2.0's one run with the sound features on (9 November); the figures
 // and the sizes come from numbers.ts and release.ts.
@@ -47,6 +47,8 @@ const procs = (f: (typeof figures)[number]) => figureText(f, "processes");
 // Seconds as the page writes them: two significant figures (0.73 s, 6.4 s, 0.003 s).
 const s = (v: number) => `${v.toLocaleString("en-GB", { maximumSignificantDigits: 2 })} s`;
 const { startToSoundS: start, clickToSoundS: click, hovered, notHovered, preparedAhead, hoveredOnly, cold } = timings;
+const playSent = "91 to 100 ms";
+const playToSound = "72 to 159 ms";
 
 /** The page's parts, for the index. */
 const parts = [
@@ -100,10 +102,9 @@ function folderOf(f: (typeof figures)[number]) {
 const scripts = [
   { name: "measure-pear.ps1", what: "Pear Desktop, 1 November" },
   { name: "measure-edge.ps1", what: "Edge, 1 November" },
-  { name: "measure-pass.ps1", what: "featherplay, 18 December" },
-  { name: "run-starts.ps1", what: "Start to music playing" },
+  { name: "table.py", what: "featherplay, 28 December" },
+  { name: "measure-pass.ps1", what: "Minimised window" },
   { name: "run-clicks.ps1", what: `Click to sound, ${clicksFrom.version} on ${clicksFrom.date}` },
-  { name: "shown.ps1", what: "The window shown" },
 ];
 ---
 
@@ -138,7 +139,7 @@ const scripts = [
         <h1 class="t-display">How we measured</h1>
         <p class="lede t-lede ink2">
           We tested all three players on the same PC. We measured Pear Desktop and Edge on 1 November 2026,
-          then featherplay {fp.version} in both drawing modes on 18 December 2026. The click-to-sound figures
+          then featherplay {fp.version} in both drawing modes on 28 December 2026. The click-to-sound figures
           come from featherplay {clicksFrom.version} on {clicksFrom.date}. The source files for each result are listed below.
         </p>
         <details class="contents">
@@ -156,16 +157,13 @@ const scripts = [
             <div>
               <dt>featherplay {fp.version}</dt>
               <dd>
-                {fp.version}'s code, built for release on the same PC, so not the release's own exe. It draws its window
-                with the graphics card by default, and the figures are that mode's; drawing with the processor, the
-                setting in Settings › Window › Performance, it was measured too, once, after it. The download sizes are
-                {release.version}'s: its exe
-                is{release.portable ? ` ${sizeLabel(release.portable)}` : ""}, the installer
-                {release.installer ? ` ${sizeLabel(release.installer)}` : ""}. It ran on a copy of a long-used featherplay
-                folder (settings, saved queue, kept streams and covers), with Streaming quality on High, so every song played
-                as Opus. The settings were its owner's (lyrics on, a 2 s crossfade, the equalizer, Even out loudness and Skip
-                silence off), with Discord status off, Last.fm off in the copy, and quick search, the sleep timer, desktop
-                lyrics and lyrics timed by the word off, as they are by default.
+                We built the exe on the test PC from the {fp.version} release code with its build keys.
+                The release files weren’t ready yet. The download sizes are for {release.version}
+                ({release.portable ? sizeLabel(release.portable) : ""} for the exe and{" "}
+                {release.installer ? sizeLabel(release.installer) : ""} for the installer).
+                Each start used the same saved queue and settings. We kept the cache between starts.
+                Streaming quality was High and lyrics were on. We turned off crossfade, the equalizer,
+                Even out loudness, Skip silence, listening history, external integrations and global shortcuts.
               </dd>
             </div>
             <div>
@@ -200,39 +198,38 @@ const scripts = [
               Pear Desktop and Edge, on 1 November: the same song in both, on repeat, at normal volume. Only one played at a time. Pear Desktop stayed open but paused while Edge was measured, and wasn't counted.
             </li>
             <li>
-              featherplay, on 18 December: one song on repeat, at featherplay's volume of 2 % (Windows' own volume left as
-              it was), three runs drawing with the graphics card, then one with the processor. Each figure is the median
-              of the three; the processor's are its one run's. Pear Desktop wasn't running at any point. featherplay ran
-              on a Windows desktop of its own, so its window never showed while the PC was in use; the whole machine's
-              CPU had a median of 10 to 12 % while it ran minimised.
+              On 28 December, featherplay played one song on repeat at 2% volume on a Windows desktop of its own.
+              No other copy of featherplay or Pear Desktop was running. The PC’s average CPU use ranged from
+              1.8 to 2.0% across the runs with the window minimised.
             </li>
             <li>
-              Which one drew was checked in every run: drawing with the graphics card, featherplay logs its graphics
-              device and holds the graphics card's memory while shown; drawing with the processor, it logs none and holds
-              none.
+              The memory and CPU figures are medians of three runs with the graphics card drawing the window.
+              That’s the default. We also ran featherplay once with the processor drawing the window.
             </li>
             <li>We minimised each window for the comparison.</li>
             <li>
-              Five minutes playing, then three minutes paused, with a sample every 5 seconds, the first about 16 s after
-              the window was minimised.
+              We took a sample every 5 seconds for five minutes playing and three minutes paused.
+              The first featherplay sample came about 17 seconds after we minimised the window.
             </li>
             <li>
-              Drawing with the graphics card, featherplay lets go of the graphics card's memory 30 s after the window is
-              minimised, so the memory while playing ({figureText(fp, "memoryMB")}) includes the first seconds before
-              that. From 40 s on it averaged {settled.gpu} MB; drawing with the processor, {settled.processor} MB. With
-              the graphics card, memory depends on the window's size (its screen buffers alone are about 32 MB each at
-              4K), so a smaller window can use less.
+              With the graphics card, featherplay used 27.6 MB while playing (27.4 to 28.0 MB) and 20.4 MB
+              while paused (20.1 to 20.6 MB). We round these to {figureText(fp, "memoryMB")} and{" "}
+              {figureText(fp, "memoryPausedMB")} in the comparison. The playing average includes samples taken
+              before featherplay released memory 30 seconds after we minimised it. From 40 seconds on,
+              it averaged {settled.gpu} MB.
             </li>
             <li>
-              Drawing with the processor, featherplay played in {cpu.memoryMB} MB at{" "}
-              {formatFigure("cpuPlayingPct", cpu.cpuPlayingPct)} CPU, and paused in {cpu.memoryPausedMB} MB at{" "}
-              {formatFigure("cpuPausedPct", cpu.cpuPausedPct)} (one run).
+              With the processor drawing the window, memory use while playing rose from 21 MB in 0.11.0
+              to {cpu.memoryMB} MB in {fp.version}. Only the graphics card mode gives memory back when minimised.
+              After 40 seconds the processor mode still used {settled.processor} MB. It used{" "}
+              {formatFigure("cpuPlayingPct", cpu.cpuPlayingPct)} CPU while playing.
+              Paused, it used {cpu.memoryPausedMB} MB and {formatFigure("cpuPausedPct", cpu.cpuPausedPct)} CPU.
             </li>
             <li>
-              With the window shown on Home, 1280 × 830 at 150 % (1920 × 1245 pixels), and a song playing, for 60 s (three runs, and not part of the
-              comparison, which is minimised): drawing with the graphics card, featherplay used {shown.gpu.taskManagerMB}{" "}
-              MB as Task Manager counts it, plus {shown.gpu.gpuMB} MB of the graphics card's memory. Drawing with the
-              processor, it wasn't measured shown this time.
+              We also left Home visible for 60 seconds with a song playing. The default window was 1280 × 830
+              at 150% scaling (1920 × 1245 pixels). Across three runs with the graphics card, the medians were{" "}
+              {shown.gpu.taskManagerMB} MB of private working set, as shown in Task Manager, and{" "}
+              {shown.gpu.gpuMB} MB of dedicated graphics memory. These figures are separate from the comparison.
             </li>
             <li>
               With the equalizer, Even out loudness, Skip silence and a 5 s crossfade all on, one more run, of featherplay
@@ -246,11 +243,11 @@ const scripts = [
           <div class="sheet">
             <p class="sheet-h">Each run</p>
             <dl>
-              <div><dt>Playing</dt><dd>5 minutes</dd></div>
-              <div><dt>Paused</dt><dd>3 minutes</dd></div>
+              <div><dt>Playing</dt><dd>5 minutes, 60 samples</dd></div>
+              <div><dt>Paused</dt><dd>3 minutes, 36 samples</dd></div>
               <div><dt>A sample</dt><dd>every 5 seconds</dd></div>
               <div><dt>The window</dt><dd>minimised</dd></div>
-              <div><dt>featherplay</dt><dd>3 runs with the graphics card, the median of each figure; 1 with the processor</dd></div>
+              <div><dt>featherplay</dt><dd>Median of 3 runs with the graphics card, 1 run with the processor</dd></div>
             </dl>
           </div>
           <div class="sheet">
@@ -264,7 +261,7 @@ const scripts = [
           <div class="sheet">
             <p class="sheet-h">The window shown, on Home, playing</p>
             <dl>
-              <div><dt>Graphics card</dt><dd class="num">{shown.gpu.taskManagerMB} MB, and {shown.gpu.gpuMB} MB of its memory</dd></div>
+              <div><dt>Graphics card</dt><dd class="num">{shown.gpu.taskManagerMB} MB in Task Manager, {shown.gpu.gpuMB} MB of dedicated graphics memory</dd></div>
             </dl>
           </div>
           <div class="sheet">
@@ -282,23 +279,20 @@ const scripts = [
         <div class="text">
           <ul class="facts">
             <li>
-              featherplay only: Pear Desktop and Edge weren't part of this measurement. Each start resumed the queue
-              featherplay had saved, which picks the song up at its start (0:00).
+              We timed featherplay alone. Each start played the same song in the saved queue from the beginning.
             </li>
             <li>
-              The clock starts when Windows creates featherplay's process and stops when its audio engine logs the first
-              sound: the moment Windows' audio output takes the song's first samples.
+              We started the clock just before asking Windows to start featherplay. We stopped it when the audio
+              engine logged the first sound as Windows took the first samples.
             </li>
             <li>
-              Play was sent the way the taskbar thumbnail's Play button sends it, as soon as the window would take it, 0.16
-              to 0.18 s after the start. The window was shown, not minimised.
+              With the window visible, we sent the taskbar’s Play command as soon as it was ready,
+              {playSent} after launch. The first sound followed {playToSound} later.
             </li>
             <li>
-              Warm starts, with featherplay and its folder already used: two sets, each of one start to warm up, not
-              counted, then six; {start.n} in all. The median is {formatFigure("startToSoundS", start.median)}, and they
-              took {s(start.min)} to {s(start.max)}. All {start.n} played the stream featherplay had kept from the last
-              session, with no lookup; in 10 of them the first sound came as Play was taken, in the other two 0.09 s
-              after it.
+              After one warm-up, we timed {start.n} starts. They took {start.min} to {start.max} s from
+              launch to first sound. The median was {start.median * 1000} ms, or {formatFigure("startToSoundS", start.median)}
+              rounded to the nearest hundredth of a second.
             </li>
             <li>
               A fresh install has no saved stream to resume. The first song may need a new lookup or wait for
@@ -311,9 +305,9 @@ const scripts = [
             <p class="sheet-h">featherplay {fp.version}, warm starts</p>
             <dl>
               <div class="big"><dt>Median</dt><dd class="num">{formatFigure("startToSoundS", start.median)}</dd></div>
-              <div><dt>All {start.n}</dt><dd class="num">{s(start.min)} to {s(start.max)}</dd></div>
-              <div><dt>Play to the first sound</dt><dd class="num">0 to 0.09 s</dd></div>
-              <div><dt>Play sent</dt><dd class="num">0.16 to 0.18 s after the start</dd></div>
+              <div><dt>All {start.n}</dt><dd class="num">{start.min} to {start.max} s</dd></div>
+              <div><dt>Play to the first sound</dt><dd class="num">{playToSound}</dd></div>
+              <div><dt>Play sent</dt><dd class="num">{playSent} after launch</dd></div>
             </dl>
           </div>
         </aside>
@@ -405,15 +399,13 @@ const scripts = [
               Windows counts them: 1 MB is 1,048,576 bytes, here and for every size on the site.
             </li>
             <li>
-              CPU is a share of the whole processor: the CPU seconds the processes used, divided by the seconds measured,
-              divided by the 16 logical processors. Windows charges CPU time in 15.6 ms ticks, which can miss very short
-              wakes; 0.2.0's paused figure of 0% came from that. So featherplay's processor cycles are counted too, as CPU
-              seconds at the processor's reference rate. Until 0.4.0 the two agreed (0.4.0: 0.063% charged, 0.062% in
-              cycles). Since 0.7.0 the charged time no longer follows the work: on 18 December, for cycles of 0.048 to
-              0.052% while playing, the runs read 0.045 to 0.060%. featherplay's CPU figures are therefore its cycles
-              (0.0479 to 0.0515% while playing, drawing with the graphics card); Pear Desktop's and Edge's are their CPU
-              seconds, as measured on 1 November. Paused, the cycles come to 0.002%, and the charged time read 0.0005 to
-              0.003%.
+              CPU is a share of the whole processor. We divide CPU seconds by elapsed seconds and then by
+              the 16 logical processors. For Pear Desktop and Edge we used the time Windows recorded on
+              1 November. Windows counts in 15.6 ms ticks and can miss brief bursts of work. For featherplay
+              we converted processor cycles to seconds at the processor’s reference rate.
+              With the graphics card, CPU use while playing was {fp.cpuPlayingPct}% (0.0343 to 0.0345%).
+              Paused, it was {figureText(fp, "cpuPausedPct")} in all three runs. Windows recorded 0.0329 to
+              0.0336% while playing and 0 to 0.0005% while paused.
             </li>
             <li>
               Download is what you download to install it: featherplay {release.version}'s installer (or the{" "}
@@ -423,10 +415,12 @@ const scripts = [
             <li>
               The two folders under the comparison are Pear Desktop's install folder on the same PC, listed on 1 November
               2026 ({installFolders.pear.files} files, {formatBytes(installFolders.pear.bytes)}), and featherplay's portable
-              exe. Source: {file(installFolders.source)}. Installed, featherplay's folder includes the exe, licence notices
-              (about {formatBytes(installFolders.featherplay.installed.noticeBytes)}), the uninstaller
-              (about {formatBytes(installFolders.featherplay.installed.uninstallerBytes)}) and the Visual C++ runtime (about {formatBytes(installFolders.featherplay.installed.runtimeBytes)}), source:{" "}
-              {file(installFolders.featherplay.installed.source)}, so its installed size is given as an approximation.
+              exe from {release.version}. We listed Pear Desktop’s files in {file(installFolders.source)}.
+              To estimate the installed size of featherplay {fp.version}, we added the licence notices
+              (about {formatBytes(installFolders.featherplay.installed.noticeBytes)}) and the uninstaller
+              (about {formatBytes(installFolders.featherplay.installed.uninstallerBytes)}, from{" "}
+              {file(installFolders.featherplay.installed.source)}) to the exe we tested.
+              The runtime is built into that exe.
             </li>
           </ul>
         </div>
@@ -460,23 +454,18 @@ const scripts = [
               fixed. That run's memory, 999 MB, agrees with the run that's used.
             </li>
           </ul>
-          <p class="para">On 18 December:</p>
+          <p class="para">On 28 December we left out the following runs.</p>
           <ul class="facts">
             <li>
-              A first run with the window shown, so that the build made its graphics card's shaders once, wasn't
-              counted, nor was the first start of each set.
+              At 02:20 the script couldn’t read the sampler’s result. We discarded that run and repeated it.
+              The player ran normally. We discarded no runs because of load on the PC.
             </li>
             <li>
-              A second set of starts was thrown away: the network failed for a few minutes while it ran. They were taken
-              again once it worked, and the figures pool that set with the first.
+              We left out the first start of each version to warm it up.
             </li>
             <li>
-              A first measurement the day before, on an earlier build of {fp.version}, isn't used. Its figures agree
-              with these (51 MB while playing, 0.051% CPU).
-            </li>
-            <li>
-              The same runs of 0.10.2, the release before, on the same folder and settings, taken in turn with the
-              others, sat at 50 MB at 0.051% CPU in cycles. They're 0.10.2's, so they aren't used.
+              For warm starts and the runs with Home visible, we alternated 0.11.1 and {fp.version}.
+              The files mark 0.11.1 as A and {fp.version} as B. We used only B for these figures.
             </li>
           </ul>
         </div>
@@ -484,10 +473,10 @@ const scripts = [
           <div class="sheet">
             <p class="sheet-h">featherplay’s memory while playing</p>
             <dl>
-              <div><dt>{fp.version}, graphics card, three runs</dt><dd class="num">50 to 51 MB</dd></div>
-              <div><dt>The same, from 40 s on</dt><dd class="num">39 to 40 MB</dd></div>
-              <div><dt>{fp.version}, processor, one run</dt><dd class="num">21 MB</dd></div>
-              <div><dt>0.10.2, the same night</dt><dd class="num">50 MB</dd></div>
+              <div><dt>{fp.version}, graphics card, three runs</dt><dd class="num">27.4 to 28.0 MB</dd></div>
+              <div><dt>The same, from 40 s on</dt><dd class="num">20.52 to 21.15 MB</dd></div>
+              <div><dt>{fp.version}, processor, one run</dt><dd class="num">{cpu.memoryMB} MB</dd></div>
+              <div><dt>0.11.0, 18 December</dt><dd class="num">50 to 51 MB</dd></div>
               <div><dt>0.8.0, 27 November</dt><dd class="num">55 to 56 MB</dd></div>
               <div><dt>0.4.0, 14 November</dt><dd class="num">38 to 39 MB</dd></div>
             </dl>
@@ -499,12 +488,11 @@ const scripts = [
         <h2 id="scripts">{title.scripts}</h2>
         <div class="text">
           <p class="para">
-            PowerShell scripts took the samples and wrote them to CSV files. On 1 November, <code>measure-pear.ps1</code>{" "}
-            for Pear Desktop and <code>measure-edge.ps1</code> for Edge, which reads each process's CPU time from Windows' own
-            process list (Win32_Process). On 18 December, <code>measure-pass.ps1</code> for featherplay (the method of the 1
-            November script, with more columns, the processor cycles among them), <code>run-starts.ps1</code> for the
-            starts and <code>shown.ps1</code> for the window shown; on {clicksFrom.date}, <code>run-clicks.ps1</code> for
-            {clicksFrom.version}'s clicks.
+            On 1 November we used <code>measure-pear.ps1</code> for Pear Desktop and <code>measure-edge.ps1</code> for
+            Edge. On {clicksFrom.date}, <code>run-clicks.ps1</code> timed clicks in featherplay {clicksFrom.version}.
+            On 28 December, <code>table.py</code> timed the starts, measured memory with Home visible and ran{" "}
+            <code>measure-pass.ps1</code> with the window minimised. The sampler wrote the readings to CSV files.
+            The summaries for Home and the processor mode are in <code>{file(shown.source)}</code>.
           </p>
         </div>
         <aside class="aside" aria-label="The scripts, as files">

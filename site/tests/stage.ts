@@ -1,4 +1,7 @@
 import { expect, type Page } from "@playwright/test";
+import { figureFor } from "../src/data/numbers";
+
+export const memoryHeading = `${figureFor("featherplay").memoryMB} MB of memory.`;
 
 // The opening and its stage, for the specs about it (journey, opening).
 export const root = (page: Page) => page.locator("html");
