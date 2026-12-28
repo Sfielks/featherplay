@@ -947,7 +947,14 @@ impl Engine {
     /// Opens the output (see `devices::open_output`), started unless paused, and moves the
     /// current voice onto it.
     pub(super) fn open_output(&mut self, name: Option<String>) -> Result<(), OpenError> {
-        self.replace_output(name, &|_| true).map(|_| ())
+        self.replace_output(name, &|_| true)?;
+        // After giving up, the next Play gets fresh attempts. Automatic retries
+        // go straight to replace_output and keep the count.
+        #[cfg(target_os = "linux")]
+        {
+            self.quick_losses = 0;
+        }
+        Ok(())
     }
 
     /// Keep a changed device stopped when the user opted out of switching speakers.

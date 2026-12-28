@@ -243,6 +243,9 @@ fn engine_pauses_instead_of_reopening_an_output_lost_each_time_it_opens() {
     );
     // The next play opens one again.
     engine.play();
+    // A fresh start gets its own attempts, even if the first stream fails again.
+    #[cfg(target_os = "linux")]
+    engine.fail_output(rodio::cpal::ErrorKind::DeviceBusy);
     assert!(plays_on(&engine), "play didn't open a new output");
 }
 
