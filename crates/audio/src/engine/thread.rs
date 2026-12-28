@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use featherplay_core::sync::LockExt;
-use rodio::cpal;
 
 use super::{AudioRuntime, EventSink, FirstSound, Msg, Status};
 use crate::devices::{self, OpenError, Output, is_device_lost, may_be_switched};
@@ -47,6 +46,9 @@ const QUICK_LOSS: Duration = Duration::from_secs(2);
 /// reopened: it pauses, and the next play opens one, so a device that fails each new stream
 /// at once doesn't loop.
 const MAX_QUICK_LOSSES: u32 = 3;
+/// Give ALSA one buffer's worth of time to get the server's first timing reply.
+#[cfg(target_os = "linux")]
+const ALSA_START: Duration = Duration::from_millis(50);
 /// URLs `silences_known` remembers: the current track, the next, and a skip or two.
 const KNOWN: usize = 4;
 
@@ -87,6 +89,9 @@ pub(super) struct Engine {
     switched: Option<(Instant, String)>,
     /// Outputs lost in a row within `QUICK_LOSS` of opening (`output_lost`).
     quick_losses: u32,
+    /// Recheck the first ALSA error even if the worker never calls back again.
+    #[cfg(target_os = "linux")]
+    alsa_start: Option<(Instant, Arc<AtomicBool>, rodio::cpal::Error)>,
     pub(super) device: Option<String>,
     /// The speaker on the network that plays instead of a device, if any (`play_to`).
     remote: Option<crate::RemoteOut>,
@@ -167,6 +172,8 @@ impl Engine {
             sink_gen: 0,
             sink_opened: Instant::now(),
             quick_losses: 0,
+            #[cfg(target_os = "linux")]
+            alsa_start: None,
             device: None,
             remote: None,
             current: None,
@@ -198,7 +205,16 @@ impl Engine {
                 .filter(|_| !self.buffering_shown)
                 .map(|t| t + BUFFERING_DELAY);
             let look = self.switched.as_ref().map(|(at, _)| *at);
-            let wake = [deadline, self.stop_at, look].into_iter().flatten().min();
+            let wake = [
+                deadline,
+                self.stop_at,
+                look,
+                #[cfg(target_os = "linux")]
+                self.alsa_start.as_ref().map(|(at, ..)| *at),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             let msg = match wake {
                 Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                     Ok(m) => Some(m),
@@ -231,6 +247,8 @@ impl Engine {
                 self.buffering_shown = true;
                 self.emit(AudioEvent::Buffering(true));
             }
+            #[cfg(target_os = "linux")]
+            self.check_alsa_start(Instant::now());
             if let Some((_, name)) = self.switched.take_if(|(at, _)| Instant::now() >= *at) {
                 let switched = self.is_there(&name);
                 self.tell_lost(if switched {
@@ -264,6 +282,17 @@ impl Engine {
             c.abort();
         }
         self.sink = None;
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_alsa_start(&mut self, now: Instant) {
+        if let Some((_, started, e)) = self.alsa_start.take_if(|(at, ..)| now >= *at)
+            && !started.load(Ordering::Relaxed)
+            && self.sink.is_some()
+        {
+            log::warn!("audio: the output's stream failed: {e}");
+            self.output_lost(false);
+        }
     }
 
     fn handle(&mut self, m: Msg) {
@@ -580,6 +609,17 @@ impl Engine {
                     self.starved_since.get_or_insert_with(Instant::now);
                 } else {
                     self.clear_buffering();
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Msg::AlsaStarting {
+                sink,
+                started,
+                error,
+            } => {
+                if sink == self.sink_gen && self.sink.is_some() && !started.load(Ordering::Relaxed)
+                {
+                    self.alsa_start = Some((Instant::now() + ALSA_START, started, error));
                 }
             }
             Msg::DeviceError {
@@ -966,7 +1006,19 @@ impl Engine {
     ) -> Result<bool, OpenError> {
         let gen_ = self.sink_gen + 1;
         let tx = self.tx.clone();
-        let on_error = move |e: cpal::Error| {
+        let on_error = move |e: devices::StreamError| {
+            #[cfg(target_os = "linux")]
+            let e = match e {
+                devices::StreamError::Starting(started, error) => {
+                    let _ = tx.send(Msg::AlsaStarting {
+                        sink: gen_,
+                        started,
+                        error,
+                    });
+                    return;
+                }
+                devices::StreamError::Failed(e) => e,
+            };
             let lost = is_device_lost(&e);
             if lost {
                 log::warn!("audio: the output's stream failed: {e}");
@@ -998,6 +1050,10 @@ impl Engine {
             sink.set_playing(true)?;
         }
         self.sink_gen = gen_;
+        #[cfg(target_os = "linux")]
+        {
+            self.alsa_start = None;
+        }
         self.sink_opened = Instant::now();
         self.sink = Some(sink);
         self.device = name;
@@ -1284,12 +1340,10 @@ fn seek_before_end(end: End) {
 mod carries_on_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn a_pause_while_reopening_wins_and_a_fallback_stays_stopped() {
-        let controls = Arc::new(Controls::new());
-        let mut engine = Engine::new(
+    fn test_engine(controls: Arc<Controls>) -> Engine {
+        Engine::new(
             std::sync::mpsc::channel().0,
-            controls.clone(),
+            controls,
             Arc::default(),
             PathBuf::new(),
             Some(Arc::new(AtomicBool::new(true))),
@@ -1297,7 +1351,39 @@ mod carries_on_tests {
             Some(tokio::runtime::Handle::current()),
             None,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn only_an_alsa_stream_still_waiting_for_its_first_buffer_is_lost() {
+        let mut engine = test_engine(Arc::new(Controls::new()));
+        engine.open_output(None).unwrap();
+        let sink = engine.sink_gen;
+        let error = |started| Msg::AlsaStarting {
+            sink,
+            started,
+            error: rodio::cpal::ErrorKind::BackendError.into(),
+        };
+        let started = Arc::new(AtomicBool::new(false));
+        engine.handle(error(started.clone()));
+        let deadline = engine.alsa_start.as_ref().unwrap().0;
+        started.store(true, Ordering::Relaxed);
+        engine.check_alsa_start(deadline);
+        assert_eq!(engine.sink_gen, sink);
+
+        engine.handle(error(Arc::default()));
+        engine.check_alsa_start(Instant::now() + ALSA_START);
+        assert_eq!(engine.sink_gen, sink + 1);
+        // A late error on the discarded stream can't take its replacement down.
+        engine.handle(error(Arc::default()));
+        assert!(engine.alsa_start.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pause_while_reopening_wins_and_a_fallback_stays_stopped() {
+        let controls = Arc::new(Controls::new());
+        let mut engine = test_engine(controls.clone());
 
         controls.paused.store(false, Ordering::SeqCst);
         let same_device = engine

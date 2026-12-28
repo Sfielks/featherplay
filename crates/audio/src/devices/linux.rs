@@ -111,7 +111,9 @@ pub(super) fn sink_pcms<'a>(sink: &str, plugins: impl IntoIterator<Item = &'a st
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use os::{default_device, find_devices, output_devices};
+pub(crate) use os::StreamError;
+#[cfg(target_os = "linux")]
+pub(super) use os::{default_device, find_devices, output_devices, stream_errors};
 
 /// A menu refresh and the audio thread can ask for sinks at the same time. A stalled
 /// server mustn't leave another thread queued on the server lock after each timeout.
@@ -163,6 +165,7 @@ impl<T: Send + Sync + 'static> Scan<T> {
 
 #[cfg(target_os = "linux")]
 mod os {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, Weak};
     use std::time::Duration;
 
@@ -172,6 +175,35 @@ mod os {
 
     use super::super::OutputDevice;
     use super::{Scan, alsa_outputs, server_outputs, sink_pcms};
+
+    pub(crate) enum StreamError {
+        Starting(Arc<AtomicBool>, cpal::Error),
+        Failed(cpal::Error),
+    }
+
+    /// ALSA's PulseAudio plugin can return EIO from snd_pcm_avail_delay before the
+    /// server's first timing reply. cpal's ALSA worker polls again on a backend error.
+    /// Tell the engine once, then back off between polls until the first buffer.
+    pub fn stream_errors(
+        alsa: bool,
+        mut report: impl FnMut(StreamError),
+    ) -> (Arc<AtomicBool>, impl FnMut(cpal::Error)) {
+        let started = Arc::new(AtomicBool::new(false));
+        let first = started.clone();
+        let mut reported = false;
+        let on_error = move |e: cpal::Error| {
+            if alsa && e.kind() == cpal::ErrorKind::BackendError && !first.load(Ordering::Relaxed) {
+                if !reported {
+                    reported = true;
+                    report(StreamError::Starting(first.clone(), e));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            } else {
+                report(StreamError::Failed(e));
+            }
+        };
+        (started, on_error)
+    }
 
     /// The connection to the sound server, kept once made: the pulseaudio crate's reader
     /// thread, and the socket it holds, last while the server runs, so a connection made for
@@ -266,6 +298,33 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_alsa_backend_errors_before_the_first_buffer_share_one_retry() {
+        use rodio::cpal::ErrorKind::{BackendError, DeviceNotAvailable};
+        use std::sync::atomic::Ordering;
+
+        let mut errors = Vec::new();
+        let (started, mut report) = stream_errors(true, |e| errors.push(e));
+        report(BackendError.into());
+        report(BackendError.into());
+        report(DeviceNotAvailable.into());
+        started.store(true, Ordering::Relaxed);
+        report(BackendError.into());
+        drop(report);
+        let [
+            StreamError::Starting(first, _),
+            StreamError::Failed(gone),
+            StreamError::Failed(late),
+        ] = errors.as_slice()
+        else {
+            panic!("expected one retry and two immediate errors");
+        };
+        assert!(first.load(Ordering::Relaxed));
+        assert_eq!(gone.kind(), DeviceNotAvailable);
+        assert_eq!(late.kind(), BackendError);
+    }
 
     #[test]
     fn a_stalled_sink_scan_is_shared_and_the_next_refresh_can_recover() {

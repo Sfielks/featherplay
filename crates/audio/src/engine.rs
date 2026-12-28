@@ -144,6 +144,12 @@ pub(crate) enum Msg {
         voice: u64,
         on: bool,
     },
+    #[cfg(target_os = "linux")]
+    AlsaStarting {
+        sink: u64,
+        started: Arc<AtomicBool>,
+        error: rodio::cpal::Error,
+    },
     DeviceError {
         sink: u64,
         lost: bool,

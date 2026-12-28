@@ -114,6 +114,8 @@ Notable changes to featherplay, newest first. The format follows
   previous rating was out of date. **Block artist** applies to the first artist credited.
 - Changing the volume just after muting no longer makes it jump back. Damaged audio
   or an impossible song length no longer closes the player.
+- On Linux, pressing Play could leave the song paused while PulseAudio was starting
+  the stream. The player now waits briefly for the first audio buffer.
 - If a slowed or sped-up song has only the original timing, read the words without
   highlighting or tap along to set your own. Late results no longer replace your
   lyrics or apply your taps to other lines. Songs with similar titles are less

@@ -858,8 +858,13 @@ changed under an output that follows it), `Engine::output_lost` in
 default. It stays paused and sends `AudioEvent::DeviceLost`, which the player shows as a pause,
 unless "Keep playing when the output device changes" is on and music was playing: then it plays
 on from where it was. It also plays on when the output that reopened is the same named device:
-only the stream failed (cpal reports any error but an xrun as a lost stream), and nothing moved
-to other speakers. The stream's error is logged.
+only the stream failed and nothing moved to other speakers. Three outputs lost in quick
+succession stop the retries.
+
+On Linux, ALSA's PulseAudio plugin can report an I/O error while it waits for the server's
+first timing reply. cpal keeps polling that stream. On a backend error before the first
+buffer, the engine gives ALSA 50 ms to deliver it. A disconnect still counts at once.
+The next Play after the engine gives up gets a fresh set of attempts.
 
 The Output device list in Settings comes from
 `featherplay_audio::output_devices`: each device's `id`, which the settings keep and

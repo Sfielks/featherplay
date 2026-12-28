@@ -18,6 +18,11 @@ use crate::voice::Controls;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 
+#[cfg(target_os = "linux")]
+pub(crate) use linux::StreamError;
+#[cfg(not(target_os = "linux"))]
+pub(crate) type StreamError = cpal::Error;
+
 /// An output device as the lists show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputDevice {
@@ -185,7 +190,7 @@ impl std::fmt::Display for OpenError {
 
 /// Opens the device `id` names (`OutputDevice::id`), or the default device when `id` is
 /// `None`, unknown, or fails to open.
-/// `on_error` runs on the audio thread for every cpal stream error. The mix goes through
+/// `on_error` runs on the audio thread for cpal stream errors. The mix goes through
 /// the master bus `controls` set (`dsp`); late callbacks are counted in its glitches.
 pub(crate) fn open_output<E>(
     id: Option<&str>,
@@ -193,7 +198,7 @@ pub(crate) fn open_output<E>(
     controls: &Arc<Controls>,
 ) -> Result<Output, OpenError>
 where
-    E: FnMut(cpal::Error) + Send + Clone + 'static,
+    E: FnMut(StreamError) + Send + Clone + 'static,
 {
     for device in id.map(find_devices).unwrap_or_default() {
         if let Ok(out) = open_device(&device, on_error.clone(), controls) {
@@ -208,7 +213,7 @@ where
 /// `DeviceSinkBuilder::from_device(..).open_sink_or_fallback()` does.
 fn open_device<E>(device: &Device, on_error: E, controls: &Arc<Controls>) -> Result<Output, String>
 where
-    E: FnMut(cpal::Error) + Send + Clone + 'static,
+    E: FnMut(StreamError) + Send + Clone + 'static,
 {
     let default = device
         .default_output_config()
@@ -248,7 +253,7 @@ fn build<E>(
     controls: &Arc<Controls>,
 ) -> Result<Output, String>
 where
-    E: FnMut(cpal::Error) + Send + 'static,
+    E: FnMut(StreamError) + Send + 'static,
 {
     let (Some(channels), Some(rate)) = (
         NonZero::new(config.channels),
@@ -317,8 +322,13 @@ fn stream<E>(
     glitches: Arc<Glitches>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
-    E: FnMut(cpal::Error) + Send + 'static,
+    E: FnMut(StreamError) + Send + 'static,
 {
+    #[cfg(target_os = "linux")]
+    let (started, on_error) = linux::stream_errors(
+        matches!(device.as_inner(), cpal::platform::DeviceInner::Alsa(_)),
+        on_error,
+    );
     let mut task: Option<Option<featherplay_platform::thread::ProAudio>> = None;
     device.build_output_stream_raw(
         config,
@@ -326,6 +336,8 @@ where
         move |data: &mut cpal::Data, _| {
             // On the first callback: this is cpal's thread for the stream's whole life.
             if task.is_none() {
+                #[cfg(target_os = "linux")]
+                started.store(true, std::sync::atomic::Ordering::Relaxed);
                 task = Some(featherplay_platform::thread::pro_audio());
             }
             clock.tick(&glitches, data.len());
