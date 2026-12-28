@@ -110,7 +110,10 @@ impl StreamServer {
             fetches: AtomicU32::new(0),
             turns: Arc::new(Turns::new(speaker)),
         });
-        let task = tokio::spawn(accept(listener, Arc::clone(&shared)));
+        let task = tokio::spawn(accept(
+            async move || listener.accept().await,
+            Arc::clone(&shared),
+        ));
         Ok(StreamServer {
             local,
             url,
@@ -321,13 +324,16 @@ fn token() -> io::Result<String> {
 
 /// Takes connections until aborted; the connections are this task's own (`JoinSet`), so
 /// aborting it ends them too.
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+async fn accept(
+    mut next: impl AsyncFnMut() -> io::Result<(tokio::net::TcpStream, SocketAddr)>,
+    shared: Arc<Shared>,
+) {
     let pending_gate = Arc::new(PendingGate::new(shared.turns.speaker));
     let mut connections = JoinSet::new();
     loop {
         // Reaps the finished ones, so the set holds only open connections.
         while connections.try_join_next().is_some() {}
-        let (stream, from) = match listener.accept().await {
+        let (stream, from) = match next().await {
             Ok(accepted) => accepted,
             Err(_) => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -771,7 +777,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_speaker_always_gets_the_stream_and_others_wait_their_turn() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::{TcpSocket, TcpStream};
+        use tokio::net::TcpStream;
 
         let mix: Arc<Mutex<Option<mpsc::Sender<Bytes>>>> = Arc::default();
         let out = Arc::clone(&mix);
@@ -782,11 +788,30 @@ mod tests {
         });
         let server = StreamServer::start([127, 0, 0, 1].into(), Format::L16, listen).unwrap();
         let url = reqwest::Url::parse(server.url()).unwrap();
-        let to = SocketAddr::from(([127, 0, 0, 1], url.port().unwrap()));
+        #[cfg(not(target_os = "macos"))]
         let connect = async |last: u8| -> TcpStream {
-            let socket = TcpSocket::new_v4().unwrap();
+            let to = SocketAddr::from(([127, 0, 0, 1], url.port().unwrap()));
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
             socket.bind(([127, 0, 0, last], 0).into()).unwrap();
             socket.connect(to).await.unwrap()
+        };
+        // macOS assigns only 127.0.0.1 by default. Clients connect one at a time,
+        // so supply each peer address in order alongside the real sockets.
+        #[cfg(target_os = "macos")]
+        let connect = {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let to = listener.local_addr().unwrap();
+            let (send, mut peers) = mpsc::channel(1);
+            let next = async move || {
+                let (stream, mut from) = listener.accept().await?;
+                from.set_ip(peers.recv().await.unwrap());
+                Ok((stream, from))
+            };
+            tokio::spawn(accept(next, Arc::clone(&server.shared)));
+            async move |last: u8| {
+                send.send([127, 0, 0, last].into()).await.unwrap();
+                TcpStream::connect(to).await.unwrap()
+            }
         };
         let request = format!("GET {} HTTP/1.1\r\nHost: x\r\n\r\n", url.path());
         let fetch = async |last: u8| {
