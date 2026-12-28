@@ -487,9 +487,15 @@ fn a_suggestion_above_the_selection_bar_takes_the_click() {
         rt.find_by_role("option", last).is_ok()
     });
     press(&mut rt, Key::Up);
-    let (x, y) = rt.find("picked-next").unwrap();
-    let [left, top, w, h] = rt.find_by_role("option", last).unwrap().rect;
-    assert!((left..left + w).contains(&x) && (top..top + h).contains(&y));
+    // Press the middle of what the two share: how much depends on the font.
+    let button = rt.presented("picked-next").unwrap().0;
+    let option = rt.find_by_role("option", last).unwrap().rect;
+    let [x, y] = [0, 1].map(|side| {
+        let from = button[side].max(option[side]);
+        let to = (button[side] + button[side + 2]).min(option[side] + option[side + 2]);
+        assert!(to - from > 8., "{button:?} and {option:?}");
+        (from + to) * 0.5
+    });
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.);
