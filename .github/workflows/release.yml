@@ -138,9 +138,9 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
           # The probe excludes the native startup and desktop modules. Test both configurations.
-          cargo nextest run -p featherplay --locked
+          cargo nextest run -p featherplay --locked --no-fail-fast
           # The runner has no graphics card for the glass tests.
-          cargo nextest run --workspace --features featherplay/probe --locked \
+          cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast \
             -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
           cargo test --workspace --doc --locked
 
@@ -185,8 +185,8 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --locked --profile ci
-          cargo nextest run --workspace --features featherplay/probe --locked --profile ci
+          cargo nextest run -p featherplay --locked --no-fail-fast --profile ci
+          cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci
           cargo test --workspace --doc --locked
 
   build-x64:
@@ -380,8 +380,8 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run -p featherplay --locked --profile ci
-          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --locked --profile ci
+          dbus-run-session -- cargo nextest run -p featherplay --locked --no-fail-fast --profile ci
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci
           dbus-run-session -- cargo test --workspace --doc --locked
 
   # The Linux files, made by packaging/linux/build-linux.sh on the oldest Ubuntu image GitHub

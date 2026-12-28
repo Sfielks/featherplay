@@ -184,9 +184,9 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
           # The default workspace profile runs the serial 4K checks here too.
-          cargo nextest run -p featherplay -E "$NATIVE_TESTS"
+          cargo nextest run -p featherplay --no-fail-fast -E "$NATIVE_TESTS"
           # The runner has no graphics card for the glass tests.
-          cargo nextest run --workspace --features featherplay/probe \
+          cargo nextest run --workspace --features featherplay/probe --no-fail-fast \
             -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
           cargo test --workspace --doc
 
@@ -264,8 +264,8 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run -p featherplay --profile ci -E "$NATIVE_TESTS"
-          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --profile ci
+          dbus-run-session -- cargo nextest run -p featherplay --no-fail-fast --profile ci -E "$NATIVE_TESTS"
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci
           dbus-run-session -- cargo test --workspace --doc
 
       - name: Test images
@@ -319,8 +319,8 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --profile ci
-          cargo nextest run --workspace --features featherplay/probe --profile ci
+          cargo nextest run -p featherplay --no-fail-fast --profile ci
+          cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci
           cargo test --workspace --doc
 
   # Run the experimental macOS build and probe tests natively on Apple silicon.
