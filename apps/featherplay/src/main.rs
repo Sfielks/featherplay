@@ -60,6 +60,8 @@ fn main() -> std::process::ExitCode {
     // First of all: what loads a library later mustn't look beside the exe either.
     #[cfg(windows)]
     featherplay_platform::process::load_from_system_only();
+    #[cfg(all(target_os = "linux", not(feature = "probe")))]
+    linux_startup::name_authority_file();
     #[cfg(feature = "probe")]
     let result = probe::run();
     #[cfg(not(feature = "probe"))]

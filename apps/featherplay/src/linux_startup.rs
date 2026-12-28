@@ -3,7 +3,7 @@
 //! inherited Wayland socket before Rune can use it.
 
 use std::env;
-use std::ffi::{CStr, OsStr};
+use std::ffi::{CStr, OsStr, OsString};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 
@@ -90,6 +90,33 @@ fn connected_socket(value: &OsStr) -> bool {
     }
 }
 
+/// Names the X authority file for the process, as the X libraries would: without `XAUTHORITY`
+/// it is `$HOME/.Xauthority`. Call it before any thread starts.
+///
+/// Left to itself libXau writes that name to one buffer for all threads, at each connection and
+/// without a lock. Rune connects to X11 from two threads at once, for the window and to ask
+/// which GPU drives the screen: one could free the buffer the other wrote to, and glibc ended
+/// the player ("malloc(): unaligned tcache chunk detected"), or read a half-written name and
+/// be turned away by the server. With `XAUTHORITY` set it returns that and writes nothing.
+pub(crate) fn name_authority_file() {
+    let file = authority_file(env::var_os("XAUTHORITY"), env::var_os("HOME"));
+    if let Some(file) = file {
+        // SAFETY: `main` calls this first, with no other thread to read the environment.
+        unsafe { env::set_var("XAUTHORITY", file) };
+    }
+}
+
+/// The name to set, if none is set and there is a home.
+fn authority_file(set: Option<OsString>, home: Option<OsString>) -> Option<OsString> {
+    let mut file = home.filter(|_| set.is_none())?;
+    file.push(if file == "/" {
+        ".Xauthority"
+    } else {
+        "/.Xauthority"
+    });
+    Some(file)
+}
+
 fn loadable(name: &CStr) -> bool {
     // SAFETY: only the fixed, NUL-terminated system library names below are
     // probed. Release exactly the reference acquired here, retaining no symbols.
@@ -165,6 +192,21 @@ mod tests {
     fn malformed_inherited_descriptors_are_rejected() {
         for invalid in ["", "-1", "3extra", "2147483648"] {
             assert!(!connected_socket(OsStr::new(invalid)));
+        }
+    }
+
+    #[test]
+    fn the_authority_file_is_named_as_libxau_would() {
+        let named = |set: Option<&str>, home: Option<&str>| {
+            authority_file(set.map(Into::into), home.map(Into::into))
+        };
+        let default = Some("/home/ada/.Xauthority".into());
+        assert_eq!(named(None, Some("/home/ada")), default);
+        assert_eq!(named(None, Some("/")), Some("/.Xauthority".into()));
+        assert_eq!(named(None, None), None);
+        // One that is set stays, an empty one too.
+        for set in ["/run/user/1000/gdm/Xauthority", ""] {
+            assert_eq!(named(Some(set), Some("/home/ada")), None);
         }
     }
 
