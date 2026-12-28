@@ -184,11 +184,13 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
           # The default workspace profile runs the serial 4K checks here too.
-          cargo nextest run -p featherplay --no-fail-fast -E "$NATIVE_TESTS"
+          failed=0
+          cargo nextest run -p featherplay --no-fail-fast -E "$NATIVE_TESTS" || failed=1
           # The runner has no graphics card for the glass tests.
           cargo nextest run --workspace --features featherplay/probe --no-fail-fast \
-            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
-          cargo test --workspace --doc
+            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))' || failed=1
+          cargo test --workspace --doc || failed=1
+          exit $failed
 
   # Both Linux architectures run the headless tests. Windows x64 runs the 4K probes.
   linux:
@@ -264,9 +266,11 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run -p featherplay --no-fail-fast --profile ci -E "$NATIVE_TESTS"
-          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci
-          dbus-run-session -- cargo test --workspace --doc
+          failed=0
+          dbus-run-session -- cargo nextest run -p featherplay --no-fail-fast --profile ci -E "$NATIVE_TESTS" || failed=1
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci || failed=1
+          dbus-run-session -- cargo test --workspace --doc || failed=1
+          exit $failed
 
       - name: Test images
         if: ${{ !cancelled() && needs.paths.outputs.desktop != 'false' }}
@@ -319,9 +323,11 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --no-fail-fast --profile ci
-          cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci
-          cargo test --workspace --doc
+          failed=0
+          cargo nextest run -p featherplay --no-fail-fast --profile ci || failed=1
+          cargo nextest run --workspace --features featherplay/probe --no-fail-fast --profile ci || failed=1
+          cargo test --workspace --doc || failed=1
+          exit $failed
 
   # Run the experimental macOS build and probe tests natively on Apple silicon.
   macos:
@@ -368,9 +374,11 @@ jobs:
           cargo run --locked -p featherplay --features probe -- --page home --size 1100x760 \
             --theme dark --settle --snap "$FEATHERPLAY_TEST_SHOTS/home.png"
           test -s "$FEATHERPLAY_TEST_SHOTS/home.png"
-          cargo nextest run -p featherplay --profile ci --no-fail-fast -E "$NATIVE_TESTS"
-          cargo nextest run --workspace --features featherplay/probe --profile ci --no-fail-fast
-          cargo test --workspace --doc
+          failed=0
+          cargo nextest run -p featherplay --profile ci --no-fail-fast -E "$NATIVE_TESTS" || failed=1
+          cargo nextest run --workspace --features featherplay/probe --profile ci --no-fail-fast || failed=1
+          cargo test --workspace --doc || failed=1
+          exit $failed
 
       - name: Test images
         if: ${{ !cancelled() }}

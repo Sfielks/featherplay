@@ -138,11 +138,13 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
           # The probe excludes the native startup and desktop modules. Test both configurations.
-          cargo nextest run -p featherplay --locked --no-fail-fast
+          failed=0
+          cargo nextest run -p featherplay --locked --no-fail-fast || failed=1
           # The runner has no graphics card for the glass tests.
           cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast \
-            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))'
-          cargo test --workspace --doc --locked
+            -E 'not (package(featherplay) & test(/^probe::glass::gpu::/))' || failed=1
+          cargo test --workspace --doc --locked || failed=1
+          exit $failed
 
   # The suite on ARM64, natively. The `ci` profile: everything but the frame-cost and
   # CPU-time ceilings, whose numbers were set on x64 machines (the x64 job runs them).
@@ -185,9 +187,11 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --locked --no-fail-fast --profile ci
-          cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci
-          cargo test --workspace --doc --locked
+          failed=0
+          cargo nextest run -p featherplay --locked --no-fail-fast --profile ci || failed=1
+          cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci || failed=1
+          cargo test --workspace --doc --locked || failed=1
+          exit $failed
 
   build-x64:
     needs: test
@@ -380,9 +384,11 @@ jobs:
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run -p featherplay --locked --no-fail-fast --profile ci
-          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci
-          dbus-run-session -- cargo test --workspace --doc --locked
+          failed=0
+          dbus-run-session -- cargo nextest run -p featherplay --locked --no-fail-fast --profile ci || failed=1
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --locked --no-fail-fast --profile ci || failed=1
+          dbus-run-session -- cargo test --workspace --doc --locked || failed=1
+          exit $failed
 
   # The Linux files, made by packaging/linux/build-linux.sh on the oldest Ubuntu image GitHub
   # has, for each architecture natively (ubuntu-22.04, and ubuntu-22.04-arm for aarch64), so
