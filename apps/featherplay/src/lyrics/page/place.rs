@@ -78,7 +78,7 @@ impl Place {
     }
 
     /// The top and the foot of what two lines alone may take.
-    pub(super) fn room(&self) -> Option<[f32; 2]> {
+    pub(in crate::lyrics) fn room(&self) -> Option<[f32; 2]> {
         self.pair.map(|foot| [self.fades()[0], foot])
     }
 

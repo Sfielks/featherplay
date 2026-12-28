@@ -488,7 +488,7 @@ fn a_suggestion_above_the_selection_bar_takes_the_click() {
     });
     press(&mut rt, Key::Up);
     // Press the middle of what the two share: how much depends on the font.
-    let button = rt.presented("picked-next").unwrap().0;
+    let button = rt.presented("picked-add").unwrap().0;
     let option = rt.find_by_role("option", last).unwrap().rect;
     let [x, y] = [0, 1].map(|side| {
         let from = button[side].max(option[side]);

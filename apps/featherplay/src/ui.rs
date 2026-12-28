@@ -30,11 +30,13 @@ pub const FONTS: &[&[u8]] = &[
     include_bytes!("../ui/fonts/inter/Inter-Latin.ttf"),
 ];
 
+pub(crate) const USE_INTER: bool = !cfg!(windows);
+
 /// Windows 10 has no Segoe UI Variable, but Segoe UI with weights of its own.
-pub const FAMILIES: (&str, &str) = if cfg!(windows) {
-    ("Segoe UI Variable Text, Segoe UI", "ui-monospace")
-} else {
+pub const FAMILIES: (&str, &str) = if USE_INTER {
     ("Inter Variable", "ui-monospace")
+} else {
+    ("Segoe UI Variable Text, Segoe UI", "ui-monospace")
 };
 
 pub(super) const fn font(size: f32, weight: f32) -> rune::TextStyle {

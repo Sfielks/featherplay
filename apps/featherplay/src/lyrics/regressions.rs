@@ -2142,15 +2142,29 @@ fn no_line_is_cut_in_full_screen() {
             (22, "Short"),
         ];
         show_lines(&mut rt, &lines);
-        for (at, count) in [10, 15, 19].into_iter().zip(counts) {
+        let mut heights = [0.; 3];
+        let mut shown = [0; 3];
+        for (i, at) in [10, 15, 19].into_iter().enumerate() {
             let all = seen_at(&mut rt, at);
             let name: Vec<_> = all.iter().map(|l| (&l.0, l.1)).collect();
             let name = format!("{words} words at {at} s: {name:?}, the bar at {foot}");
             for (_, [_, y, _, h], _) in &all {
                 assert!(*y >= 52. && y + h <= foot, "{name}");
             }
-            assert_eq!(all.len(), count, "{name}");
+            assert_eq!(all[0].0, format!("line-{}", i + 1), "{name}");
+            heights[i] = all[0].1[3];
+            shown[i] = all.len();
         }
+        // The system's Arabic face can wrap the longest line so far that
+        // even a short line cannot share the screen with it.
+        let expected = if cfg!(target_os = "macos") && words == 150 {
+            let [top, bottom] = page_place(&rt.state).unwrap().room().unwrap();
+            let fits = |long| 1 + usize::from(heights[0] + long <= bottom - top + 0.5);
+            [fits(heights[1]), 1, fits(heights[2])]
+        } else {
+            counts
+        };
+        assert_eq!(shown, expected, "{words} words, {heights:?}");
         // Nor on their way.
         rt.update(|s, _| s.position_ms = 15_000);
         rt.frame(0.02);

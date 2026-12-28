@@ -1,17 +1,15 @@
 //! Stable figures only where a number changes or lines up with its neighbours.
 use rune::{Color, El, Family, SpanStyle, TextStyle, text};
 
-use super::tokens::Type;
-
-// The bundled Inter subset has proportional figures only. Manrope already
-// ships for titles and has a tabular set at the same weights.
-const INTER: bool = cfg!(target_os = "linux");
+use super::{USE_INTER, tokens::Type};
 
 /// A clock or number with no words. A live clock needs just one style even
 /// when a new digit arrives between views.
 pub(crate) fn style(style: TextStyle) -> TextStyle {
     let style = style.features("'tnum' 1");
-    if INTER {
+    // The bundled Inter subset has proportional figures only. Manrope already
+    // ships for titles and has a tabular set at the same weights.
+    if USE_INTER {
         style.family(Family::Named("Manrope"))
     } else {
         style
@@ -28,7 +26,11 @@ fn spans(value: &str) -> Vec<SpanStyle> {
             start.get_or_insert(i);
         } else if let Some(from) = start.take() {
             let span = SpanStyle::new(from, i).feature(*b"tnum", 1);
-            spans.push(if INTER { span.family("Manrope") } else { span });
+            spans.push(if USE_INTER {
+                span.family("Manrope")
+            } else {
+                span
+            });
         }
     }
     spans
