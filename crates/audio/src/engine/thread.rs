@@ -46,9 +46,10 @@ const QUICK_LOSS: Duration = Duration::from_secs(2);
 /// reopened: it pauses, and the next play opens one, so a device that fails each new stream
 /// at once doesn't loop.
 const MAX_QUICK_LOSSES: u32 = 3;
-/// Give ALSA one buffer's worth of time to get the server's first timing reply.
+/// How long ALSA may wait for the sound server's first timing reply. It comes within a few
+/// milliseconds, and later on a busy machine.
 #[cfg(target_os = "linux")]
-const ALSA_START: Duration = Duration::from_millis(50);
+const ALSA_START: Duration = Duration::from_millis(500);
 /// URLs `silences_known` remembers: the current track, the next, and a skip or two.
 const KNOWN: usize = 4;
 

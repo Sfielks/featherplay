@@ -863,7 +863,7 @@ succession stop the retries.
 
 On Linux, ALSA's PulseAudio plugin can report an I/O error while it waits for the server's
 first timing reply. cpal keeps polling that stream. On a backend error before the first
-buffer, the engine gives ALSA 50 ms to deliver it. A disconnect still counts at once.
+buffer, the engine gives ALSA half a second to deliver it. A disconnect still counts at once.
 The next Play after the engine gives up gets a fresh set of attempts.
 
 The Output device list in Settings comes from
