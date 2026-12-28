@@ -1101,15 +1101,19 @@ fn navigation_and_saved_music_share_the_same_columns_and_close_up_in_the_rail() 
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.presented("sidebar-top").unwrap().0[2], RAIL);
-    // Without an integrated caption the sidebar button takes the logo's place.
-    let (key, width) = if rt.presented("caption").is_some() {
-        ("header-brand", 20.)
+    // The window buttons can take the logo's place. The toggle then stays
+    // beside the rail, clear of the buttons.
+    let (key, middle, width) = if rt.chrome_insets().leading > 0. {
+        assert!(rt.presented("header-brand").is_none());
+        ("sidebar", RAIL + 12. + 18., 36.)
+    } else if rt.presented("caption").is_some() {
+        ("header-brand", 36., 20.)
     } else {
         assert!(rt.presented("header-brand").is_none());
-        ("sidebar", 36.)
+        ("sidebar", 36., 36.)
     };
     let [x, _, w, _] = rt.presented(key).unwrap().0;
-    assert_eq!([x + w * 0.5, w], [36., width]);
+    assert_eq!([x + w * 0.5, w], [middle, width]);
     let [x, y, w, h] = rt.presented("liked-songs").unwrap().0;
     assert_eq!(x + w * 0.5, 36.);
     assert_eq!(w, 48.);
@@ -1209,7 +1213,7 @@ fn the_edge_runs_between_the_buttons_of_the_top_row() {
                 if press > 0 {
                     rt.key(rune::KeyEvent {
                         key: rune::Key::Command('b'),
-                        mods: rune::Mods::CTRL,
+                        mods: crate::probe::PRIMARY,
                     });
                 }
                 for frame in 0..40 {
@@ -1217,7 +1221,7 @@ fn the_edge_runs_between_the_buttons_of_the_top_row() {
                     let at = |key: &str| rt.presented(key).map(|(rect, _)| rect);
                     let what = format!("{width}, system {system}, press {press}, frame {frame}");
                     let edge = at("sidebar-top").unwrap()[2];
-                    let mut last = 0.;
+                    let mut last = rt.chrome_insets().leading;
                     for key in [
                         "header-brand",
                         "wordmark",

@@ -374,13 +374,28 @@ fn settings_keeps_the_top_row_and_sheet_in_every_section() {
                 [x, 0., chrome::HEIGHT],
                 "{section} at {width}"
             );
+            // A section list starts below the window buttons on the left.
+            let buttons = rt.chrome_insets().leading;
+            let start = if left > 0. && buttons > 0. {
+                chrome::HEIGHT
+            } else {
+                0.
+            };
             let [_, back, _, h] = rect("back");
-            assert!(back >= 0. && back + h <= y, "back outside the top row");
+            assert!(
+                back >= start && back + h <= start + y,
+                "back at {back}, {width}"
+            );
             let [x, y, w, h] = rect("preferences-field");
             let [title, top, ..] = rect("preferences-title");
+            let field = if left == 0. && buttons > 0. {
+                buttons + 12.
+            } else {
+                title
+            };
             assert_eq!(
                 [x, y, h],
-                [title, crate::search::TOP, 36.],
+                [field, crate::search::TOP, 36.],
                 "{section} at {width}"
             );
             assert!(

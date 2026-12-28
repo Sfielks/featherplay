@@ -412,20 +412,19 @@ impl Header {
     fn layout(width: f32, edge: f32, side: &sidebar::Layout, (left, right): (f32, f32)) -> Self {
         let integrated = left + right > 0.;
         let end = (width - right - if integrated { 48. } else { 16. }).min(edge - 16.);
-        let logo = integrated && end - left >= 512.;
+        // Left-hand window buttons already occupy the logo's place on the rail.
+        let logo = integrated && left == 0. && end >= 512.;
         let top = side.top();
         let over = top > 0.;
-        let named = logo && left + 158. <= top;
+        let named = logo && 158. <= top;
         let apart = over && !logo && left == 0.;
-        let lead = match (logo, over) {
+        let lead = if !over && integrated {
             // Before the rail appears, make room for its logo gradually.
             // A wordmark here would push Search away, then pull it back.
-            (_, false) if integrated => {
-                let room = (end - left - search::MAX_WIDTH).clamp(0., sidebar::RAIL);
-                left + 12. + room
-            }
-            (true, true) => (top + 12.).max(left + 58.),
-            _ => top.max(left) + 12.,
+            let room = (end - left - search::MAX_WIDTH).clamp(0., sidebar::RAIL);
+            left + 12. + room
+        } else {
+            top.max(left) + 12.
         };
         // Clear of the approved room action.
         let field = lead + if apart { 124. } else { SEARCH_INSET - 12. };
@@ -460,7 +459,7 @@ impl Header {
                 end
             },
             // Over the sidebar's icons.
-            logo: logo.then_some(left + 12. + parts::navigation::ICON),
+            logo: logo.then_some(12. + parts::navigation::ICON),
             named,
         }
     }
