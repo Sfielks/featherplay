@@ -60,4 +60,5 @@ slow-timeout = { period = "30s", terminate-after = 2 }
 # that wait for a local server.
 [[profile.default.overrides]]
 filter = '(package(featherplay) & test(/^(probe|scene|stage|transport::offline)::/)) | (package(featherplay-integrations) & test(/^(discord|amuse|local_api)::/))'
-slow-timeout = { period = "30s", terminate-after = 2 }
+# It ends a hung test. The longest of these take over a minute on GitHub's Windows machine.
+slow-timeout = { period = "30s", terminate-after = 8 }
