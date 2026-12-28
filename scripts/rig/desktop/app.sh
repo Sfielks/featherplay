@@ -326,9 +326,11 @@ if [ "$mode" = x11 ]; then
     asked=$(grep -cv '"method": "-"' "$out/proxy.jsonl")
     echo "the proxy saw $asked requests:"
     grep -v '"method": "-"' "$out/proxy.jsonl" | head -20
-    grep -q "127.0.0.1:$proxy_port" "$out/featherplay.log"
+    # The log says which kind and where it came from, never the address.
+    grep -q "proxy: http (environment)" "$out/featherplay.log" || return 1
+    ! grep -q "127.0.0.1:$proxy_port" "$out/featherplay.log"
   }
-  check "the app's log names the proxy from HTTPS_PROXY" proxied
+  check "the app's log says it uses the proxy from HTTPS_PROXY, without its address" proxied
   if [ "$(grep -cv '"method": "-"' "$out/proxy.jsonl")" = 0 ]; then
     echo "::notice::x11: the fixture run made no request; the helpers' download checks the proxy (live.sh)"
   else

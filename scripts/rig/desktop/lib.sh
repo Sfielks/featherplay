@@ -54,7 +54,7 @@ xvfb() {
     export DISPLAY="$RIG_X_DISPLAY"
     return
   fi
-  Xvfb ":$1" -screen 0 1600x1000x24 -nolisten tcp >"$2" 2>&1 &
+  Xvfb ":$1" -screen 0 1600x1000x24 -nolisten tcp -noreset >"$2" 2>&1 &
   XVFB_PID=$!
   export DISPLAY=":$1"
   wait_for 15 xdpyinfo || die "Xvfb didn't start ($2)"

@@ -29,7 +29,7 @@ result() { echo "$1 bare: $2" | tee -a "$results"; }
 
 xvfb=
 if [ -z "${DISPLAY:-}" ]; then
-    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
+    Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -noreset >"$out/xvfb.log" 2>&1 &
     xvfb=$!
     export DISPLAY=:99
     for _ in $(seq 100); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
