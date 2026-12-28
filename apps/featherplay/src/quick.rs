@@ -339,7 +339,7 @@ fn begin(s: &mut State) {
     });
 }
 
-#[cfg(all(not(feature = "probe"), any(windows, target_os = "linux")))]
+#[cfg(not(feature = "probe"))]
 pub(crate) fn is_open(s: &State) -> bool {
     s.quick.session.is_some()
 }
