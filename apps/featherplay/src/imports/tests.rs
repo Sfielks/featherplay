@@ -84,10 +84,11 @@ fn a_late_count_preserves_the_resumed_import() {
         page::put_back(s, 2);
     });
     rt.frame(0.1);
-    book.lock().unwrap().takes = Duration::from_millis(400);
+    book.lock().unwrap().holds = true;
     press(&mut rt, "import-add");
     until(&mut rt, |_| book.lock().unwrap().made[0].2.len() == 3);
     book.lock().unwrap().check_failure = Some(ApiError::NotFound);
+    book.lock().unwrap().held = false;
     until(&mut rt, |s| s.imports.writes.is_none());
     assert!(
         rt.state

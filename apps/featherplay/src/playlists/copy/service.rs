@@ -21,6 +21,8 @@ pub(crate) struct Book {
     pub takes: Duration,
     /// None is given for now.
     pub held: bool,
+    /// The next write is answered, and nothing after it (`held`).
+    pub holds: bool,
     /// What was made: the name, who sees it, and its songs.
     pub made: Vec<(String, PlaylistPrivacy, Vec<TrackId>)>,
     /// The songs at these places of a playlist lead nowhere.
@@ -90,6 +92,7 @@ impl Service {
 impl Book {
     fn write(&mut self) -> Result<(), ApiError> {
         self.writes += 1;
+        self.held |= std::mem::take(&mut self.holds);
         if self.loses == Some(self.writes) {
             return Err(ApiError::Network("no answer".into()));
         }

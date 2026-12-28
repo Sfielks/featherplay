@@ -36,7 +36,7 @@ fn a_copy_notice_cannot_delete_a_song_while_its_reply_is_on_the_way() {
 fn a_copy_with_an_extra_song_asks_to_delete_by_its_current_name() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, songs) = page(Book {
-        takes: Duration::from_millis(400),
+        holds: true,
         ..Book::default()
     });
     rt.click("playlist-submit");
@@ -45,6 +45,7 @@ fn a_copy_with_an_extra_song_asks_to_delete_by_its_current_name() {
     book.lock().unwrap().made[0]
         .2
         .push(TrackId("added-by-hand".into()));
+    book.lock().unwrap().held = false;
     until(&mut rt, |s| s.playlists.copying.is_none());
     assert!(
         rt.state
@@ -427,7 +428,7 @@ fn after_deletion(check_failure: Option<ApiError>) {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, _) = page(Book {
         check_failure,
-        takes: Duration::from_millis(500),
+        holds: true,
         ..Book::default()
     });
     rt.click("playlist-submit");
@@ -448,6 +449,7 @@ fn after_deletion(check_failure: Option<ApiError>) {
     until(&mut rt, |s| s.browse.saves.gone("PLcopy1"));
     assert!(rt.state.playlists.copying.is_some());
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
+    book.lock().unwrap().held = false;
     until(&mut rt, |s| s.playlists.copying.is_none());
     assert!(rt.state.browse.saves.gone("PLcopy1"));
     assert!(rt.state.home.sidebar_playlist("PLcopy1").is_none());
