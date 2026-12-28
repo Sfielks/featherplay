@@ -84,7 +84,7 @@ fn a_late_count_preserves_the_resumed_import() {
         page::put_back(s, 2);
     });
     rt.frame(0.1);
-    book.lock().unwrap().takes = Duration::from_millis(80);
+    book.lock().unwrap().takes = Duration::from_millis(400);
     press(&mut rt, "import-add");
     until(&mut rt, |_| book.lock().unwrap().made[0].2.len() == 3);
     book.lock().unwrap().check_failure = Some(ApiError::NotFound);
@@ -1056,11 +1056,8 @@ fn check_again(error: ApiError) {
 fn a_form_waits_for_the_playlist_that_makes_itself() {
     let _scope = HeadlessScopeGuard::enter();
     let folder = tempfile::tempdir().unwrap();
-    let slow = Book {
-        takes: Duration::from_millis(60),
-        ..Book::default()
-    };
-    let (mut rt, book) = follows(folder.path(), slow);
+    let (mut rt, book) = follows(folder.path(), Book::default());
+    book.lock().unwrap().held = true;
     let follows = Some((PlaylistPrivacy::Private, true));
     rt.update(move |s, _| s.imports.jobs[0].lists[0].follows = follows);
     press(&mut rt, "import-create");
@@ -1074,6 +1071,7 @@ fn a_form_waits_for_the_playlist_that_makes_itself() {
     let said = |e: &rune::ElementInfo| e.text.as_deref() == Some(line);
     assert!(rt.elements().iter().any(said));
     assert!(crate::playlists::asks_import(&rt.state).is_some());
+    book.lock().unwrap().held = false;
     until(&mut rt, |s| s.imports.writes.is_none());
     rt.click("playlist-submit");
     until(&mut rt, |s| stands(s) == Some(Stand::Written));

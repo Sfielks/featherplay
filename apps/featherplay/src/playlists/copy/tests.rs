@@ -36,7 +36,7 @@ fn a_copy_notice_cannot_delete_a_song_while_its_reply_is_on_the_way() {
 fn a_copy_with_an_extra_song_asks_to_delete_by_its_current_name() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, songs) = page(Book {
-        takes: Duration::from_millis(100),
+        takes: Duration::from_millis(400),
         ..Book::default()
     });
     rt.click("playlist-submit");
@@ -352,7 +352,7 @@ fn a_copy_keeps_its_id_when_the_first_count_cannot_find_it() {
 fn a_late_count_on_resume_does_not_offer_another_copy() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, _) = interrupted_copy();
-    book.lock().unwrap().takes = Duration::from_millis(70);
+    book.lock().unwrap().takes = Duration::from_millis(400);
     rt.click("notice-act");
     until(&mut rt, |s| {
         s.said()
@@ -374,7 +374,7 @@ fn a_missing_copy_cannot_take_a_song_from_an_open_picker() {
     let _scope = HeadlessScopeGuard::enter();
     let (mut rt, book, songs) = interrupted_copy();
     book.lock().unwrap().made.clear();
-    book.lock().unwrap().takes = Duration::from_millis(40);
+    book.lock().unwrap().takes = Duration::from_millis(400);
     rt.click("notice-act");
     rt.frame(0.);
     rt.update(|s, _| add(s, s.source(), vec![songs[0].clone()]));

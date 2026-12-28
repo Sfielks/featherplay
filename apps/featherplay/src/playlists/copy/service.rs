@@ -19,6 +19,8 @@ pub(crate) struct Service {
 pub(crate) struct Book {
     /// How long each answer takes, and each wait.
     pub takes: Duration,
+    /// None is given for now.
+    pub held: bool,
     /// What was made: the name, who sees it, and its songs.
     pub made: Vec<(String, PlaylistPrivacy, Vec<TrackId>)>,
     /// The songs at these places of a playlist lead nowhere.
@@ -77,6 +79,9 @@ impl Service {
         let book = self.book.as_ref()?;
         let takes = book.lock().unwrap().takes;
         tokio::time::sleep(takes).await;
+        while book.lock().unwrap().held {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         Some(act(&mut book.lock().unwrap()))
     }
 }
