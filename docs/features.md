@@ -45,6 +45,9 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   with all the artists on one line. Clicking the title on **Now playing** does the same.
   If only the artist or title is known, you get that alone. If both are missing,
   the menu leaves out **Copy name and artist**.
+- On an album page, **Plays** shows how often each song was played on YouTube Music.
+  Up to two songs that stand out have bolder numbers. The column needs enough room and
+  counts from YouTube Music.
 - Open **Album menu** (⋯) on an album and choose **Like all songs** or **Mark all as
   “Not for me”**. To clear a rating across the album, choose **Remove likes** or
   **Remove all “Not for me”**. These change the ratings of the songs in your account.
