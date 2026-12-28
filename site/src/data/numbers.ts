@@ -252,7 +252,7 @@ export const installFolders = {
     bytes: release.portable?.bytes ?? 0,
     entries: [{ name: "featherplay.exe", bytes: release.portable?.bytes ?? 0 }] as FolderEntry[],
     installed: {
-      exeBytes: release.version === "0.11.1" ? 46_164_480 : release.portable?.bytes ?? 0,
+      exeBytes: release.portable?.bytes ?? 0,
       uninstallerBytes: 4_427_264,
       // LICENSE and THIRD_PARTY.md ship as text files beside the installed exe.
       noticeBytes: 1_067 + 374_087,
