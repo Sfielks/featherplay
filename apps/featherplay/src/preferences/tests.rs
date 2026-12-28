@@ -70,6 +70,23 @@ fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
     settle(rt);
 }
 
+fn second_section(rt: &mut Runtime<State>) {
+    // Option types in a focused Mac editor. Use the shortcut from outside it.
+    if rt.key_platform() == rune::KeyPlatform::Mac
+        && rt.presented_focus_key() == Some("preferences-search")
+    {
+        rt.update(|_, tx| tx.blur());
+        settle(rt);
+    }
+    press(
+        rt,
+        KeyEvent {
+            key: Key::Text("2".into()),
+            mods: Mods::ALT,
+        },
+    );
+}
+
 fn open(rt: &mut Runtime<State>, tab: Tab) {
     rt.click(&format!("preferences-tab-{}", tab as usize));
     settle(rt);

@@ -692,23 +692,14 @@ mod tests {
         }
         assert_eq!(library::WALKS.get(), walks);
 
-        // Up and Ctrl F find something to go to, and what the find hides is no
-        // longer picked.
+        // Find from the selection bar. Hidden cards are no longer picked.
         let focus = |rt: &Runtime<State>| {
             let mut all = rt.elements().into_iter();
             all.find(|e| e.focused).and_then(|e| e.key)
         };
         press(&mut rt, Key::Up, Mods::default());
         assert_eq!(focus(&rt).as_deref(), Some("picked-clear"));
-        press(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                cmd: true,
-                ctrl: true,
-                ..Mods::default()
-            },
-        );
+        press(&mut rt, Key::Command('f'), crate::probe::PRIMARY);
         assert_eq!(focus(&rt).as_deref(), Some("browse-find"));
         assert_eq!(
             names(picked(&rt.state).iter().map(|x| ((0, 0), x)).collect()),
@@ -863,12 +854,7 @@ mod tests {
 
         key(&mut rt, Key::Escape, Mods::default());
         assert!(on(&rt).is_empty());
-        let select = Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        };
-        key(&mut rt, Key::Command('a'), select);
+        key(&mut rt, Key::Command('a'), crate::probe::PRIMARY);
         assert_eq!(on(&rt), all);
         rt.update(|_, tx| tx.focus("picked-clear", true));
         rt.frame(0.1);

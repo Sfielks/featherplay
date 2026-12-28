@@ -353,7 +353,7 @@ fn a_sign_in_belongs_to_the_address_it_was_typed_for() {
     settle(&mut rt);
     let all = KeyEvent {
         key: Key::Command('a'),
-        mods: Mods::CTRL,
+        mods: crate::probe::PRIMARY,
     };
     press(&mut rt, all);
     for part in ["http://ada:se", "cret@localhost:99999"] {

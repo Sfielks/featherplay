@@ -56,13 +56,7 @@ fn a_section_opens_the_same_way_from_the_list_the_menu_and_its_key() {
                 settle(&mut rt);
                 rt.click(&format!("preferences-pick-{}", Tab::Sound as usize));
             }
-            _ => press(
-                &mut rt,
-                KeyEvent {
-                    key: Key::Text("2".into()),
-                    mods: Mods::ALT,
-                },
-            ),
+            _ => second_section(&mut rt),
         }
         settle(&mut rt);
         assert_eq!(rt.state.preferences.search.text, "", "{way}");
@@ -181,7 +175,7 @@ fn a_low_window_has_room_for_a_whole_setting() {
             &mut rt,
             KeyEvent {
                 key: Key::Command('f'),
-                mods: Mods::CTRL,
+                mods: crate::probe::PRIMARY,
             },
         );
         assert_eq!(find(&rt), Some(crate::search::TOP), "{size:?} at {zoom}");
@@ -212,7 +206,7 @@ fn the_focus_goes_back_to_where_it_was() {
     settle(&mut rt);
     let fold = || KeyEvent {
         key: Key::Command('b'),
-        mods: Mods::CTRL,
+        mods: crate::probe::PRIMARY,
     };
     press(&mut rt, fold());
     assert_eq!(focus(&rt), frame::PICKER);
@@ -268,10 +262,6 @@ fn up_next_over_the_page_has_every_key_first() {
     rt.click("preferences-search");
     settle(&mut rt);
     press(&mut rt, Key::Text("mono".into()));
-    let second = || KeyEvent {
-        key: Key::Text("2".into()),
-        mods: Mods::ALT,
-    };
     for focus in ["preferences-search", "queue"] {
         rt.update(|s, tx| {
             s.toggle_queue();
@@ -279,7 +269,7 @@ fn up_next_over_the_page_has_every_key_first() {
         });
         settle(&mut rt);
         assert!(rt.state.queue_sheet_open());
-        press(&mut rt, second());
+        second_section(&mut rt);
         assert!(rt.state.queue_sheet_open(), "{focus}");
         assert_eq!(rt.state.preferences.tab, Tab::Playback, "{focus}");
         press(&mut rt, Key::Escape);
@@ -292,7 +282,7 @@ fn up_next_over_the_page_has_every_key_first() {
     rt.update(|s, _| s.settings.queue_open = true);
     settle(&mut rt);
     assert!(rt.state.queue_visible() && !rt.state.queue_sheet_open());
-    press(&mut rt, second());
+    second_section(&mut rt);
     assert_eq!(rt.state.preferences.tab, Tab::Sound);
 }
 

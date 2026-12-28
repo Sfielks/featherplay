@@ -470,11 +470,11 @@ fn a_drop_that_was_refused_says_so_and_leaves_the_last_undo() {
             d.settle();
             d.rt.click("notice-act");
         } else {
-            let ctrl_z = rune::KeyEvent {
+            let undo = rune::KeyEvent {
                 key: rune::Key::Command('z'),
-                mods: rune::Mods::CTRL,
+                mods: probe::PRIMARY,
             };
-            d.rt.key(ctrl_z);
+            d.rt.key(undo);
             d.rt.frame(0.1);
         }
         d.until(|s| s.player.as_ref().unwrap().upcoming.len() == was.0.len());

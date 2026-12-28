@@ -57,12 +57,7 @@ impl Shelf {
     }
 
     fn pick_all(&mut self) {
-        let mods = Mods {
-            cmd: true,
-            ctrl: true,
-            ..Mods::default()
-        };
-        self.key(Key::Command('a'), mods);
+        self.key(Key::Command('a'), crate::probe::PRIMARY);
     }
 
     fn delete(&mut self, id: &str) {

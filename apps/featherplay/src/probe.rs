@@ -511,6 +511,14 @@ pub(crate) fn reduced(state: State, size: (f32, f32)) -> rune::Runtime<State> {
     rt
 }
 
+/// Rune reports the shortcut modifier together with the physical key.
+#[cfg(test)]
+pub(crate) const PRIMARY: rune::Mods = rune::Mods {
+    ctrl: !cfg!(target_os = "macos"),
+    logo: cfg!(target_os = "macos"),
+    ..rune::Mods::CMD
+};
+
 #[cfg(test)]
 pub(crate) fn press(rt: &mut rune::Runtime<State>, key: impl Into<rune::KeyEvent>) {
     let event = key.into();

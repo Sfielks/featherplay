@@ -941,7 +941,7 @@ fn alt_arrows_move_by_word_in_page_fields() {
         let before = s.page;
         let mut rt = still(s, (1280., 800.));
         if field == "browse-find" {
-            type_key(&mut rt, Key::Command('f'), Mods::CMD | Mods::CTRL);
+            type_key(&mut rt, Key::Command('f'), crate::probe::PRIMARY);
         } else {
             rt.click(field);
         }
@@ -1210,7 +1210,7 @@ fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
     let before = rt.state.transport.catalog.request_play();
     rt.key(KeyEvent {
         key: Key::Enter,
-        mods: Mods::CMD | Mods::CTRL,
+        mods: crate::probe::PRIMARY,
     });
     rt.frame(0.);
     assert!(!rt.state.transport.catalog.still_wanted(before));

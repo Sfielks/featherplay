@@ -12,14 +12,7 @@ const LOGIN: &str = "Proxy credentials";
 fn hold(key: char) -> KeyEvent {
     KeyEvent {
         key: Key::Command(key),
-        mods: Mods::CTRL,
-    }
-}
-
-fn alt(key: &str) -> KeyEvent {
-    KeyEvent {
-        key: Key::Text(key.into()),
-        mods: Mods::ALT,
+        mods: crate::probe::PRIMARY,
     }
 }
 
@@ -163,7 +156,7 @@ fn a_value_that_is_typed_stays_until_it_is_saved_or_taken_back() {
     assert_eq!(counts[Tab::Network as usize], 0);
     // Too few letters for a search go too as a section is opened.
     finds(&mut rt, "a");
-    press(&mut rt, alt("2"));
+    second_section(&mut rt);
     assert_eq!(rt.state.preferences.tab, Tab::Sound);
     assert_eq!(rt.state.preferences.search.text, "");
     to_row(&mut rt, "Port");
