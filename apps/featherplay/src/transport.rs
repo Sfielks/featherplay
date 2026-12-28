@@ -44,13 +44,13 @@ struct Shutdown {
 }
 
 /// What `last` ends: Rune gives it no state.
-#[cfg(any(test, not(feature = "probe")))]
+#[cfg(any(all(test, windows), not(feature = "probe")))]
 static LAST: Mutex<Option<Arc<Shutdown>>> = Mutex::new(None);
 
 /// The last step of a quit, with the windows gone. Rune then ends the process without
 /// running a destructor. Unlike `App::on_quit` it never runs for a Windows shutdown that
 /// is called off, after which the player goes on.
-#[cfg(any(test, not(feature = "probe")))]
+#[cfg(any(all(test, windows), not(feature = "probe")))]
 pub(crate) fn last() {
     let shutdown = LAST.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(Err(error)) = shutdown.as_ref().map(|s| s.stop()) {
@@ -288,7 +288,7 @@ impl Transport {
     }
 
     /// Has `last` end this one.
-    #[cfg(any(test, not(feature = "probe")))]
+    #[cfg(any(all(test, windows), not(feature = "probe")))]
     pub fn end_last(&self) {
         *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.shutdown.clone());
     }

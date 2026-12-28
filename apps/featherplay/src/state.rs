@@ -1036,7 +1036,10 @@ impl State {
     }
 
     /// The window out of sight has given its graphics back.
-    #[cfg_attr(feature = "probe", allow(dead_code))]
+    #[cfg_attr(
+        any(feature = "probe", not(any(windows, target_os = "linux"))),
+        allow(dead_code)
+    )]
     pub(crate) fn graphics_went(&mut self, tx: &mut rune::Tx) {
         // No poll may have run since the window went out of sight.
         self.notice_hidden(tx);
